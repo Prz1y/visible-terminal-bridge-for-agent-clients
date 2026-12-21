@@ -1,0 +1,355 @@
+import { EventEmitter } from 'node:events';
+import { randomUUID } from 'node:crypto';
+import * as pty from 'node-pty';
+import xterm from '@xterm/headless';
+import { BridgeError, requireValue } from './errors.js';
+
+const { Terminal } = xterm;
+const MAX_PENDING_OUTPUT = 1024 * 1024;
+const SNAPSHOT_LIMIT = 8;
+
+export function validateSize(cols, rows) {
+  requireValue(Number.isInteger(cols) && cols >= 2 && cols <= 1000 &&
+    Number.isInteger(rows) && rows >= 1 && rows <= 500,
+  'INVALID_SIZE', 'Invalid terminal dimensions.');
+}
+
+function keySequence(name, modes) {
+  const key = String(name).toLowerCase().replaceAll('+', '-');
+  const cursorPrefix = modes.applicationCursorKeysMode ? '\x1bO' : '\x1b[';
+  const known = {
+    enter: '\r', tab: '\t', escape: '\x1b', esc: '\x1b', backspace: '\x7f',
+    up: `${cursorPrefix}A`, down: `${cursorPrefix}B`, right: `${cursorPrefix}C`, left: `${cursorPrefix}D`,
+    home: `${cursorPrefix}H`, end: `${cursorPrefix}F`, delete: '\x1b[3~',
+    insert: '\x1b[2~', pageup: '\x1b[5~', pagedown: '\x1b[6~',
+    f1: '\x1bOP', f2: '\x1bOQ', f3: '\x1bOR', f4: '\x1bOS',
+    f5: '\x1b[15~', f6: '\x1b[17~', f7: '\x1b[18~', f8: '\x1b[19~',
+    f9: '\x1b[20~', f10: '\x1b[21~', f11: '\x1b[23~', f12: '\x1b[24~',
+  };
+  if (Object.hasOwn(known, key)) return known[key];
+  if (/^ctrl-[a-z]$/.test(key)) return String.fromCharCode(key.charCodeAt(5) - 96);
+  throw new BridgeError('UNKNOWN_KEY', `Unknown terminal key: ${name}`);
+}
+
+function cellColor(cell, foreground) {
+  const prefix = foreground ? 38 : 48;
+  const rgb = foreground ? cell.isFgRGB() : cell.isBgRGB();
+  const palette = foreground ? cell.isFgPalette() : cell.isBgPalette();
+  const value = foreground ? cell.getFgColor() : cell.getBgColor();
+  if (rgb) return `${prefix};2;${value >> 16 & 255};${value >> 8 & 255};${value & 255}`;
+  if (palette) return `${prefix};5;${value}`;
+  return foreground ? '39' : '49';
+}
+
+function cellStyle(cell) {
+  const codes = ['0'];
+  if (!cell) return codes.join(';');
+  if (cell.isBold()) codes.push('1');
+  if (cell.isDim()) codes.push('2');
+  if (cell.isItalic()) codes.push('3');
+  if (cell.isUnderline()) codes.push('4');
+  if (cell.isBlink()) codes.push('5');
+  if (cell.isInverse()) codes.push('7');
+  if (cell.isInvisible()) codes.push('8');
+  if (cell.isStrikethrough()) codes.push('9');
+  codes.push(cellColor(cell, true), cellColor(cell, false));
+  return codes.join(';');
+}
+
+// Render the parsed cells, not the application's raw terminal queries. This
+// lets the headless terminal answer device queries without a human viewer's
+// terminal producing a duplicate reply that would look like human keystrokes.
+function styledLine(line, columns) {
+  let text = '';
+  let previousStyle = '';
+  for (let column = 0; column < columns; column++) {
+    const cell = line?.getCell(column);
+    if (cell?.getWidth() === 0) continue;
+    const style = cellStyle(cell);
+    if (style !== previousStyle) {
+      text += `\x1b[${style}m`;
+      previousStyle = style;
+    }
+    text += (cell?.getChars() || ' ').replace(/[\x00-\x1f\x7f]/g, '\ufffd');
+  }
+  return `${text}\x1b[0m`;
+}
+
+export class TerminalSession extends EventEmitter {
+  constructor({ name, program, args = [], cwd, cols = 100, rows = 30 }) {
+    super();
+    validateSize(cols, rows);
+    this.id = randomUUID();
+    this.name = name || this.id.slice(0, 8);
+    this.program = program;
+    this.status = 'running';
+    this.exit = null;
+    this.control = { owner: 'available', agent: null, generation: 0 };
+    this.lease = null;
+    this.revision = 0;
+    this.terminal = new Terminal({ cols, rows, scrollback: 1000, allowProposedApi: true });
+    this.pending = Promise.resolve();
+    this.pendingBytes = 0;
+    this.outputPaused = false;
+    this.frameTimer = null;
+    this.snapshots = new Map();
+    try {
+      this.pty = pty.spawn(program, args, {
+        name: 'xterm-256color', cols, rows, cwd, env: { ...process.env, TERM: 'xterm-256color' },
+      });
+    } catch (error) {
+      this.terminal.dispose();
+      throw error;
+    }
+    this.pid = this.pty.pid;
+    this.terminal.onData(data => {
+      if (this.status === 'running') this.pty.write(data);
+    });
+    this.pty.onData(data => this.enqueueOutput(data));
+    this.pty.onExit(exit => {
+      this.exit = exit;
+      this.status = 'exited';
+      this.setControl('available');
+      this.pending.then(() => {
+        this.emit('screen');
+        this.scheduleFrame();
+        this.emit('exit', this.info());
+      });
+    });
+  }
+
+  enqueueOutput(data) {
+    const bytes = Buffer.byteLength(data);
+    this.pendingBytes += bytes;
+    if (!this.outputPaused && this.pendingBytes > MAX_PENDING_OUTPUT) {
+      this.pty.pause();
+      this.outputPaused = true;
+    }
+    this.pending = this.pending.then(() => new Promise(resolve => this.terminal.write(data, resolve)))
+      .then(() => {
+        this.pendingBytes -= bytes;
+        this.revision++;
+        if (this.outputPaused && this.pendingBytes < MAX_PENDING_OUTPUT / 4 && this.status === 'running') {
+          this.pty.resume();
+          this.outputPaused = false;
+        }
+        this.emit('screen');
+        this.scheduleFrame();
+      });
+  }
+
+  info() {
+    return {
+      id: this.id, name: this.name, pid: this.pid, program: this.program,
+      status: this.status, exit: this.exit, size: { cols: this.terminal.cols, rows: this.terminal.rows },
+      control: { ...this.control },
+    };
+  }
+
+  ensureRunning() {
+    requireValue(this.status === 'running', 'SESSION_EXITED', 'The terminal session is no longer running.');
+  }
+
+  setControl(owner, agent = null) {
+    this.control = { owner, agent, generation: this.control.generation + 1 };
+    this.lease = owner === 'agent' ? randomUUID() : null;
+    this.emit('control', { ...this.control });
+  }
+
+  acquire(agent) {
+    this.ensureRunning();
+    requireValue(typeof agent === 'string' && agent.trim().length > 0,
+      'INVALID_AGENT', 'An agent name is required.');
+    if (this.control.owner === 'human') {
+      throw new BridgeError('HUMAN_CONTROL', 'The human has control. Wait for an explicit handoff.');
+    }
+    if (this.control.owner === 'agent' && this.control.agent !== agent) {
+      throw new BridgeError('AGENT_CONTROL', 'Another agent holds the input lease.');
+    }
+    if (this.control.owner === 'available') this.setControl('agent', agent);
+    return { session: this.id, lease: this.lease, control: { ...this.control } };
+  }
+
+  checkLease(lease) {
+    this.ensureRunning();
+    requireValue(this.control.owner === 'agent' && typeof lease === 'string' && lease === this.lease,
+      'LEASE_REVOKED', 'The agent input lease is no longer valid. Read the session state before continuing.');
+  }
+
+  release(lease) {
+    this.checkLease(lease);
+    this.setControl('available');
+    return { ...this.control };
+  }
+
+  takeover() {
+    this.ensureRunning();
+    if (this.control.owner !== 'human') this.setControl('human');
+    return { ...this.control };
+  }
+
+  grant() {
+    this.ensureRunning();
+    if (this.control.owner !== 'available') this.setControl('available');
+    return { ...this.control };
+  }
+
+  humanInput(data) {
+    this.ensureRunning();
+    requireValue(typeof data === 'string' && data.length > 0, 'INVALID_INPUT', 'Human input is empty.');
+    this.takeover();
+    this.pty.write(data);
+  }
+
+  async agentInput({ lease, text, line, keys, expectRevision }) {
+    this.checkLease(lease);
+    await this.pending;
+    this.checkLease(lease);
+    if (expectRevision !== undefined) {
+      requireValue(expectRevision === this.revision, 'SCREEN_CHANGED', 'The screen changed. Read it again before sending input.');
+    }
+
+    const actions = [text !== undefined, line !== undefined, keys !== undefined].filter(Boolean).length;
+    requireValue(actions === 1, 'INVALID_INPUT', 'Specify exactly one of text, line, or keys.');
+    let data;
+    if (line !== undefined) {
+      requireValue(typeof line === 'string' && !/[\r\n]/.test(line), 'INVALID_INPUT', 'Line input must be one command without a newline.');
+      data = `${line}\r`;
+    } else if (keys !== undefined) {
+      requireValue(Array.isArray(keys) && keys.length > 0, 'INVALID_INPUT', 'Specify one or more named keys.');
+      data = keys.map(key => keySequence(key, this.terminal.modes)).join('');
+    } else {
+      requireValue(typeof text === 'string', 'INVALID_INPUT', 'Text input must be a string.');
+      data = text;
+    }
+    this.pty.write(data);
+    return { submitted: true, session: this.id, revision: this.revision };
+  }
+
+  async resize(cols, rows) {
+    this.ensureRunning();
+    validateSize(cols, rows);
+    await this.pending;
+    this.ensureRunning();
+    if (cols === this.terminal.cols && rows === this.terminal.rows) return;
+    this.terminal.resize(cols, rows);
+    this.pty.resize(cols, rows);
+    this.revision++;
+    this.emit('screen');
+    this.scheduleFrame();
+  }
+
+  screen() {
+    const buffer = this.terminal.buffer.active;
+    const lines = Array.from({ length: this.terminal.rows }, (_, row) =>
+      buffer.getLine(buffer.baseY + row)?.translateToString(true) ?? '');
+    return {
+      ...this.info(), revision: this.revision, buffer: buffer.type,
+      cursor: { col: buffer.cursorX, row: buffer.cursorY }, lines,
+    };
+  }
+
+  async snapshot({ since, history = 0 } = {}) {
+    await this.pending;
+    requireValue(Number.isInteger(history) && history >= 0 && history <= 1000,
+      'INVALID_HISTORY', 'History must be between 0 and 1000 lines.');
+    const current = this.screen();
+    const previous = this.snapshots.get(since);
+    this.snapshots.set(current.revision, current);
+    if (this.snapshots.size > SNAPSHOT_LIMIT) this.snapshots.delete(this.snapshots.keys().next().value);
+
+    if (history > 0) {
+      const buffer = this.terminal.buffer.active;
+      current.history = Array.from({ length: Math.min(buffer.baseY, history) }, (_, index) =>
+        buffer.getLine(Math.max(0, buffer.baseY - history) + index)?.translateToString(true) ?? '');
+    }
+
+    if (previous && history === 0 && previous.buffer === current.buffer &&
+      previous.size.cols === current.size.cols && previous.size.rows === current.size.rows) {
+      const { lines, ...rest } = current;
+      return {
+        ...rest, incremental: true, baseRevision: previous.revision,
+        changes: lines.flatMap((text, row) => text === previous.lines[row] ? [] : [{ row, text }]),
+      };
+    }
+    return { ...current, incremental: false };
+  }
+
+  async waitFor({ text, timeoutMs = 10000, afterRevision }, signal) {
+    requireValue(typeof text === 'string' && text.length > 0, 'INVALID_WAIT', 'Expected text must be nonempty.');
+    requireValue(Number.isInteger(timeoutMs) && timeoutMs > 0 && timeoutMs <= 300000,
+      'INVALID_WAIT', 'Wait timeout must be between 1 and 300000 milliseconds.');
+    await this.pending;
+    return new Promise((resolve, reject) => {
+      let timer;
+      const cleanup = () => {
+        clearTimeout(timer);
+        this.off('screen', check);
+        signal?.removeEventListener('abort', abort);
+      };
+      const finish = (matched, reason) => {
+        cleanup();
+        resolve({ matched, reason, snapshot: this.screen() });
+      };
+      const check = () => {
+        const screen = this.screen();
+        if ((afterRevision === undefined || screen.revision > afterRevision) && screen.lines.join('\n').includes(text)) {
+          finish(true, 'matched');
+        } else if (this.status === 'exited') {
+          finish(false, 'exited');
+        }
+      };
+      const abort = () => {
+        cleanup();
+        reject(new BridgeError('DISCONNECTED', 'The client stopped waiting.'));
+      };
+      this.on('screen', check);
+      signal?.addEventListener('abort', abort, { once: true });
+      timer = setTimeout(() => finish(false, 'timeout'), timeoutMs);
+      if (signal?.aborted) abort();
+      else check();
+    });
+  }
+
+  frame() {
+    const buffer = this.terminal.buffer.active;
+    return {
+      ...this.info(), revision: this.revision,
+      cursor: { col: buffer.cursorX, row: buffer.cursorY },
+      modes: {
+        applicationCursorKeys: this.terminal.modes.applicationCursorKeysMode,
+        applicationKeypad: this.terminal.modes.applicationKeypadMode,
+        bracketedPaste: this.terminal.modes.bracketedPasteMode,
+      },
+      rows: Array.from({ length: this.terminal.rows }, (_, row) =>
+        styledLine(buffer.getLine(buffer.baseY + row), this.terminal.cols)),
+    };
+  }
+
+  async currentFrame() {
+    await this.pending;
+    return this.frame();
+  }
+
+  scheduleFrame() {
+    if (!this.listenerCount('frame') || this.frameTimer) return;
+    this.frameTimer = setTimeout(() => {
+      this.frameTimer = null;
+      if (this.listenerCount('frame')) this.emit('frame', this.frame());
+    }, 25);
+  }
+
+  close() {
+    if (this.status === 'running') {
+      this.status = 'closing';
+      this.pty.kill();
+    }
+    return this.info();
+  }
+
+  dispose() {
+    clearTimeout(this.frameTimer);
+    this.terminal.dispose();
+    this.removeAllListeners();
+  }
+}

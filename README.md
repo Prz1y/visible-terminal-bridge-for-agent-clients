@@ -2,6 +2,10 @@
 
 Tools for operating real, user-visible terminal sessions from agent clients, including persistent SSH sessions and manual takeover.
 
+## Shared terminal bridge (development prototype)
+
+The `dev` branch includes an [independent terminal bridge](bridge/README.md) with managed PTY sessions, a human terminal viewer, a JSON CLI, and a stdio MCP adapter. The broker owns the session and arbitrates input across agent clients and the human viewer.
+
 ## Codex
 
 The [Codex skill](codex/codex-visible-terminal/SKILL.md) uses public Windows console APIs to read and interact with the existing visible Codex Desktop terminal.

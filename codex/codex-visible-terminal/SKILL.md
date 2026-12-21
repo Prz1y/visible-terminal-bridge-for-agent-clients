@@ -5,6 +5,16 @@ description: Control the real visible Codex Desktop terminal on Windows. Use by 
 
 # Codex Visible Terminal
 
+## Managed shared sessions (development prototype)
+
+When the user requests the independent Visible Terminal Bridge or an authorized managed session is already available, use its CLI or configured MCP tools. The bridge lets a visible terminal and different agent clients share the same PTY. See `bridge/README.md` in the project checkout for installation and runtime details.
+
+- Discover the actual managed session with `terminal_list` or `node <checkout>/bridge/src/cli.js list`. Reuse its session ID and read its current snapshot. Create a new session only for an authorized task.
+- Obtain an agent lease with `terminal_acquire` or `acquire SESSION --agent NAME`. Use a distinct agent name for the current client. Send commands, text, and keys through `terminal_input` or the corresponding CLI operation using that lease.
+- The user can run `attach SESSION` in their preferred visible terminal. In Codex, the native terminal-opening workflow below can also launch the attach command. Once the viewer is attached, operate the shared session through the bridge; do not inject console input into the human viewer to evade the broker's input arbitration.
+- Human input revokes the current agent lease. Continue observing while the human has control. After the user grants control, acquire a new lease and read the latest screen before resuming. A rejected or stale lease is a handoff event, not a reason to retry input through another channel.
+- Retain the existing authorization, machine identity, occupancy, command-result, and evidence requirements. Use the native Windows workflow below for ordinary Codex-managed terminals when the managed bridge is unavailable or the user requests native control.
+
 Use the current thread's visible terminal as the primary interactive SSH session for test-machine work. The Windows console behind the panel accepts real keyboard events and exposes its active screen and cursor. The bundled standard-library Python helper uses the public Windows console APIs. `exec_command` PTYs and the app's visible terminal are separate sessions.
 
 ## Bind the visible terminal
