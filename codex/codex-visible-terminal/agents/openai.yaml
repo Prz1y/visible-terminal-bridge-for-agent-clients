@@ -1,0 +1,6 @@
+interface:
+  display_name: "Codex Visible Terminal"
+  short_description: "Control the visible Codex SSH terminal"
+  default_prompt: "Use $codex-visible-terminal to connect to the authorized test machine and run the requested checks in the visible terminal."
+policy:
+  allow_implicit_invocation: true
