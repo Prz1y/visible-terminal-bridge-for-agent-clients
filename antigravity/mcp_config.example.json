@@ -1,0 +1,14 @@
+{
+  "mcpServers": {
+    "visible-terminal-bridge": {
+      "command": "node",
+      "args": [
+        "/path/to/visible-terminal-bridge-for-agent-clients/bridge/src/cli.js",
+        "mcp",
+        "--allow-write",
+        "--agent",
+        "antigravity"
+      ]
+    }
+  }
+}

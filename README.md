@@ -17,3 +17,13 @@ Copy `codex/codex-visible-terminal` into the Codex skills directory, `$CODEX_HOM
 Invoke `$codex-visible-terminal` to use the visible terminal for authorized interactive SSH and test-machine operations. The skill is discoverable automatically and includes the terminal control helper and operating instructions.
 
 The current helper targets Windows Codex Desktop, uses Python's standard library, and respects the active Codex permission profile and console identity. It preserves the existing terminal session for manual takeover.
+
+## Antigravity
+
+The [Antigravity integration](antigravity/README.md) connects Google Antigravity (App, IDE, or CLI) to the shared [bridge](bridge/README.md) over local stdio MCP and includes a portable [skill](antigravity/visible-terminal-bridge/SKILL.md), an [MCP configuration example](antigravity/mcp_config.example.json), and an optional [default rule example](antigravity/rules/visible-terminal-bridge.example.md).
+
+### Install
+
+1. Install bridge dependencies in `bridge/` with `npm ci`.
+2. Merge `antigravity/mcp_config.example.json` into `~/.gemini/config/mcp_config.json` with your local path to `bridge/src/cli.js`.
+3. Copy `antigravity/visible-terminal-bridge` into `~/.gemini/config/skills/` (or `<workspace>/.agents/skills/`).

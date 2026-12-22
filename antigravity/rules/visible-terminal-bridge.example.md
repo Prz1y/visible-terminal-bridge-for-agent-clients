@@ -1,0 +1,1 @@
+For authorized interactive SSH execution on test machines, use the `visible-terminal-bridge` skill by default. Discover and reuse the correct managed session. Preserve human input priority, active client permissions, machine identity, occupancy, test scope, and evidence requirements.

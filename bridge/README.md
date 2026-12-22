@@ -87,6 +87,8 @@ When write access is enabled, the tools include `terminal_create`, `terminal_acq
 
 For Codex, the development branch's [visible terminal skill](../codex/codex-visible-terminal/SKILL.md) includes managed-session routing and retains the native Codex terminal workflow. This prototype can be invoked through the ordinary CLI or an explicitly configured MCP adapter.
 
+For Google Antigravity, see the [Antigravity integration](../antigravity/README.md) for a portable stdio MCP configuration example, skill, and optional rule built on this bridge.
+
 ## Lifetime and permissions
 
 - The broker listens only on a local Windows named pipe or Unix domain socket. Its runtime directory contains an ephemeral authentication token. Use a private runtime directory under your OS user account. `VTB_RUNTIME_DIR` can select an isolated instance for development or testing.
