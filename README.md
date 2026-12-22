@@ -1,5 +1,7 @@
 # Visible Terminal Bridge for Agent Clients
 
+[简体中文](README.zh-CN.md) | English
+
 Tools for operating real, user-visible terminal sessions from agent clients, including persistent SSH sessions and manual takeover.
 
 ## Shared terminal bridge
