@@ -1,6 +1,7 @@
 {
   "name": "visible-terminal-bridge",
   "version": "0.2.0-dev.0",
+  "license": "Apache-2.0",
   "private": true,
   "description": "Local shared PTY sessions for humans and agent clients",
   "type": "module",
