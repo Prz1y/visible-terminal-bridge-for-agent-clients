@@ -4,7 +4,7 @@
 
 让人类和多个 Agent 客户端（如 Codex、Google Antigravity 以及其他支持 CLI / MCP 的客户端）共享同一个真实、可见的终端会话，支持持久 SSH 连接、实时围观、人工随时接管和无损交接。
 
-> **当前版本说明**：本文依据 `dev` 分支（`bridge` 包版本 `0.2.0-dev.0`）源码、CLI 帮助、英文文档与实测结果编写。Windows 11 后端已完成验证；Unix 后端代码路径已具备，但仍需单独进行端到端实测验证。
+> **当前版本说明**：本文依据当前源码（`bridge` 包版本 `0.2.0-dev.0`）、CLI 帮助、文档与实测结果编写。Windows 11 后端已完成验证；Unix 后端代码路径已具备，但仍需单独进行端到端实测验证。
 
 ---
 
@@ -66,7 +66,7 @@ Agent MCP (stdio) --------------------------+
 ### 1. 安装依赖
 
 ```powershell
-git clone -b dev https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients.git
+git clone https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients.git
 cd visible-terminal-bridge-for-agent-clients/bridge
 npm ci
 ```
@@ -482,3 +482,9 @@ npm run test:windows  # 额外拉起真实 Windows Terminal 窗口与标签页�
 - [桥接详细英文说明（bridge/README.md）](bridge/README.md)
 - [Google Antigravity 集成说明（antigravity/README.md）](antigravity/README.md)
 - [Codex 技能说明（codex/SKILL.md）](codex/SKILL.md)
+
+---
+
+## 9. 许可证
+
+本项目采用 [Apache License 2.0](LICENSE) 开源许可。
