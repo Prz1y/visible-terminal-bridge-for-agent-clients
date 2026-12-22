@@ -8,11 +8,11 @@ The [shared terminal bridge](bridge/README.md) provides managed PTYs, Windows Te
 
 ## Codex
 
-The [Codex skill](codex/codex-visible-terminal/SKILL.md) uses public Windows console APIs to read and interact with the existing visible Codex Desktop terminal.
+The [Codex skill](codex/SKILL.md) uses public Windows console APIs to read and interact with the existing visible Codex Desktop terminal.
 
 ### Install
 
-Copy `codex/codex-visible-terminal` into the Codex skills directory, `$CODEX_HOME/skills` (or `~/.codex/skills` when `CODEX_HOME` is unset). Keep the `codex-visible-terminal` directory name.
+Copy the contents of `codex/` into `$CODEX_HOME/skills/codex-visible-terminal/` (or `~/.codex/skills/codex-visible-terminal/` when `CODEX_HOME` is unset). Use the `codex-visible-terminal` directory name for the installed skill.
 
 Invoke `$codex-visible-terminal` to use the visible terminal for authorized interactive SSH and test-machine operations. The skill is discoverable automatically and includes the terminal control helper and operating instructions.
 

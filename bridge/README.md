@@ -134,7 +134,7 @@ Example local MCP server configuration (adjust the absolute path to the checkout
 
 Write mode adds `terminal_create`, `terminal_acquire`, `terminal_input`, `terminal_release`, `terminal_attach`, `terminal_focus`, `terminal_close_view`, `terminal_close` and `terminal_forget`. They use the same broker as the CLI and viewer.
 
-For Codex, the development branch's [visible terminal skill](../codex/codex-visible-terminal/SKILL.md) includes managed-session routing and retains the native Codex terminal workflow. This prototype can be invoked through the ordinary CLI or an explicitly configured MCP adapter.
+For Codex, the development branch's [visible terminal skill](../codex/SKILL.md) includes managed-session routing and retains the native Codex terminal workflow. This prototype can be invoked through the ordinary CLI or an explicitly configured MCP adapter.
 
 For Google Antigravity, see the [Antigravity integration](../antigravity/README.md) for a portable stdio MCP configuration example, skill, and optional rule built on this bridge.
 
