@@ -183,7 +183,7 @@ export async function attachTerminal(client, session, viewId) {
   }
 
   function request(method, params = {}) {
-    client.request(method, params).catch(reportError);
+    client.request(method, { ...params, viewId }).catch(reportError);
   }
 
   function handleInput(chunk) {
@@ -253,6 +253,7 @@ export async function attachTerminal(client, session, viewId) {
   try {
     const { frame, viewId: registered } = await client.request('attach',
       { session, viewId, viewerPid: process.pid, ...viewportSize(output) });
+    viewId = registered;
     if (finished) return;
     input.setRawMode(true);
     input.setEncoding('utf8');

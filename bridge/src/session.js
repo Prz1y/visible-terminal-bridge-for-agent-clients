@@ -44,7 +44,7 @@ function keySequence(name, modes) {
   };
   if (Object.hasOwn(known, key)) return known[key];
   if (/^ctrl-[a-z]$/.test(key)) return String.fromCharCode(key.charCodeAt(5) - 96);
-  throw new BridgeError('UNKNOWN_KEY', `Unknown terminal key: ${name}`);
+  throw new BridgeError('UNKNOWN_KEY', 'Unknown terminal key.');
 }
 
 function cellColor(cell, foreground) {

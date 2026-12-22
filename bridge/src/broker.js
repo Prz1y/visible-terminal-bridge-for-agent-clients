@@ -11,6 +11,7 @@ import {
   JsonPeer, authenticate, bridgeInfo, checkPermissionProfile, endpoint, prepareRuntimeDirectory,
   publishRegistration, removeRegistration,
 } from './ipc.js';
+import { capabilities, maxPending, negotiate, protocol, requestId, validateRequest } from './protocol.js';
 
 const token = randomBytes(32).toString('hex');
 const sessions = new Map();
@@ -18,7 +19,7 @@ const peers = new Set();
 let stopping = false;
 
 function sessionFor(identifier) {
-  const session = sessions.get(identifier) || [...sessions.values()].find(value => value.name === identifier);
+  const session = sessions.get(identifier);
   requireValue(session, 'SESSION_NOT_FOUND', 'No such terminal session.');
   return session;
 }
@@ -52,9 +53,10 @@ function newSession(params) {
   return session.info();
 }
 
-function attachedViewer(context) {
+function attachedViewer(context, viewId) {
   requireRole(context, 'human');
   requireValue(context.viewer, 'NOT_ATTACHED', 'Attach to a session first.');
+  requireValue(context.viewer.viewId === viewId, 'VIEW_NOT_FOUND', 'No such attached view.');
   return context.viewer;
 }
 
@@ -104,20 +106,20 @@ async function dispatch(context, method, params) {
       requireRole(context, 'human');
       return attachViewer(context, sessionFor(params.session), params);
     case 'view-ready':
-      return viewerReady(attachedViewer(context));
+      return viewerReady(attachedViewer(context, params.viewId));
     case 'human-input': {
-      const { session } = attachedViewer(context);
+      const { session } = attachedViewer(context, params.viewId);
       session.humanInput(params.text);
       return { control: session.info().control };
     }
     case 'human-takeover':
-      return attachedViewer(context).session.takeover();
+      return attachedViewer(context, params.viewId).session.takeover();
     case 'human-grant':
-      return attachedViewer(context).session.grant();
+      return attachedViewer(context, params.viewId).session.grant();
     case 'resize':
-      return resizeViewer(attachedViewer(context), params);
+      return resizeViewer(attachedViewer(context, params.viewId), params);
     case 'detach':
-      attachedViewer(context);
+      attachedViewer(context, params.viewId);
       detachViewer(context);
       return { detached: true };
     case 'close': {
@@ -157,6 +159,12 @@ async function dispatch(context, method, params) {
 const server = net.createServer(socket => {
   const peer = new JsonPeer(socket);
   const context = { peer, role: null, viewer: null, abort: new AbortController() };
+  const pending = new Set();
+  const { runtimeId, brokerInstanceId } = bridgeInfo();
+  let sequence = 0;
+  context.notify = (view, event, data) => peer.send({
+    event, runtimeId, brokerInstanceId, sessionId: view.session.id, viewId: view.viewId, sequence: ++sequence, ...data,
+  });
   peers.add(peer);
   const handshake = setTimeout(() => {
     if (!context.role) socket.destroy();
@@ -168,20 +176,22 @@ const server = net.createServer(socket => {
     peers.delete(peer);
   });
   peer.on('message', async message => {
-    if (!message || !Number.isInteger(message.id)) {
+    if (!requestId.safeParse(message?.id).success || pending.has(message.id) || pending.size >= maxPending) {
       socket.destroy();
       return;
     }
+    pending.add(message.id);
     try {
-      const params = message.params || {};
+      const params = validateRequest(message);
       let result;
       if (message.method === 'hello') {
-        requireValue(!context.role && authenticate(params.token, token), 'AUTHENTICATION_FAILED', 'Invalid bridge authentication.');
-        requireValue(['agent', 'control', 'human'].includes(params.role), 'FORBIDDEN', 'Invalid bridge role.');
+        requireValue(!context.role, 'ALREADY_AUTHENTICATED', 'This connection is already authenticated.');
+        negotiate(params);
+        requireValue(authenticate(params.token, token), 'AUTHENTICATION_FAILED', 'Invalid bridge authentication.');
         checkPermissionProfile(params.permissionProfile);
         context.role = params.role;
         clearTimeout(handshake);
-        result = { authenticated: true, protocol: 1 };
+        result = { authenticated: true, protocol, capabilities, runtimeId, brokerInstanceId };
       } else {
         requireValue(context.role, 'AUTHENTICATION_FAILED', 'Authenticate before requesting terminal operations.');
         result = await dispatch(context, message.method, params);
@@ -194,6 +204,8 @@ const server = net.createServer(socket => {
         message: error instanceof BridgeError ? error.message : 'The terminal operation failed.',
       } });
       if (!(error instanceof BridgeError)) console.error('Terminal operation failed:', error.name || 'Error');
+    } finally {
+      pending.delete(message.id);
     }
   });
 });

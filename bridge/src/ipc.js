@@ -8,9 +8,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { BridgeError, requireValue } from './errors.js';
+import { protocol, capabilities, maxFrameBytes, sessionId, contract, event, failure } from './protocol.js';
 
-const MAX_MESSAGE = 8 * 1024 * 1024;
-const MAX_SOCKET_QUEUE = 8 * 1024 * 1024;
 const windows = process.platform === 'win32';
 
 const defaultDirectory = windows
@@ -29,9 +28,10 @@ export const implementation = { name, version };
 // A stopped instance is still discoverable, without starting a broker for a read.
 export function bridgeInfo(brokerRunning = false) {
   return {
-    ...implementation, protocol: 1, platform: process.platform, nodePath: process.execPath, cliPath,
+    ...implementation, protocol, brokerInstanceId: null, platform: process.platform, nodePath: process.execPath, cliPath,
     runtimeId: instance, runtimeDirectory, brokerRunning,
     capabilities: {
+      methods: capabilities,
       manualAttach: true, viewerHost: windows ? 'windows-terminal' : null,
       views: windows ? ['window', 'tab'] : [], closeView: true, focus: windows,
       close: true, listStatus: ['all', 'active', 'exited'], forget: true,
@@ -90,9 +90,10 @@ export class JsonPeer extends EventEmitter {
   constructor(socket) {
     super();
     this.socket = socket;
-    this.buffer = '';
+    this.buffer = Buffer.alloc(4096);
+    this.length = 0;
+    this.decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
     this.closed = false;
-    socket.setEncoding('utf8');
     socket.on('data', data => this.receive(data));
     socket.on('error', error => this.emit('fault', error));
     socket.on('close', () => {
@@ -102,30 +103,36 @@ export class JsonPeer extends EventEmitter {
   }
 
   receive(data) {
-    this.buffer += data;
-    let newline = this.buffer.indexOf('\n');
-    while (newline >= 0) {
-      const line = this.buffer.slice(0, newline);
-      this.buffer = this.buffer.slice(newline + 1);
-      if (line.length > MAX_MESSAGE) {
-        this.socket.destroy();
-        return;
+    let start = 0;
+    while (start < data.length && !this.socket.destroyed) {
+      const lf = data.indexOf(10, start);
+      const end = lf === -1 ? data.length : lf;
+      const length = this.length + end - start;
+      if (length >= maxFrameBytes) return this.socket.destroy();
+      if (length > this.buffer.length) {
+        const next = Buffer.allocUnsafe(Math.min(maxFrameBytes, Math.max(length, this.buffer.length * 2)));
+        this.buffer.copy(next, 0, 0, this.length);
+        this.buffer = next;
       }
+      data.copy(this.buffer, this.length, start, end);
+      this.length = length;
+      if (lf === -1) return;
+      let message;
       try {
-        this.emit('message', JSON.parse(line));
+        message = JSON.parse(this.decoder.decode(this.buffer.subarray(0, length)));
       } catch {
-        this.socket.destroy();
-        return;
+        return this.socket.destroy();
       }
-      newline = this.buffer.indexOf('\n');
+      this.length = 0;
+      start = lf + 1;
+      this.emit('message', message);
     }
-    if (this.buffer.length > MAX_MESSAGE) this.socket.destroy();
   }
 
   send(message) {
     if (this.closed || this.socket.destroyed) return false;
-    const line = `${JSON.stringify(message)}\n`;
-    if (Buffer.byteLength(line) > MAX_MESSAGE || this.socket.writableLength > MAX_SOCKET_QUEUE) {
+    const line = JSON.stringify(message) + '\n';
+    if (this.socket.writableLength + Buffer.byteLength(line) > maxFrameBytes) {
       this.socket.destroy();
       return false;
     }
@@ -145,21 +152,28 @@ export class BridgeClient extends EventEmitter {
     this.requests = new Map();
     this.nextId = 1;
     peer.on('message', message => {
-      if (message.event) {
+      if (message?.event) {
+        if (!event.safeParse(message).success) return peer.socket.destroy();
         this.emit('event', message);
         return;
       }
-      const pending = this.requests.get(message.id);
+      const pending = this.requests.get(message?.id);
       if (!pending) return;
       this.requests.delete(message.id);
       clearTimeout(pending.timer);
-      if (message.error) pending.reject(new BridgeError(message.error.code, message.error.message));
+      if (pending.method === 'hello' && message.result && message.result.protocol !== protocol) {
+        pending.reject(new BridgeError('UNSUPPORTED_VERSION', 'Upgrade the broker to protocol 2.'));
+      } else if (message.error ? !failure.safeParse(message).success :
+        !Object.hasOwn(contract, pending.method) || !contract[pending.method].result.safeParse(message.result).success) {
+        pending.reject(new BridgeError('STATE_UNKNOWN', 'Invalid broker response. Check the session before retrying.'));
+        peer.socket.destroy();
+      } else if (message.error) pending.reject(new BridgeError(message.error.code, message.error.message));
       else pending.resolve(message.result);
     });
     peer.on('closed', () => {
       for (const request of this.requests.values()) {
         clearTimeout(request.timer);
-        request.reject(new BridgeError('DISCONNECTED', 'The bridge connection closed. Read the session before retrying input.'));
+        request.reject(new BridgeError('STATE_UNKNOWN', 'The bridge connection closed. Read the session before retrying input.'));
       }
       this.requests.clear();
       this.emit('closed');
@@ -173,7 +187,7 @@ export class BridgeClient extends EventEmitter {
         this.requests.delete(id);
         reject(new BridgeError('REQUEST_TIMEOUT', 'The bridge did not respond in time. Read the session before retrying input.'));
       }, timeoutMs);
-      this.requests.set(id, { resolve, reject, timer });
+      this.requests.set(id, { method, resolve, reject, timer });
       if (!this.peer.send({ id, method, params })) {
         clearTimeout(timer);
         this.requests.delete(id);
@@ -201,9 +215,11 @@ async function connectExisting(role) {
       socket.once('error', () => { clearTimeout(timer); reject(new BridgeError('BROKER_UNAVAILABLE', 'The local terminal bridge is not running.')); });
     });
     const client = new BridgeClient(new JsonPeer(socket));
-    await client.request('hello', {
+    client.hello = await client.request('hello', {
+      minProtocol: protocol, maxProtocol: protocol,
       token: registration.token, role, permissionProfile: process.env.CODEX_PERMISSION_PROFILE ?? null,
     }, 2000);
+    requireValue(client.hello.runtimeId === instance, 'STALE_INSTANCE', 'Unexpected bridge runtime.');
     return client;
   } catch (error) {
     socket.destroy();
@@ -233,7 +249,7 @@ async function startBroker() {
       client.close();
       return;
     } catch (error) {
-      if (!['BROKER_UNAVAILABLE', 'AUTHENTICATION_FAILED', 'DISCONNECTED'].includes(error.code)) throw error;
+      if (error.code !== 'BROKER_UNAVAILABLE') throw error;
       await new Promise(resolve => setTimeout(resolve, 100));
     }
   }
@@ -245,10 +261,18 @@ export async function connectBridge({ role = 'agent', autoStart = false } = {}) 
   try {
     return await connectExisting(role);
   } catch (error) {
-    if (!autoStart || !['BROKER_UNAVAILABLE', 'AUTHENTICATION_FAILED', 'DISCONNECTED'].includes(error.code)) throw error;
+    if (!autoStart || error.code !== 'BROKER_UNAVAILABLE') throw error;
     await startBroker();
     return connectExisting(role);
   }
+}
+
+// Names are local conveniences. Only the resolved UUID crosses the wire.
+export async function resolveSession(client, identifier) {
+  if (sessionId.safeParse(identifier).success) return identifier;
+  const match = (await client.request('list')).find(item => item.name === identifier);
+  requireValue(match, 'SESSION_NOT_FOUND', 'No such terminal session.');
+  return match.id;
 }
 
 export async function discoverBridge() {

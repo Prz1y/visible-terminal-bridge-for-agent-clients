@@ -83,7 +83,7 @@ function disconnect(view, reason) {
   const wasPrimary = primary(session) === view;
   if (context) {
     context.viewer = null;
-    if (reason) context.peer.send({ event: 'detach', session: session.id });
+    if (reason) context.notify(view, 'detach');
     for (const [event, listener] of Object.entries(listeners)) session.off(event, listener);
     connected.delete(view);
     delete view.context;
@@ -132,9 +132,9 @@ export async function attachViewer(context, session, { viewId, viewerPid, cols, 
   requireValue(view.session === session && view.state === 'opening' && !view.context,
     'INVALID_VIEW', 'The view launch is stale, already bound or for a different session.');
   const listeners = {
-    frame: frame => context.peer.send({ event: 'frame', session: session.id, frame }),
-    control: control => context.peer.send({ event: 'control', session: session.id, control }),
-    exit: info => context.peer.send({ event: 'exit', session: session.id, info }),
+    frame: frame => context.notify(view, 'frame', { frame }),
+    control: control => context.notify(view, 'control', { control }),
+    exit: info => context.notify(view, 'exit', { info }),
   };
   Object.assign(view, { cols, rows, viewerPid, context, listeners });
   context.viewer = view;
@@ -157,11 +157,11 @@ export async function viewerReady(view) {
   requireValue(view.state === 'opening', 'ALREADY_ATTACHED', 'This view is already attached.');
   if (view.windowId) {
     const identity = await windowOperation(view);
-    if (view.state !== 'opening') return;
+    if (view.state !== 'opening') return describe(view);
     if (identity.hwnd) view.identity = identity;
     if (identity.hwnd && view.expectedHandle && identity.hwnd !== view.expectedHandle) {
       disconnect(view, 'TAB_HOST_CHANGED');
-      return;
+      return describe(view);
     }
   }
   view.state = 'attached';

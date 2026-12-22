@@ -12,6 +12,8 @@
     "bridge": "node src/cli.js",
     "mcp": "node src/cli.js mcp",
     "test": "node test/smoke.js",
+    "schema": "node src/schema.js",
+    "test:protocol": "node test/protocol.js",
     "test:windows": "node test/smoke.js --windows"
   },
   "engines": {
@@ -22,5 +24,8 @@
     "@xterm/headless": "6.0.0",
     "node-pty": "1.1.0",
     "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "ajv": "8.20.0"
   }
 }

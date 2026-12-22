@@ -68,9 +68,10 @@ async function stdinText(limit = Infinity) {
 }
 
 async function call(method, params, { role = 'agent', autoStart = false, timeoutMs } = {}) {
-  const { connectBridge } = await import('./ipc.js');
+  const { connectBridge, resolveSession } = await import('./ipc.js');
   const client = await connectBridge({ role, autoStart });
   try {
+    if (params.session && method !== 'forget') params.session = await resolveSession(client, params.session);
     const result = await client.request(method, params, timeoutMs);
     console.log(JSON.stringify(result, null, 2));
   } finally {
@@ -200,10 +201,10 @@ async function main() {
       // WT can construct a fresh environment. Select the launching instance
       // before ipc.js resolves any paths or reads a registration.
       if (values['runtime-dir']) process.env.VTB_RUNTIME_DIR = values['runtime-dir'];
-      const { connectBridge } = await import('./ipc.js');
+      const { connectBridge, resolveSession } = await import('./ipc.js');
       const client = await connectBridge({ role: 'human' });
       try {
-        await attachTerminal(client, sessionArgument(positionals), values['view-id']);
+        await attachTerminal(client, await resolveSession(client, sessionArgument(positionals)), values['view-id']);
       } finally {
         client.close();
       }

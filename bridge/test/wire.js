@@ -1,0 +1,89 @@
+// Independent JSON-lines client and isolated process fixture. No VTB imports.
+import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
+import { once } from 'node:events';
+import fs from 'node:fs/promises';
+import net from 'node:net';
+import os from 'node:os';
+import path from 'node:path';
+import { createInterface } from 'node:readline';
+import { setTimeout as delay } from 'node:timers/promises';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
+
+export const exec = promisify(execFile);
+export const cwd = fileURLToPath(new URL('../', import.meta.url));
+export const cliPath = path.join(cwd, 'src', 'cli.js');
+
+export async function connect(endpoint) {
+  const socket = net.createConnection(endpoint);
+  await once(socket, 'connect');
+  socket.on('error', () => {});
+  socket.setTimeout(30000, () => socket.destroy());
+  const lines = createInterface({ input: socket })[Symbol.asyncIterator]();
+  let next = 0;
+  const events = [];
+  async function receive() {
+    for (;;) {
+      const line = await lines.next();
+      assert.ok(!line.done, 'Unexpected disconnect');
+      const message = JSON.parse(line.value);
+      if (!message.event) return message;
+      events.push(message);
+    }
+  }
+  async function request(method, params = {}, extra = {}) {
+    const id = ++next;
+    socket.write(JSON.stringify({ id, method, params, ...extra }) + '\n');
+    const reply = await receive();
+    assert.equal(reply.id, id);
+    return reply;
+  }
+  async function call(method, params) {
+    const reply = await request(method, params);
+    assert.equal(reply.error?.code, undefined, method);
+    return reply.result;
+  }
+  async function denied(code, method, params, extra) {
+    assert.equal((await request(method, params, extra)).error?.code, code, method);
+  }
+  return { socket, events, request, receive, call, denied };
+}
+
+export async function isolated(test) {
+  const runtime = await fs.mkdtemp(path.join(os.tmpdir(), 'vtb-wire-'));
+  const env = { ...process.env, VTB_RUNTIME_DIR: runtime };
+  const sockets = [];
+  const file = name => path.join(runtime, name);
+  async function cli(...args) {
+    const { stdout } = await exec(process.execPath, [cliPath, ...args], { cwd, env, windowsHide: true, timeout: 20000 });
+    return JSON.parse(stdout);
+  }
+  try {
+    const offline = await cli('info');
+    assert.equal(offline.brokerRunning, false);
+    const { pid } = await cli('start');
+    const info = await cli('info');
+    const registration = JSON.parse(await fs.readFile(file('broker.json'), 'utf8'));
+    assert.ok(info.brokerRunning && info.runtimeDirectory === runtime);
+    assert.equal(info.runtimeId, offline.runtimeId);
+    assert.equal(registration.pid, pid);
+    async function peer() {
+      const client = await connect(registration.endpoint);
+      sockets.push(client.socket);
+      return client;
+    }
+    const hello = { minProtocol: 2, maxProtocol: 2, role: 'agent', token: registration.token };
+    await test({ file, env, cli, info, registration, peer, hello });
+  } finally {
+    for (const socket of sockets) socket.destroy();
+    if ((await cli('info')).brokerRunning) {
+      for (const { id } of await cli('list')) await cli('close', id);
+      await cli('stop');
+    }
+    for (let i = 0; i < 100 && (await fs.readdir(runtime)).includes('broker.json'); ++i) await delay(50);
+    assert.ok(!(await fs.readdir(runtime)).includes('broker.json'));
+    await fs.rm(file('broker.log'), { force: true, maxRetries: 5 });
+    await fs.rmdir(runtime);
+  }
+}

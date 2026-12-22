@@ -12,6 +12,8 @@ Agent MCP (stdio) ----------+
 
 The broker owns the child process and terminal emulator. Detaching a viewer or disconnecting an agent leaves the process running. The headless xterm emulator parses PTY output into screen cells, and the attached human terminal renders those cells with colors and cursor position. Terminal device queries are answered inside the broker, keeping terminal-generated replies separate from human keystrokes.
 
+See [VTB protocol 2](PROTOCOL.md) for negotiation, the public schema, version 1 migration and an independent client.
+
 ## Install and run
 
 Use Node.js 20 or newer and npm. Install dependencies in this directory with `npm ci`. Windows uses the ConPTY DLL shipped by `node-pty`. Its `useConptyDll` option is marked experimental by upstream. It closes the PTY by handle and avoids the default backend's delayed console enumeration and PID fallback. Review native package installation scripts under your local npm policy.

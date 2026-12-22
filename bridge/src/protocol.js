@@ -1,0 +1,147 @@
+import * as z from 'zod/v4';
+import { requireValue } from './errors.js';
+
+export const protocol = 2;
+export const maxFrameBytes = 8 * 1024 * 1024; // Includes the LF on JSON-lines.
+export const maxPending = 64;
+export const requestId = z.int().positive();
+const string = z.string();
+const label = string.min(1);
+const flag = z.boolean();
+const count = z.int().nonnegative();
+const uuid = z.uuid();
+export const sessionId = uuid;
+const object = z.strictObject;
+const empty = object({});
+const strings = z.array(string);
+const runtimeId = string.regex(/^[a-f0-9]{24}$/);
+const instance = { runtimeId, brokerInstanceId: uuid.nullable() };
+const methods = z.array(label);
+const role = z.enum(['agent', 'control', 'human']);
+const version = z.int().positive();
+const timeoutMs = z.int().min(1).max(300000).optional();
+const size = object({ cols: z.int().min(2).max(1000), rows: z.int().min(1).max(500) });
+const target = object({ session: uuid });
+const viewTarget = object({ viewId: uuid });
+const status = z.enum(['active', 'exited', 'all']);
+
+export const envelope = object({
+  id: requestId, method: label.max(64), params: z.unknown(), brokerInstanceId: uuid.optional(),
+});
+export const failure = object({ id: requestId, error: object({ code: label, message: label }) });
+
+const info = object({
+  name: label, version: label, protocol: z.literal(protocol), platform: label,
+  nodePath: label, cliPath: label, ...instance, runtimeDirectory: label, brokerRunning: flag,
+  capabilities: object({
+    methods, manualAttach: flag, viewerHost: string.nullable(), views: strings, closeView: flag,
+    focus: flag, close: flag, listStatus: z.array(status), forget: flag, envRefs: flag,
+    wsl: flag, observe: strings,
+  }),
+});
+const control = object({
+  owner: z.enum(['available', 'agent', 'human']), agent: string.nullable(), generation: count,
+});
+const sessionInfo = object({
+  id: uuid, name: label, pid: count, program: label, status: z.enum(['running', 'closing', 'exited']),
+  exit: object({ exitCode: z.int(), signal: z.int().optional() }).nullable(), size, control,
+});
+const view = object({
+  viewId: uuid, sessionId: uuid, kind: z.enum(['manual', 'window', 'tab']),
+  state: z.enum(['opening', 'attached', 'failed', 'disconnected']), primary: flag,
+  viewerPid: count.nullable(), windowId: label.optional(), windowHandle: count.optional(),
+  windowPid: count.optional(), reason: label.optional(),
+});
+const cursor = object({ col: count, row: count });
+const screen = sessionInfo.extend({ revision: count, cursor, buffer: z.enum(['normal', 'alternate']) });
+const full = screen.extend({ lines: strings });
+const snapshot = z.union([
+  full.extend({ incremental: z.literal(false), history: strings.optional() }),
+  screen.extend({ incremental: z.literal(true), baseRevision: count, changes: z.array(object({ row: count, text: string })) }),
+]);
+const frame = sessionInfo.extend({
+  revision: count, cursor, rows: strings,
+  modes: object({ applicationCursorKeys: flag, applicationKeypad: flag, bracketedPaste: flag }),
+});
+const receipt = object({ submitted: z.literal(true), session: uuid, revision: count });
+const observed = receipt.extend({
+  beforeRevision: count, reason: z.enum(['matched', 'observed', 'quiet', 'session-exited', 'timeout']), snapshot: full,
+});
+const observation = z.union([
+  object({ timeoutMs }), object({ text: label, timeoutMs }),
+  object({ quietMs: z.int().positive(), timeoutMs }), object({ exit: z.literal(true), timeoutMs }),
+]);
+const input = target.extend({ lease: uuid, expectRevision: count.optional(), observe: observation.optional() });
+export const inputFields = {
+  ...input.shape, line: string.regex(/^[^\r\n]*$/).optional(), text: string.optional(), keys: z.array(label).min(1).optional(),
+};
+const action = z.union(['line', 'text', 'keys'].map(key => input.extend({ [key]: inputFields[key].unwrap() })));
+
+const eventBase = object({ ...instance, sequence: requestId, sessionId: uuid, viewId: uuid });
+export const event = z.discriminatedUnion('event', [
+  eventBase.extend({ event: z.literal('control'), control }),
+  eventBase.extend({ event: z.literal('exit'), info: sessionInfo }),
+  eventBase.extend({ event: z.literal('frame'), frame }),
+  eventBase.extend({ event: z.literal('detach') }),
+]);
+
+// The broker, first-party clients and JSON Schema export use this same table.
+function method(params, result) { return { params, result }; }
+export const contract = {
+  hello: method(object({
+    minProtocol: version, maxProtocol: version, requireCapabilities: z.array(label.max(64)).max(64).optional(),
+    token: label.max(256), role, permissionProfile: string.nullable().optional(),
+  }), object({ authenticated: z.literal(true), protocol: z.literal(protocol), ...instance, capabilities: methods })),
+  ping: method(empty, object({ running: z.literal(true), pid: count, sessions: count })),
+  info: method(empty, info),
+  list: method(object({ status: status.optional() }),
+    z.array(sessionInfo.extend({ viewerCount: count, views: z.array(view) }))),
+  secret: method(object({ value: label.max(8192) }), object({ ref: uuid, expiresAt: z.iso.datetime() })),
+  create: method(object({
+    name: label.optional(), program: label.optional(), args: strings.optional(), cwd: label.optional(),
+    ...size.partial().shape, envRefs: z.record(string, uuid).optional(), wsl: flag.optional(),
+  }), sessionInfo),
+  snapshot: method(target.extend({ since: count.optional(), history: count.max(1000).optional() }), snapshot),
+  wait: method(target.extend({ text: label, timeoutMs, afterRevision: count.optional() }),
+    object({ matched: flag, reason: z.enum(['matched', 'timeout', 'exited']), snapshot: full })),
+  acquire: method(target.extend({ agent: label }), object({ session: uuid, lease: uuid, control })),
+  release: method(target.extend({ lease: uuid }), control),
+  input: method(action, z.union([receipt, observed])),
+  open: method(target.extend({ tabOf: uuid.optional(), requestId: label.max(128).optional() }), view),
+  focus: method(viewTarget, object({ viewId: uuid, focused: flag, reason: label })),
+  'close-view': method(viewTarget, view),
+  attach: method(target.extend({ viewId: uuid.optional(), viewerPid: z.int().positive().optional(), ...size.shape }),
+    object({ frame, primary: flag, viewId: uuid })),
+  'view-ready': method(viewTarget, view),
+  'human-input': method(viewTarget.extend({ text: label }), object({ control })),
+  'human-takeover': method(viewTarget, control),
+  'human-grant': method(viewTarget, control),
+  resize: method(viewTarget.extend(size.shape), size),
+  detach: method(viewTarget, object({ detached: z.literal(true) })),
+  close: method(target.extend({ agent: label.optional(), lease: uuid.optional(), confirm: flag.optional() }),
+    sessionInfo.extend({ pending: flag })),
+  forget: method(target, object({ session: uuid, forgotten: z.literal(true) })),
+  stop: method(empty, object({ stopping: z.literal(true) })),
+};
+export const capabilities = Object.keys(contract).filter(name => name !== 'hello');
+
+export function validateRequest(message) {
+  requireValue(envelope.safeParse(message).success, 'INVALID_REQUEST', 'Invalid request envelope.');
+  const { method, params } = message;
+  requireValue(Object.hasOwn(contract, method), 'UNKNOWN_METHOD', 'Unknown bridge method.');
+  if (method === 'hello') {
+    requireValue(params?.minProtocol !== undefined && params?.maxProtocol !== undefined,
+      'UNSUPPORTED_VERSION', 'Protocol 2 requires an explicit version range. Upgrade the client.');
+  }
+  requireValue(contract[method].params.safeParse(params).success, 'INVALID_PARAMS', 'Invalid method parameters.');
+  requireValue(message.brokerInstanceId === undefined, 'STALE_INSTANCE', 'The requested broker instance cannot be verified.');
+  return params;
+}
+
+export function negotiate({ minProtocol, maxProtocol, requireCapabilities = [] }) {
+  requireValue(minProtocol <= maxProtocol, 'INVALID_PARAMS', 'Invalid protocol range.');
+  requireValue(minProtocol <= protocol && maxProtocol >= protocol,
+    'UNSUPPORTED_VERSION', 'No compatible bridge protocol version.');
+  requireValue(requireCapabilities.every(name => capabilities.includes(name)),
+    'CAPABILITY_UNAVAILABLE', 'A required protocol capability is unavailable.');
+}
