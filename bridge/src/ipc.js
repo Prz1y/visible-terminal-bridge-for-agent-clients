@@ -2,7 +2,7 @@ import { EventEmitter } from 'node:events';
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import fs from 'node:fs/promises';
-import { openSync, closeSync } from 'node:fs';
+import { openSync, closeSync, readFileSync } from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
@@ -22,6 +22,23 @@ const instance = createHash('sha256').update(windows ? runtimeDirectory.toLowerC
 export const endpoint = windows ? `\\\\.\\pipe\\visible-terminal-bridge-${instance}` : path.join(runtimeDirectory, 'bridge.sock');
 const registrationPath = path.join(runtimeDirectory, 'broker.json');
 const brokerPath = fileURLToPath(new URL('./broker.js', import.meta.url));
+export const cliPath = fileURLToPath(new URL('./cli.js', import.meta.url));
+const { name, version } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
+export const implementation = { name, version };
+
+// A stopped instance is still discoverable, without starting a broker for a read.
+export function bridgeInfo(brokerRunning = false) {
+  return {
+    ...implementation, protocol: 1, platform: process.platform, nodePath: process.execPath, cliPath,
+    runtimeId: instance, runtimeDirectory, brokerRunning,
+    capabilities: {
+      manualAttach: true, viewerHost: windows ? 'windows-terminal' : null,
+      views: windows ? ['window', 'tab'] : [], closeView: true, focus: windows,
+      close: true, listStatus: ['all', 'active', 'exited'], forget: true,
+      envRefs: true, wsl: windows, observe: ['change', 'text', 'quiet', 'exit'],
+    },
+  };
+}
 
 export function checkPermissionProfile(profile = process.env.CODEX_PERMISSION_PROFILE) {
   if (profile !== undefined && profile !== null && String(profile).replace(/^:/, '') !== 'danger-full-access') {
@@ -231,5 +248,18 @@ export async function connectBridge({ role = 'agent', autoStart = false } = {}) 
     if (!autoStart || !['BROKER_UNAVAILABLE', 'AUTHENTICATION_FAILED', 'DISCONNECTED'].includes(error.code)) throw error;
     await startBroker();
     return connectExisting(role);
+  }
+}
+
+export async function discoverBridge() {
+  let client;
+  try {
+    client = await connectBridge();
+    return await client.request('info');
+  } catch (error) {
+    if (error.code === 'BROKER_UNAVAILABLE') return bridgeInfo();
+    throw error;
+  } finally {
+    client?.close();
   }
 }

@@ -8,6 +8,22 @@ const { Terminal } = xterm;
 const MAX_PENDING_OUTPUT = 1024 * 1024;
 const SNAPSHOT_LIMIT = 8;
 
+function validateObservation(options) {
+  requireValue(options && typeof options === 'object' && !Array.isArray(options) &&
+    Object.keys(options).every(key => ['text', 'timeoutMs', 'quietMs', 'exit'].includes(key)),
+  'INVALID_WAIT', 'Specify observation options: text, quietMs or exit, and timeoutMs.');
+  const { text, timeoutMs = 10000, quietMs, exit } = options;
+  requireValue(exit === undefined || exit === true && text === undefined && quietMs === undefined,
+    'INVALID_WAIT', 'Use exit alone to observe process termination.');
+  requireValue(text === undefined || typeof text === 'string' && text.length > 0,
+    'INVALID_WAIT', 'Expected text must be nonempty.');
+  requireValue(Number.isInteger(timeoutMs) && timeoutMs > 0 && timeoutMs <= 300000,
+    'INVALID_WAIT', 'Wait timeout must be between 1 and 300000 milliseconds.');
+  requireValue(quietMs === undefined || text === undefined && Number.isInteger(quietMs) &&
+    quietMs > 0 && quietMs < timeoutMs,
+  'INVALID_WAIT', 'Use either text or a positive quiet interval shorter than the timeout.');
+}
+
 export function validateSize(cols, rows) {
   requireValue(Number.isInteger(cols) && cols >= 2 && cols <= 1000 &&
     Number.isInteger(rows) && rows >= 1 && rows <= 500,
@@ -76,7 +92,7 @@ function styledLine(line, columns) {
 }
 
 export class TerminalSession extends EventEmitter {
-  constructor({ name, program, args = [], cwd, cols = 100, rows = 30 }) {
+  constructor({ name, program, args = [], cwd, env, cols = 100, rows = 30 }) {
     super();
     validateSize(cols, rows);
     this.id = randomUUID();
@@ -95,7 +111,10 @@ export class TerminalSession extends EventEmitter {
     this.snapshots = new Map();
     try {
       this.pty = pty.spawn(program, args, {
-        name: 'xterm-256color', cols, rows, cwd, env: { ...process.env, TERM: 'xterm-256color' },
+        name: 'xterm-256color', cols, rows, cwd, env,
+        // The bundled ConPTY closes by handle, avoiding node-pty's delayed
+        // console enumeration and fallback kill by numeric PID on Windows.
+        useConptyDll: process.platform === 'win32',
       });
     } catch (error) {
       this.terminal.dispose();
@@ -108,9 +127,10 @@ export class TerminalSession extends EventEmitter {
     this.pty.onData(data => this.enqueueOutput(data));
     this.pty.onExit(exit => {
       this.exit = exit;
-      this.status = 'exited';
+      this.status = 'closing';
       this.setControl('available');
       this.pending.then(() => {
+        this.status = 'exited';
         this.emit('screen');
         this.scheduleFrame();
         this.emit('exit', this.info());
@@ -201,7 +221,7 @@ export class TerminalSession extends EventEmitter {
     this.pty.write(data);
   }
 
-  async agentInput({ lease, text, line, keys, expectRevision }) {
+  async agentInput({ lease, text, line, keys, expectRevision, observe }, signal) {
     this.checkLease(lease);
     await this.pending;
     this.checkLease(lease);
@@ -222,8 +242,14 @@ export class TerminalSession extends EventEmitter {
       requireValue(typeof text === 'string', 'INVALID_INPUT', 'Text input must be a string.');
       data = text;
     }
+    if (observe !== undefined) validateObservation(observe);
+    const beforeRevision = this.revision;
     this.pty.write(data);
-    return { submitted: true, session: this.id, revision: this.revision };
+    const receipt = { submitted: true, session: this.id, revision: beforeRevision };
+    if (observe === undefined) return receipt;
+    // From here on the operation is read-only, even if ownership changes.
+    const result = await this.observeScreen(observe, beforeRevision, signal);
+    return { ...receipt, beforeRevision, ...result };
   }
 
   async resize(cols, rows) {
@@ -275,28 +301,37 @@ export class TerminalSession extends EventEmitter {
     return { ...current, incremental: false };
   }
 
-  async waitFor({ text, timeoutMs = 10000, afterRevision }, signal) {
-    requireValue(typeof text === 'string' && text.length > 0, 'INVALID_WAIT', 'Expected text must be nonempty.');
-    requireValue(Number.isInteger(timeoutMs) && timeoutMs > 0 && timeoutMs <= 300000,
-      'INVALID_WAIT', 'Wait timeout must be between 1 and 300000 milliseconds.');
+  async waitFor({ text, timeoutMs, afterRevision }, signal) {
+    requireValue(text !== undefined, 'INVALID_WAIT', 'Expected text must be nonempty.');
+    validateObservation({ text, timeoutMs });
     await this.pending;
+    const { reason, snapshot } = await this.observeScreen({ text, timeoutMs }, afterRevision, signal);
+    return { matched: reason === 'matched', reason: reason === 'session-exited' ? 'exited' : reason, snapshot };
+  }
+
+  observeScreen({ text, timeoutMs = 10000, quietMs, exit }, afterRevision, signal) {
     return new Promise((resolve, reject) => {
-      let timer;
+      let timer, quietTimer;
       const cleanup = () => {
         clearTimeout(timer);
+        clearTimeout(quietTimer);
         this.off('screen', check);
         signal?.removeEventListener('abort', abort);
       };
-      const finish = (matched, reason) => {
+      const finish = reason => {
         cleanup();
-        resolve({ matched, reason, snapshot: this.screen() });
+        resolve({ reason, snapshot: this.screen() });
       };
       const check = () => {
-        const screen = this.screen();
-        if ((afterRevision === undefined || screen.revision > afterRevision) && screen.lines.join('\n').includes(text)) {
-          finish(true, 'matched');
+        clearTimeout(quietTimer);
+        const changed = afterRevision === undefined || this.revision > afterRevision;
+        if (changed && text !== undefined && this.screen().lines.join('\n').includes(text)) {
+          finish('matched');
         } else if (this.status === 'exited') {
-          finish(false, 'exited');
+          finish('session-exited');
+        } else if (changed && text === undefined && !exit) {
+          if (quietMs) quietTimer = setTimeout(() => finish('quiet'), quietMs);
+          else finish('observed');
         }
       };
       const abort = () => {
@@ -305,7 +340,7 @@ export class TerminalSession extends EventEmitter {
       };
       this.on('screen', check);
       signal?.addEventListener('abort', abort, { once: true });
-      timer = setTimeout(() => finish(false, 'timeout'), timeoutMs);
+      timer = setTimeout(() => finish('timeout'), timeoutMs);
       if (signal?.aborted) abort();
       else check();
     });
@@ -339,12 +374,24 @@ export class TerminalSession extends EventEmitter {
     }, 25);
   }
 
-  close() {
+  async close() {
     if (this.status === 'running') {
-      this.status = 'closing';
       this.pty.kill();
+      this.closeRequested = true;
+      if (this.status === 'running') this.status = 'closing';
     }
-    return this.info();
+    if (this.status !== 'exited') {
+      await new Promise(resolve => {
+        const finish = () => {
+          clearTimeout(timer);
+          this.off('exit', finish);
+          resolve();
+        };
+        const timer = setTimeout(finish, 5000);
+        this.once('exit', finish);
+      });
+    }
+    return { ...this.info(), pending: this.status !== 'exited' };
   }
 
   dispose() {

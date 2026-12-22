@@ -1,14 +1,18 @@
 #!/usr/bin/env node
 import { parseArgs } from 'node:util';
-import { connectBridge } from './ipc.js';
 import { attachTerminal } from './attach.js';
 import { BridgeError, requireValue } from './errors.js';
 
 const HELP = `Visible Terminal Bridge (development prototype)
 
-  start                                  Start the local broker
-  new [--name NAME] [--cwd DIR] [--program FILE] [-- ARG ...]
-  list                                   List sessions
+  info                                   Discover the broker, runtime and CLI
+  start [--foreground]                   Start the local broker
+  new [--name NAME] [--cwd DIR] [--program FILE] [--env-ref NAME=REF]... [--wsl] [-- ARG ...]
+  secret --stdin                         Register a one-use secret from a pipe
+  list [--status active|exited|all]      List sessions and views (default all)
+  open SESSION [--tab-of VIEW_ID] [--request-id ID]  Open a window or tab
+  focus VIEW_ID                          Request and check foreground focus
+  close-view VIEW_ID                     Detach only this viewer
   attach SESSION                         Open a human view in this terminal
   read SESSION [--since REV] [--history N]
   wait SESSION --text TEXT [--timeout MS] [--after REV]
@@ -18,8 +22,14 @@ const HELP = `Visible Terminal Bridge (development prototype)
   key SESSION --lease LEASE KEY... [--expect REV]
   release SESSION --lease LEASE          Release agent control
   close SESSION                          End one session explicitly
+  forget SESSION_ID                      Discard one exited session and screen
   stop                                   Stop the broker after sessions exit
   mcp [--allow-write] [--agent NAME]      Start the stdio MCP adapter
+
+line, text and key optionally observe output after submission:
+  [--observe | --until TEXT | --quiet MS | --until-exit] [--timeout MS]
+Observation is not proof of success. Never resend on timeout without checking.
+Pass secret references only to new. Never put credentials in command arguments.
 
 In an attached human terminal, any typed input takes control.
 The bottom status bar displays the owner and available handoff shortcuts.
@@ -46,15 +56,19 @@ function integer(value, label) {
   return parsed;
 }
 
-async function stdinText() {
+async function stdinText(limit = Infinity) {
   requireValue(!process.stdin.isTTY, 'INVALID_INPUT', 'Use a pipe for --stdin or the interactive human attachment for hidden input.');
   process.stdin.setEncoding('utf8');
   let text = '';
-  for await (const chunk of process.stdin) text += chunk;
+  for await (const chunk of process.stdin) {
+    text += chunk;
+    requireValue(text.length <= limit, 'INVALID_INPUT', 'Input exceeds the size limit.');
+  }
   return text;
 }
 
 async function call(method, params, { role = 'agent', autoStart = false, timeoutMs } = {}) {
+  const { connectBridge } = await import('./ipc.js');
   const client = await connectBridge({ role, autoStart });
   try {
     const result = await client.request(method, params, timeoutMs);
@@ -72,21 +86,63 @@ async function main() {
     case '-h':
       process.stdout.write(HELP);
       return;
-    case 'start':
-      await call('ping', {}, { role: 'control', autoStart: true });
+    case 'info': {
+      const { discoverBridge } = await import('./ipc.js');
+      console.log(JSON.stringify(await discoverBridge(), null, 2));
       return;
+    }
+    case 'start': {
+      const { values } = argumentsFor(args, { foreground: BOOLEAN });
+      if (values.foreground) {
+        const { discoverBridge } = await import('./ipc.js');
+        requireValue(!(await discoverBridge()).brokerRunning, 'BROKER_RUNNING', 'A broker is already running.');
+        await import('./broker.js');
+        await call('ping', {}, { role: 'control' });
+      } else await call('ping', {}, { role: 'control', autoStart: true });
+      return;
+    }
+    case 'secret': {
+      const { values, positionals } = argumentsFor(args, { stdin: BOOLEAN });
+      requireValue(values.stdin && !positionals.length, 'INVALID_ARGUMENTS', 'Pipe the value to secret --stdin.');
+      const value = (await stdinText(8194)).replace(/\r?\n$/, '');
+      await call('secret', { value }, { role: 'control', autoStart: true });
+      return;
+    }
     case 'new': {
       const { values, positionals } = argumentsFor(args, {
         name: STRING, cwd: STRING, program: STRING, cols: STRING, rows: STRING,
+        'env-ref': { ...STRING, multiple: true }, wsl: BOOLEAN,
       });
-      await call('create', { name: values.name, cwd: values.cwd || process.cwd(),
+      const envRefs = Object.create(null);
+      for (const pair of values['env-ref'] || []) {
+        const [key, ref, extra] = pair.split('=');
+        requireValue(key && ref && extra === undefined && !Object.hasOwn(envRefs, key),
+          'INVALID_ENV', 'Specify each --env-ref NAME=REF once.');
+        envRefs[key] = ref;
+      }
+      await call('create', { name: values.name, cwd: values.cwd || process.cwd(), envRefs, wsl: values.wsl,
         program: values.program, args: positionals, cols: integer(values.cols, 'cols'), rows: integer(values.rows, 'rows') },
       { role: 'control', autoStart: true });
       return;
     }
-    case 'list':
-      await call('list', {});
+    case 'list': {
+      const { values } = argumentsFor(args, { status: STRING });
+      await call('list', { status: values.status });
       return;
+    }
+    case 'open': {
+      const { values, positionals } = argumentsFor(args, { 'tab-of': STRING, 'request-id': STRING });
+      await call('open', { session: sessionArgument(positionals), tabOf: values['tab-of'], requestId: values['request-id'] },
+        { timeoutMs: 16000 });
+      return;
+    }
+    case 'focus':
+    case 'close-view': {
+      const { positionals } = argumentsFor(args);
+      requireValue(positionals.length === 1, 'INVALID_ARGUMENTS', 'Specify one view ID.');
+      await call(command, { viewId: positionals[0] });
+      return;
+    }
     case 'read': {
       const { values, positionals } = argumentsFor(args, { since: STRING, history: STRING });
       await call('snapshot', { session: sessionArgument(positionals), since: integer(values.since, 'since'), history: integer(values.history, 'history') });
@@ -117,6 +173,7 @@ async function main() {
     case 'key': {
       const { values, positionals } = argumentsFor(args, {
         lease: STRING, text: STRING, stdin: BOOLEAN, expect: STRING,
+        observe: BOOLEAN, until: STRING, quiet: STRING, 'until-exit': BOOLEAN, timeout: STRING,
       });
       const session = command === 'key' ? positionals.shift() : sessionArgument(positionals);
       requireValue(session && values.lease, 'INVALID_ARGUMENTS', 'Specify a session and its current input lease.');
@@ -129,22 +186,33 @@ async function main() {
           'INVALID_ARGUMENTS', 'Specify --text, or use --stdin with text input.');
         params[command] = values.stdin ? await stdinText() : values.text;
       }
-      await call('input', params);
+      const observing = values.observe || values['until-exit'] || values.until !== undefined || values.quiet !== undefined;
+      requireValue(observing || values.timeout === undefined, 'INVALID_ARGUMENTS', 'Specify an observation mode with --timeout.');
+      if (observing) {
+        params.observe = { text: values.until, quietMs: integer(values.quiet, 'quiet'), exit: values['until-exit'],
+          timeoutMs: integer(values.timeout, 'timeout') ?? 10000 };
+      }
+      await call('input', params, { timeoutMs: observing ? params.observe.timeoutMs + 3000 : undefined });
       return;
     }
     case 'attach': {
-      const { positionals } = argumentsFor(args);
+      const { values, positionals } = argumentsFor(args, { 'view-id': STRING, 'runtime-dir': STRING });
+      // WT can construct a fresh environment. Select the launching instance
+      // before ipc.js resolves any paths or reads a registration.
+      if (values['runtime-dir']) process.env.VTB_RUNTIME_DIR = values['runtime-dir'];
+      const { connectBridge } = await import('./ipc.js');
       const client = await connectBridge({ role: 'human' });
       try {
-        await attachTerminal(client, sessionArgument(positionals));
+        await attachTerminal(client, sessionArgument(positionals), values['view-id']);
       } finally {
         client.close();
       }
       return;
     }
+    case 'forget':
     case 'close': {
       const { positionals } = argumentsFor(args);
-      await call('close', { session: sessionArgument(positionals) }, { role: 'control' });
+      await call(command, { session: sessionArgument(positionals) }, { role: 'control' });
       return;
     }
     case 'stop':

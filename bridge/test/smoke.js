@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { promisify } from 'node:util';
 import fs from 'node:fs/promises';
 import os from 'node:os';
@@ -16,8 +17,10 @@ const cliPath = path.join(directory, 'src', 'cli.js');
 const runtime = await fs.mkdtemp(path.join(os.tmpdir(), 'vtb-smoke-'));
 const env = { ...process.env, VTB_RUNTIME_DIR: runtime };
 const windows = process.platform === 'win32';
+const desktop = process.argv.includes('--windows');
 const shell = windows ? 'powershell.exe' : '/bin/sh';
 let viewer;
+let otherViewer;
 let viewerExited = false;
 let mcp;
 let passed = false;
@@ -67,16 +70,158 @@ async function mcpCall(name, args = {}) {
   return JSON.parse(result.content[0].text);
 }
 
+async function mcpError(code, name, args) {
+  const result = await mcp.callTool({ name, arguments: args });
+  assert.equal(result.isError, true);
+  assert.equal(JSON.parse(result.content[0].text).code, code);
+}
+
+function gone(pid) {
+  try { process.kill(pid, 0); return false; }
+  catch (error) { if (error.code === 'ESRCH') return true; throw error; }
+}
+
+async function testSecrets() {
+  const value = randomBytes(32).toString('hex') + ' !%$&=';
+  const digest = createHash('sha256').update(value).digest('hex');
+  const run = exec(process.execPath, [cliPath, 'secret', '--stdin'], { cwd: directory, env, windowsHide: true });
+  run.child.stdin.end(value + '\r\n');
+  const { stdout, stderr } = await run;
+  const { ref } = JSON.parse(stdout);
+  const envRefs = { VTB_TEST_SECRET: ref };
+  const args = ['test/env-fixture.js', digest];
+  await expectError('INVALID_ENV', 'new', '--env-ref', `1BAD=${ref}`);
+  const created = await mcpCall('terminal_create', { program: process.execPath, args, envRefs, wsl: windows });
+  await mcpError('INVALID_SECRET_REF', 'terminal_create', { program: process.execPath, args, envRefs });
+  const session = created.id;
+  await waitText(session, 'ENV_OK');
+  const final = await eventually(async () => {
+    const screen = await mcpCall('terminal_snapshot', { session, history: 100 });
+    return screen.status === 'exited' && screen;
+  }, 'structured program exit');
+  assert.equal(final.exit.exitCode, 0);
+  assert.ok(final.history.length > 0);
+  const evidence = [stdout, stderr, created, final, await mcpCall('terminal_list'), await mcpCall('terminal_info'),
+    ...await Promise.all(['broker.json', 'broker.log'].map(file => fs.readFile(path.join(runtime, file), 'utf8')))];
+  assert.ok(!JSON.stringify(evidence).includes(value), 'Secret leaked into command output, registration or logs');
+  await cli('forget', session);
+  console.log('PASS one-use stdin reference, child environment, argv, screen/history, log and registration checks');
+}
+
+async function testWindows(session, secondSession) {
+  // Two transient clients racing to open the same view must share its handshake.
+  const launches = Promise.all([cli('open', session), mcpCall('terminal_attach', { session })]);
+  await eventually(async () => (await cli('list')).find(item => item.id === session)
+    .views.some(view => view.state === 'opening'), 'pending launch in list');
+  const [a, retry] = await launches;
+  assert.equal(a.state, 'attached');
+  assert.equal(a.viewId, retry.viewId);
+  const b = await mcpCall('terminal_attach', { session: secondSession });
+  assert.equal(b.state, 'attached');
+  assert.notEqual(a.windowId, b.windowId);
+  assert.ok(a.windowHandle && b.windowHandle);
+  assert.notEqual(a.windowHandle, b.windowHandle);
+  assert.notEqual(a.viewerPid, b.viewerPid);
+  const listed = await mcpCall('terminal_list', { status: 'active' });
+  for (const view of [a, b]) {
+    const item = listed.find(item => item.id === view.sessionId);
+    assert.equal(item.viewerCount, 1);
+    assert.equal(item.control.owner, 'agent', 'The visible terminal received input during launch');
+    assert.equal(item.views.find(v => v.viewId === view.viewId).primary, true);
+    assert.equal(gone(view.viewerPid), false);
+  }
+  const tab = await cli('open', secondSession, '--tab-of', a.viewId);
+  assert.equal(tab.state, 'attached');
+  assert.equal(tab.windowId, a.windowId);
+  assert.equal(tab.windowHandle, a.windowHandle);
+  assert.equal(tab.primary, false);
+  for (const view of [b, a, tab]) {
+    const result = view === b ? await cli('focus', view.viewId) :
+      await mcpCall('terminal_focus', { viewId: view.viewId });
+    assert.ok(['focused', 'foreground-denied', 'tab-selection-unsupported'].includes(result.reason), result.reason);
+    assert.equal(result.focused, result.reason === 'focused');
+    console.log(`Windows Terminal ${view.kind} ${view.viewId}: ${result.reason}`);
+  }
+  const detached = await mcpCall('terminal_close_view', { viewId: b.viewId });
+  assert.equal(detached.state, 'disconnected');
+  await eventually(() => gone(b.viewerPid), 'dedicated window viewer exit');
+  await expectError('NOT_ATTACHED', 'focus', b.viewId);
+  assert.equal((await cli('list')).find(item => item.id === secondSession)
+    .views.find(view => view.viewId === tab.viewId).primary, true);
+  await cli('close-view', a.viewId);
+  await eventually(() => gone(a.viewerPid), 'first viewer exit');
+  const reopened = await cli('open', session);
+  assert.equal(reopened.state, 'attached');
+  assert.notEqual(reopened.viewId, a.viewId);
+  assert.equal(gone(tab.viewerPid), false);
+  for (const item of await cli('list', '--status', 'active')) {
+    assert.equal(item.control.owner, 'agent', 'The visible terminal received input during focus or reopen');
+  }
+  console.log('PASS simultaneous open, two persistent WT windows, tab, primary succession, detach and reopen');
+  return { reopened, tab };
+}
+
+async function testFailedLaunch() {
+  // Resolve the app alias under an empty test directory in this broker only.
+  const foreground = exec(process.execPath, [cliPath, 'start', '--foreground'], {
+    cwd: directory, env: { ...env, LOCALAPPDATA: runtime }, windowsHide: true, timeout: 30000,
+  });
+  await eventually(async () => (await cli('info')).brokerRunning, 'user-started foreground broker');
+  await expectError('BROKER_RUNNING', 'start', '--foreground');
+  const created = await cli('new', '--program', 'cmd.exe', '--', '/d', '/q');
+  const first = await cli('open', created.id);
+  assert.equal(first.reason, 'LAUNCH_FAILED');
+  const retry = await mcpCall('terminal_attach', { session: created.id });
+  assert.equal(retry.state, 'failed');
+  assert.notEqual(retry.viewId, first.viewId);
+  const [item] = await cli('list');
+  assert.equal(item.viewerCount, 0);
+  assert.equal(item.views.length, 2);
+  assert.equal(item.pid, created.pid);
+  assert.equal(item.status, 'running');
+  await cli('close', created.id);
+  await cli('stop');
+  assert.equal(JSON.parse((await foreground).stdout).running, true);
+  console.log('PASS WT launch failure and retry retain the PTY without attached viewers');
+}
+
 try {
+  assert.ok(!desktop || windows, 'The desktop smoke requires Windows Terminal');
+  const offline = await cli('info');
+  assert.equal(offline.brokerRunning, false);
+  assert.equal(offline.cliPath, cliPath);
+  assert.equal(offline.nodePath, process.execPath);
+  mcp = await mcpStart(false);
+  const readTools = (await mcp.listTools()).tools.map(tool => tool.name);
+  assert.deepEqual(readTools.sort(), ['terminal_info', 'terminal_list', 'terminal_snapshot', 'terminal_wait']);
+  assert.deepEqual(await mcpCall('terminal_info'), { ...offline, writeEnabled: false });
   const created = await cli('new', '--name', 'smoke-shell', '--program', shell, '--', ...(windows ? ['-NoLogo', '-NoProfile'] : []));
   const session = created.id;
   const leaseA = (await cli('acquire', session, '--agent', 'smoke-cli-a')).lease;
+  assert.equal((await mcpCall('terminal_snapshot', { session })).pid, created.pid);
+  await mcp.close();
+  mcp = await mcpStart(true);
+  const online = await mcpCall('terminal_info');
+  assert.deepEqual(online, { ...offline, brokerRunning: true, writeEnabled: true });
+  const registration = JSON.parse(await fs.readFile(path.join(runtime, 'broker.json'), 'utf8'));
+  assert.ok(!JSON.stringify(online).includes(registration.token));
+  assert.ok(!JSON.stringify(online).includes(leaseA));
+  const createdViaMcp = await mcpCall('terminal_create', { name: 'smoke-mcp-created',
+    program: windows ? 'cmd.exe' : '/bin/sh', args: windows ? ['/d', '/q'] : [], cwd: directory });
+  const secondSession = createdViaMcp.id;
+  const secondLease = (await cli('acquire', secondSession, '--agent', 'smoke-cli-second')).lease;
+  await mcpError('AGENT_CONTROL', 'terminal_close', { session: secondSession, lease: secondLease, confirm: true });
+  await mcpError('SESSION_ACTIVE', 'terminal_forget', { session: secondSession });
+  await expectError('SESSION_ACTIVE', 'forget', secondSession);
+  console.log('PASS offline/online discovery, read-only defaults, exact owner and exited-only protection');
   const before = await cli('read', session);
   const initial = windows
     ? "$bridgeValue=41; Write-Output ('BRIDGE_'+'AGENT_A')"
     : "bridgeValue=41; printf '%s%s\\n' BRIDGE_ AGENT_A";
-  await cli('line', session, '--lease', leaseA, '--text', initial);
-  const first = await waitText(session, 'BRIDGE_AGENT_A');
+  const firstReceipt = await cli('line', session, '--lease', leaseA, '--text', initial, '--until', 'BRIDGE_AGENT_A');
+  assert.equal(firstReceipt.reason, 'matched');
+  assert.ok(firstReceipt.snapshot.revision > firstReceipt.beforeRevision);
+  const first = firstReceipt.snapshot;
   assert.equal(first.pid, created.pid);
   const delta = await cli('read', session, '--since', String(before.revision));
   assert.equal(delta.incremental, true);
@@ -111,6 +256,12 @@ try {
   await new Promise(resolve => setTimeout(resolve, 200));
   assert.equal((await cli('read', session)).control.owner, 'agent');
 
+  let secondOutput = '';
+  let secondExited = false;
+  otherViewer = pty.spawn(process.execPath, [cliPath, 'attach', secondSession], { cols: 120, rows: 35, cwd: directory, env });
+  otherViewer.onData(data => { secondOutput += data; });
+  otherViewer.onExit(() => { secondExited = true; });
+  await eventually(() => secondOutput.includes('Control: Agent (smoke-cli-second)'), 'independent second status bar');
   const human = windows
     ? "Write-Output ('BRIDGE_HUMAN_'+$bridgeValue)"
     : "printf '%s%s\\n' BRIDGE_HUMAN_ \"$bridgeValue\"";
@@ -119,6 +270,14 @@ try {
   await eventually(() => statusLine().includes('Control: Human'), 'the status bar updates when a human takes control');
   await expectError('LEASE_REVOKED', 'line', session, '--lease', leaseA, '--text', 'echo UNEXPECTED_WRITE');
   await expectError('HUMAN_CONTROL', 'acquire', session, '--agent', 'smoke-cli-b');
+  await mcpError('LEASE_REVOKED', 'terminal_close', { session, lease: leaseA, confirm: true });
+  const other = (await cli('list')).find(item => item.id === secondSession);
+  assert.equal(other.control.agent, 'smoke-cli-second');
+  assert.equal(other.views[0].kind, 'manual');
+  assert.equal((await cli('focus', other.views[0].viewId)).reason, 'unsupported-host');
+  await cli('close-view', other.views[0].viewId);
+  await eventually(() => secondExited, 'manual viewer returns to its caller');
+  otherViewer = undefined;
   viewer.write(`${human.slice(1)}\r`);
   assert.equal((await waitText(session, 'BRIDGE_HUMAN_41')).pid, created.pid);
   await eventually(() => visibleText().includes('BRIDGE_HUMAN_41'), 'human result on the visible viewer');
@@ -153,10 +312,11 @@ try {
   assert.equal(tui.size.rows, 23);
   assert.ok(statusLine().includes('Control: Agent (smoke-cli-b)'), 'The status bar stays visible in a full-screen TUI');
   assert.ok(tui.lines.every(line => !line.includes('Control: Agent')), 'The PTY screen excludes the viewer status bar');
-  await cli('key', session, '--lease', leaseB, 'left');
+  assert.equal((await cli('key', session, '--lease', leaseB, 'left', '--observe')).reason, 'observed');
   await waitText(session, 'BRIDGE_TUI_LEFT');
-  await cli('key', session, '--lease', leaseB, 'tab');
-  await waitText(session, 'BRIDGE_TUI_TAB');
+  const quiet = await cli('key', session, '--lease', leaseB, 'tab', '--quiet', '150');
+  assert.equal(quiet.reason, 'quiet');
+  assert.ok(quiet.snapshot.lines.join('\n').includes('BRIDGE_TUI_TAB'));
   await cli('key', session, '--lease', leaseB, 'esc');
   await waitText(session, 'BRIDGE_TUI_ESC');
   await cli('key', session, '--lease', leaseB, 'ctrl-c');
@@ -164,34 +324,30 @@ try {
   await cli('release', session, '--lease', leaseB);
   console.log('PASS alternate-screen TUI, cursor/key interaction and Ctrl+C');
 
-  mcp = await mcpStart(false);
-  const readTools = (await mcp.listTools()).tools.map(tool => tool.name);
-  assert.deepEqual(readTools.sort(), ['terminal_list', 'terminal_snapshot', 'terminal_wait']);
-  assert.equal((await mcpCall('terminal_snapshot', { session })).pid, created.pid);
-  await mcp.close();
-  mcp = await mcpStart(true);
   const leaseMcp = (await mcpCall('terminal_acquire', { session })).lease;
-  await mcpCall('terminal_input', { session, lease: leaseMcp, line: windows
+  const quick = await mcpCall('terminal_input', { session, lease: leaseMcp, line: windows
     ? "Write-Output ('BRIDGE_'+'MCP_OK')" : "printf '%s%s\\n' BRIDGE_ MCP_OK" });
   assert.equal((await mcpCall('terminal_wait', { session, text: 'BRIDGE_MCP_OK' })).matched, true);
+  assert.deepEqual(Object.keys(quick).sort(), ['revision', 'session', 'submitted']);
+  await mcpError('INVALID_WAIT', 'terminal_input', { session, lease: leaseMcp, line: 'exit',
+    observe: { quietMs: 500, timeoutMs: 100 } });
+  const delayed = await mcpCall('terminal_input', { session, lease: leaseMcp,
+    line: windows ? "Start-Sleep -Milliseconds 350; Write-Output ('OUTPUT_'+'LATE')" : "sleep 1; echo OUTPUT_''LATE",
+    observe: { text: 'OUTPUT_LATE', timeoutMs: 5000 } });
+  assert.equal(delayed.reason, 'matched');
+  assert.ok(delayed.snapshot.lines.join('\n').includes('OUTPUT_LATE'));
+  const timeout = await mcpCall('terminal_input', { session, lease: leaseMcp,
+    line: windows ? '$bridgeValue++' : 'bridgeValue=$((bridgeValue+1))', observe: { text: 'NEVER_EMITTED', timeoutMs: 300 } });
+  assert.equal(timeout.reason, 'timeout');
+  assert.equal(timeout.snapshot.status, 'running');
+  console.log('PASS quick receipt, change, quiet, delayed literal and bounded timeout');
   assert.equal((await mcpCall('terminal_snapshot', { session })).pid, created.pid);
   await mcpCall('terminal_release', { session, lease: leaseMcp });
-
-  const createdViaMcp = await mcpCall('terminal_create', { name: 'smoke-mcp-created',
-    program: windows ? 'cmd.exe' : '/bin/sh', args: windows ? ['/d', '/q'] : [], cwd: directory });
+  await testSecrets();
   await mcp.close();
-  mcp = undefined;
+  mcp = await mcpStart(true);
   assert.equal((await cli('read', createdViaMcp.id)).pid, createdViaMcp.pid);
   console.log('PASS real stdio MCP discovery, read-only default, session creation and cross-client operation');
-
-  const secondSession = createdViaMcp.id;
-  const secondLease = (await cli('acquire', secondSession, '--agent', 'smoke-cli-second')).lease;
-  await cli('line', secondSession, '--lease', secondLease, '--text', 'echo BRIDGE_SECOND_SHELL_OK');
-  await eventually(async () => (await cli('read', secondSession)).lines.some(line => line.trim() === 'BRIDGE_SECOND_SHELL_OK'),
-    'the second shell actually emitted its command output');
-  await cli('line', secondSession, '--lease', secondLease, '--text', 'exit');
-  await eventually(async () => (await cli('read', secondSession)).status === 'exited', 'second shell exit');
-  console.log(`PASS managed ${windows ? 'Windows CMD' : 'second Unix shell'} session`);
 
   await assert.rejects(() => exec(process.execPath, [cliPath, 'list'], { cwd: directory,
     env: { ...env, CODEX_PERMISSION_PROFILE: ':workspace' }, windowsHide: true }), error => {
@@ -204,20 +360,59 @@ try {
   await eventually(() => viewerExited, 'human viewer detach');
   visible.dispose();
   assert.equal((await cli('read', session)).pid, created.pid);
-  await cli('close', session);
-  await eventually(async () => (await cli('read', session)).status === 'exited', 'PTY process shutdown');
+  const lease = (await mcpCall('terminal_acquire', { session })).lease;
+  const views = desktop && await testWindows(session, secondSession);
+  const preserved = await mcpCall('terminal_input', { session, lease,
+    line: windows ? "Write-Output ('ONCE_'+$bridgeValue)" : 'echo ONCE_$bridgeValue', observe: { text: 'ONCE_42' } });
+  assert.equal(preserved.reason, 'matched');
+  assert.equal(preserved.snapshot.pid, created.pid);
+  await mcpError('CONFIRM_REQUIRED', 'terminal_close', { session, lease });
+  await mcpError('LEASE_REVOKED', 'terminal_close', { session, lease: leaseMcp, confirm: true });
+  await mcpError('SESSION_NOT_FOUND', 'terminal_close', { session: randomUUID(), lease, confirm: true });
+  const closed = await mcpCall('terminal_close', { session, lease, confirm: true });
+  assert.equal(closed.status, 'exited');
+  assert.equal(closed.pending, false);
+  assert.ok(closed.exit);
+  await eventually(() => gone(created.pid), 'actual PTY process exit');
+  if (views) {
+    await eventually(() => gone(views.reopened.viewerPid), 'MCP close cleans up the viewer');
+    assert.equal(gone(views.tab.viewerPid), false);
+  }
+  assert.deepEqual(await mcpCall('terminal_close', { session }), closed);
+  assert.equal((await cli('list')).length, 2);
+  assert.deepEqual((await mcpCall('terminal_list', { status: 'active' })).map(s => s.id), [secondSession]);
+  assert.deepEqual((await cli('list', '--status', 'exited')).map(s => s.id), [session]);
+  assert.equal((await mcpCall('terminal_snapshot', { session })).status, 'exited');
+  await mcpCall('terminal_forget', { session });
+  const replacement = await cli('new', '--name', created.name, '--program', shell, '--', ...(windows ? ['-NoProfile'] : []));
+  await mcpError('SESSION_NOT_FOUND', 'terminal_close', { session, confirm: true, lease });
+  assert.equal((await cli('read', replacement.id)).status, 'running');
+  assert.equal((await cli('close', replacement.id)).status, 'exited');
+  await expectError('SESSIONS_RUNNING', 'stop');
+  console.log('PASS authorized MCP close, actual exit, retry, filters, forget, stale ID and stop refusal');
+
+  await cli('line', secondSession, '--lease', secondLease, '--text', 'echo BRIDGE_SECOND_SHELL_OK');
+  await eventually(async () => (await cli('read', secondSession)).lines.some(line => line.trim() === 'BRIDGE_SECOND_SHELL_OK'),
+    'the second shell actually emitted its command output');
+  const failed = await cli('line', secondSession, '--lease', secondLease, '--text', 'exit 17', '--until-exit');
+  assert.equal(failed.reason, 'session-exited');
+  assert.equal(failed.snapshot.exit.exitCode, 17);
+  if (views) await eventually(() => gone(views.tab.viewerPid), 'WT tab viewer exit');
+  console.log(`PASS independent ${windows ? 'Windows CMD' : 'Unix shell'} lease and immediate nonzero exit observation`);
   await cli('stop');
   await eventually(async () => {
     try { await fs.access(path.join(runtime, 'broker.json')); return false; }
     catch (error) { return error.code === 'ENOENT'; }
   }, 'broker registration removal');
   console.log('PASS viewer detach preserves the PTY and explicit shutdown removes the broker registration');
+  if (desktop) await testFailedLaunch();
   passed = true;
 } catch (error) {
   console.error(error);
   console.error(`Isolated runtime retained for diagnosis: ${runtime}`);
 } finally {
   await mcp?.close().catch(() => {});
+  otherViewer?.write('\x1dd');
   if (viewer && !viewerExited) {
     viewer.write('\x1dd');
     await new Promise(resolve => setTimeout(resolve, 300));

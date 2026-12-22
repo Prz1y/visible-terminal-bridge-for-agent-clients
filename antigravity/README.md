@@ -47,7 +47,7 @@ Notes:
 
 - On Windows, using the full path to `node.exe` avoids `PATH` resolution issues in GUI-launched Antigravity processes. On macOS/Linux, use `node` or the full path to your Node.js binary.
 - Use a distinct `--agent` value (for example `antigravity-neon`) so the attached terminal status bar identifies which client holds the lease.
-- `--allow-write` exposes creation and input tools (`terminal_create`, `terminal_acquire`, `terminal_input`, `terminal_release`). Omit `--allow-write` for read-only observation (`terminal_list`, `terminal_snapshot`, `terminal_wait`).
+- Omit `--allow-write` for read-only discovery and observation. Enable it only for approved creation, input and lifecycle operations.
 
 ### Reload and inspect in Antigravity
 
@@ -57,13 +57,19 @@ Notes:
 
 | Tool | Role | Requires `--allow-write` |
 | --- | --- | --- |
-| `terminal_list` | List managed sessions and current owners | No |
+| `terminal_info` | Discover runtime, capabilities and Node/CLI paths | No |
+| `terminal_list` | List sessions, owners and views, optionally filtered by status | No |
 | `terminal_snapshot` | Read active screen, cursor, and revision | No |
 | `terminal_wait` | Wait for literal screen text without sending input | No |
-| `terminal_create` | Start an authorized managed PTY | Yes |
+| `terminal_create` | Start an authorized PTY, optionally with `envRefs` | Yes |
+| `terminal_attach` | Open a verified Windows Terminal view or tab | Yes |
+| `terminal_focus` | Request and check focus by view ID | Yes |
+| `terminal_close_view` | Detach one viewer while retaining the PTY | Yes |
 | `terminal_acquire` | Obtain an input lease when available | Yes |
-| `terminal_input` | Submit `line`, `text`, or `keys` under a lease | Yes |
+| `terminal_input` | Submit `line`, `text`, or `keys` with optional `observe` | Yes |
 | `terminal_release` | Release the lease without stopping the PTY | Yes |
+| `terminal_close` | End an explicitly authorized PTY under its current lease | Yes |
+| `terminal_forget` | Discard a selected exited session after evidence collection | Yes |
 
 ## 2. Install the skill
 
@@ -80,24 +86,14 @@ If you want Antigravity to prefer `visible-terminal-bridge` by default for autho
 
 ## 4. Verify end-to-end
 
-1. Call `terminal_list` from Antigravity to verify connection to the shared broker and read-only visibility of any active sessions.
+1. Call `terminal_info` from Antigravity or Neon. Check `runtimeId`, `brokerRunning` and `writeEnabled`. Use `terminal_list` with `{"status":"active"}` for normal selection.
 2. Create a disposable local smoke session with `terminal_create` (for example `name: "antigravity-smoke"`, `program: "powershell.exe"`, `args: ["-NoLogo", "-NoProfile"]` on Windows, or your local shell on Unix).
-3. Call `terminal_acquire`, send a benign command via `terminal_input`, wait for its marker with `terminal_wait`, and confirm the screen and PID with `terminal_snapshot`.
-4. Optionally open a human viewer in a local terminal to test live ownership handoff:
-
-   ```powershell
-   node bridge/src/cli.js attach antigravity-smoke
-   ```
-
-   Confirm the status bar shows `Agent (<agent-name>)`. Typing any ordinary key switches control to `Human` and invalidates the agent's lease; pressing `Ctrl+]` then `g` returns control to `Available` so Antigravity can acquire a fresh lease on the same PTY.
-5. Call `terminal_release`, and end only the disposable smoke session when finished:
-
-   ```powershell
-   node bridge/src/cli.js close antigravity-smoke
-   ```
-
-   Do not run `stop` on the shared broker while other active sessions are still needed.
+3. Call `terminal_acquire` and submit a benign command with `terminal_input`. For PowerShell use `line` set to `Write-Output ('AGY_'+'READY')` and `observe` set to `{"text":"AGY_READY"}`. Confirm `reason=matched`, the output and the PID in `snapshot`.
+4. Call `terminal_attach` for the session. Verify `state=attached`, then `terminal_focus` by `viewId`. Confirm the status bar shows `Agent (<agent-name>)`. Typing a key switches that session to `Human` and revokes its lease. Press `Ctrl+]` then `g` to grant control and acquire a fresh lease.
+5. Detach the viewer with `terminal_close_view` and verify the PTY PID and lease persist. Release the lease to leave the session running. To end an explicitly authorized disposable session, keep its valid lease and pass it to `terminal_close` with the exact session UUID and `confirm: true`. Verify `status=exited` before `terminal_forget`. Leave shared brokers running.
 
 ## CLI fallback and boundaries
 
-If MCP is unavailable in a given environment, Antigravity can drive the same broker via `node <checkout>/bridge/src/cli.js` (`list`, `read`, `wait`, `acquire`, `line`, `text`, `key`, `release`). Always respect Antigravity's configured permissions and sandbox boundaries, never use the bridge to bypass denied actions, and keep local paths, active session identifiers, and credentials out of committed files.
+Use `nodePath`, `cliPath` and `runtimeDirectory` from `terminal_info`. Without MCP, use `vt-bridge info` if installed or `node <checkout>/bridge/src/cli.js info`. Never enumerate process command lines. If the client reclaims jobs, start the broker in an approved persistent operator terminal with `start --foreground` and use the broker's `open` command. Manual `attach SESSION` remains available in an interactive terminal.
+
+Respect Antigravity's permissions and sandbox. Keep credentials out of MCP, arguments and shell history. See the [bridge guide](../bridge/README.md) for one-use environment references, observation limits and viewer failure states.

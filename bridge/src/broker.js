@@ -3,15 +3,18 @@ import { randomBytes } from 'node:crypto';
 import path from 'node:path';
 import { BridgeError, requireValue } from './errors.js';
 import { TerminalSession, validateSize } from './session.js';
+import { registerSecret, childEnvironment } from './secrets.js';
 import {
-  JsonPeer, authenticate, checkPermissionProfile, endpoint, prepareRuntimeDirectory,
+  openView, focusView, closeView, listViews, endViews, attachViewer, detachViewer, viewerReady, resizeViewer,
+} from './views.js';
+import {
+  JsonPeer, authenticate, bridgeInfo, checkPermissionProfile, endpoint, prepareRuntimeDirectory,
   publishRegistration, removeRegistration,
 } from './ipc.js';
 
 const token = randomBytes(32).toString('hex');
 const sessions = new Map();
 const peers = new Set();
-const viewers = new Map();
 let stopping = false;
 
 function sessionFor(identifier) {
@@ -35,63 +38,18 @@ function newSession(params) {
   'INVALID_NAME', 'Specify a nonempty session name that is not a session ID.');
   requireValue(!name || ![...sessions.values()].some(session => session.name === name),
     'NAME_EXISTS', 'A session with that name already exists.');
+  validateSize(cols, rows);
+  const env = childEnvironment(params);
   let session;
   try {
-    session = new TerminalSession({ name, program, args, cwd, cols, rows });
+    session = new TerminalSession({ name, program, args, cwd, env, cols, rows });
   } catch (error) {
     if (error instanceof BridgeError) throw error;
-    throw new BridgeError('SPAWN_FAILED', `Could not start the requested terminal program (${error.code || error.message}).`);
+    throw new BridgeError('SPAWN_FAILED', 'Could not start the requested terminal program.');
   }
   sessions.set(session.id, session);
-  viewers.set(session.id, new Set());
+  session.once('exit', () => endViews(session, { keepManual: !session.closeRequested }));
   return session.info();
-}
-
-function detachViewer(context) {
-  const viewer = context.viewer;
-  if (!viewer) return;
-  context.viewer = null;
-  const { session, listeners } = viewer;
-  session.off('frame', listeners.frame);
-  session.off('control', listeners.control);
-  session.off('exit', listeners.exit);
-  const group = viewers.get(session.id);
-  const primary = group?.values().next().value === viewer;
-  group?.delete(viewer);
-  const successor = group?.values().next().value;
-  if (primary && successor && session.status === 'running') {
-    session.resize(successor.cols, successor.rows).catch(() => {});
-  }
-}
-
-async function attachViewer(context, params) {
-  requireValue(!context.viewer, 'ALREADY_ATTACHED', 'This viewer is already attached.');
-  const session = sessionFor(params.session);
-  validateSize(params.cols, params.rows);
-  const group = viewers.get(session.id);
-  const first = group.size === 0;
-  const viewer = {
-    session, cols: params.cols, rows: params.rows,
-    listeners: {
-      frame: frame => context.peer.send({ event: 'frame', session: session.id, frame }),
-      control: control => context.peer.send({ event: 'control', session: session.id, control }),
-      exit: info => context.peer.send({ event: 'exit', session: session.id, info }),
-    },
-  };
-  context.viewer = viewer;
-  group.add(viewer);
-  try {
-    if (first && session.status === 'running') await session.resize(params.cols, params.rows);
-    requireValue(!context.peer.closed, 'DISCONNECTED', 'The viewer disconnected.');
-    session.on('frame', viewer.listeners.frame);
-    session.on('control', viewer.listeners.control);
-    session.on('exit', viewer.listeners.exit);
-    const frame = await session.currentFrame();
-    return { frame, primary: group.values().next().value === viewer };
-  } catch (error) {
-    detachViewer(context);
-    throw error;
-  }
 }
 
 function attachedViewer(context) {
@@ -105,8 +63,18 @@ async function dispatch(context, method, params) {
   switch (method) {
     case 'ping':
       return { running: true, pid: process.pid, sessions: sessions.size };
-    case 'list':
-      return [...sessions.values()].map(session => session.info());
+    case 'info':
+      return bridgeInfo(true);
+    case 'list': {
+      const { status = 'all' } = params;
+      requireValue(['active', 'exited', 'all'].includes(status), 'INVALID_STATUS', 'Use active, exited or all.');
+      return [...sessions.values()]
+        .filter(session => status === 'all' || (session.status === 'exited') === (status === 'exited'))
+        .map(session => ({ ...session.info(), ...listViews(session) }));
+    }
+    case 'secret':
+      requireRole(context, 'control');
+      return registerSecret(params.value);
     case 'create':
       requireRole(context, 'agent', 'control');
       return newSession(params);
@@ -122,10 +90,21 @@ async function dispatch(context, method, params) {
       return sessionFor(params.session).release(params.lease);
     case 'input':
       requireRole(context, 'agent');
-      return sessionFor(params.session).agentInput(params);
+      return sessionFor(params.session).agentInput(params, context.abort.signal);
+    case 'open':
+      requireRole(context, 'agent', 'control');
+      return openView(sessionFor(params.session), params);
+    case 'focus':
+      requireRole(context, 'agent', 'control');
+      return focusView(params.viewId);
+    case 'close-view':
+      requireRole(context, 'agent', 'control');
+      return closeView(params.viewId);
     case 'attach':
       requireRole(context, 'human');
-      return attachViewer(context, params);
+      return attachViewer(context, sessionFor(params.session), params);
+    case 'view-ready':
+      return viewerReady(attachedViewer(context));
     case 'human-input': {
       const { session } = attachedViewer(context);
       session.humanInput(params.text);
@@ -135,23 +114,35 @@ async function dispatch(context, method, params) {
       return attachedViewer(context).session.takeover();
     case 'human-grant':
       return attachedViewer(context).session.grant();
-    case 'resize': {
-      const viewer = attachedViewer(context);
-      validateSize(params.cols, params.rows);
-      viewer.cols = params.cols;
-      viewer.rows = params.rows;
-      if (viewers.get(viewer.session.id).values().next().value === viewer && viewer.session.status === 'running') {
-        await viewer.session.resize(params.cols, params.rows);
-      }
-      return viewer.session.info().size;
-    }
+    case 'resize':
+      return resizeViewer(attachedViewer(context), params);
     case 'detach':
       attachedViewer(context);
       detachViewer(context);
       return { detached: true };
-    case 'close':
-      requireRole(context, 'control');
-      return sessionFor(params.session).close();
+    case 'close': {
+      requireRole(context, 'agent', 'control');
+      const session = context.role === 'control' ? sessionFor(params.session) : sessions.get(params.session);
+      requireValue(session, 'SESSION_NOT_FOUND', 'Specify an existing session ID.');
+      if (context.role === 'agent' && session.status === 'running') {
+        requireValue(params.confirm === true, 'CONFIRM_REQUIRED', 'Closing a PTY requires explicit user authorization.');
+        session.checkLease(params.lease);
+        requireValue(session.control.agent === params.agent, 'AGENT_CONTROL', 'Another agent owns this lease.');
+      }
+      const result = await session.close();
+      if (!result.pending) endViews(session);
+      return result;
+    }
+    case 'forget': {
+      requireRole(context, 'agent', 'control');
+      const session = sessions.get(params.session);
+      requireValue(session, 'SESSION_NOT_FOUND', 'Specify an existing session ID.');
+      requireValue(session.status === 'exited', 'SESSION_ACTIVE', 'Only an exited session can be forgotten.');
+      endViews(session, { forget: true });
+      sessions.delete(session.id);
+      session.dispose();
+      return { session: session.id, forgotten: true };
+    }
     case 'stop':
       requireRole(context, 'control');
       requireValue(![...sessions.values()].some(session => session.status !== 'exited'),

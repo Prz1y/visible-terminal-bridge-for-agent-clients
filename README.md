@@ -4,7 +4,7 @@ Tools for operating real, user-visible terminal sessions from agent clients, inc
 
 ## Shared terminal bridge (development prototype)
 
-The `dev` branch includes an [independent terminal bridge](bridge/README.md) with managed PTY sessions, a human terminal viewer, a JSON CLI, and a stdio MCP adapter. The broker owns the session and arbitrates input across agent clients and the human viewer.
+The [shared terminal bridge](bridge/README.md) provides managed PTYs, Windows Terminal windows and tabs, a manual viewer, a JSON CLI and a stdio MCP adapter. Discover the instance with `terminal_info` or `node bridge/src/cli.js info`. The broker owns each session and gives human input priority over agent leases.
 
 ## Codex
 

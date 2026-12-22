@@ -136,7 +136,7 @@ class TerminalView {
   }
 }
 
-export async function attachTerminal(client, session) {
+export async function attachTerminal(client, session, viewId) {
   const input = process.stdin;
   const output = process.stdout;
   requireValue(input.isTTY && output.isTTY && typeof input.setRawMode === 'function',
@@ -164,7 +164,8 @@ export async function attachTerminal(client, session) {
       queued.push(message);
       return;
     }
-    if (message.event === 'frame') view.render(message.frame);
+    if (message.event === 'detach') finish('Detached by the bridge.');
+    else if (message.event === 'frame') view.render(message.frame);
     else if (message.event === 'control') view.control(message.control);
     else if (message.event === 'exit') {
       exited = true;
@@ -250,7 +251,8 @@ export async function attachTerminal(client, session) {
   client.on('event', handleEvent);
   client.once('closed', handleClose);
   try {
-    const { frame } = await client.request('attach', { session, ...viewportSize(output) });
+    const { frame, viewId: registered } = await client.request('attach',
+      { session, viewId, viewerPid: process.pid, ...viewportSize(output) });
     if (finished) return;
     input.setRawMode(true);
     input.setEncoding('utf8');
@@ -266,6 +268,7 @@ export async function attachTerminal(client, session) {
     output.on('resize', handleResize);
     process.on('SIGINT', handleSignal);
     process.on('SIGTERM', handleSignal);
+    if (registered && !finished) request('view-ready');
     failure = await done;
   } catch (error) {
     failure = error instanceof BridgeError ? error.message : 'The visible viewer failed.';

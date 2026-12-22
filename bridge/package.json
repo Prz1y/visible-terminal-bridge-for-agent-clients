@@ -1,6 +1,6 @@
 {
   "name": "visible-terminal-bridge",
-  "version": "0.1.0-dev.0",
+  "version": "0.2.0-dev.0",
   "private": true,
   "description": "Local shared PTY sessions for humans and agent clients",
   "type": "module",
@@ -10,7 +10,8 @@
   "scripts": {
     "bridge": "node src/cli.js",
     "mcp": "node src/cli.js mcp",
-    "test": "node test/smoke.js"
+    "test": "node test/smoke.js",
+    "test:windows": "node test/smoke.js --windows"
   },
   "engines": {
     "node": ">=20"
