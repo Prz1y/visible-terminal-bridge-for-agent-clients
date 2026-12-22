@@ -22,6 +22,7 @@ const HELP = `Visible Terminal Bridge (development prototype)
   mcp [--allow-write] [--agent NAME]      Start the stdio MCP adapter
 
 In an attached human terminal, any typed input takes control.
+The bottom status bar displays the owner and available handoff shortcuts.
 Ctrl+] g grants control, Ctrl+] t takes control, Ctrl+] d detaches.
 Ctrl+] Ctrl+] sends a literal Ctrl+] to the underlying program.
 `;

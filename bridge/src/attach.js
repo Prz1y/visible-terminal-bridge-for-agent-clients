@@ -5,7 +5,25 @@ const RESET_VIEW = '\x1b[0m\x1b[?1l\x1b[?66l\x1b[?2004l\x1b[?7h\x1b[?25h\x1b[?10
 const START_VIEW = '\x1b[?1049h\x1b[?1004l\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?7l\x1b[2J\x1b[H';
 
 function safeTitle(value) {
-  return String(value).replace(/[\x00-\x1f\x7f]/g, '').slice(0, 80);
+  return Array.from(String(value).replace(/[\x00-\x1f\x7f-\x9f]/g, '')).slice(0, 80).join('');
+}
+
+function viewportSize(output) {
+  return { cols: output.columns, rows: Math.max(1, output.rows - 1) };
+}
+
+function fitStatus(text, columns) {
+  let result = '';
+  let used = 0;
+  for (const character of text) {
+    // Reserve two cells for non-ASCII characters so status text cannot wrap
+    // into the shell viewport, even with wide session or agent names.
+    const width = character.codePointAt(0) > 0x7f ? 2 : 1;
+    if (used + width > columns) break;
+    result += character;
+    used += width;
+  }
+  return { text: result, columns: used };
 }
 
 class TerminalView {
@@ -17,6 +35,11 @@ class TerminalView {
     this.modes = null;
     this.session = '';
     this.controlGeneration = -1;
+    this.currentControl = null;
+    this.prefix = false;
+    this.message = '';
+    this.frame = null;
+    this.viewport = null;
   }
 
   title(message) {
@@ -26,23 +49,74 @@ class TerminalView {
   control(control) {
     if (control.generation <= this.controlGeneration) return;
     this.controlGeneration = control.generation;
+    this.currentControl = control;
+    this.message = '';
     this.title(control.owner === 'agent' ? `Agent: ${control.agent}` :
       control.owner === 'human' ? 'Human control | Ctrl+] g to grant' : 'Available for an agent');
+    this.redrawStatus();
+  }
+
+  showMessage(message) {
+    this.message = message;
+    this.title(message);
+    this.redrawStatus();
+  }
+
+  setPrefix(active) {
+    this.prefix = active;
+    this.redrawStatus();
+  }
+
+  statusSequence() {
+    if (this.output.rows < 2 || !this.currentControl) return '';
+    const { owner, agent } = this.currentControl;
+    const label = this.frame?.status === 'exited' ? 'Exited' :
+      owner === 'agent' ? `Agent (${safeTitle(agent)})` : owner === 'human' ? 'Human' : 'Available';
+    const ownerStyle = owner === 'agent' ? '\x1b[1;97;44m' :
+      owner === 'human' ? '\x1b[1;30;42m' : '\x1b[1;30;43m';
+    const barStyle = '\x1b[0;97;100m';
+    const ownerPart = fitStatus(` Control: ${label} `, this.output.columns);
+    const detail = this.prefix ? ' | Prefix: g Grant | t Take | d Detach | Ctrl+] Literal' :
+      ` | ${safeTitle(this.session)} | ${this.message ? safeTitle(this.message) : 'Ctrl+] g Grant | Ctrl+] t Take | Ctrl+] d Detach'}`;
+    const detailPart = fitStatus(detail, this.output.columns - ownerPart.columns);
+    return `\x1b[${this.output.rows};1H${barStyle}\x1b[2K${ownerStyle}${ownerPart.text}${barStyle}${detailPart.text}\x1b[K\x1b[0m`;
+  }
+
+  cursorSequence() {
+    const size = viewportSize(this.output);
+    const cursor = this.frame.cursor;
+    const row = Math.min(cursor.row + 1, size.rows);
+    const col = Math.min(cursor.col + 1, size.cols);
+    return `\x1b[0m\x1b[${row};${col}H\x1b[?25h`;
+  }
+
+  redrawStatus() {
+    if (!this.frame) return;
+    const bar = this.statusSequence();
+    if (bar) this.output.write(`\x1b[?25l${bar}${this.cursorSequence()}`);
+  }
+
+  resize() {
+    if (this.frame) this.render(this.frame);
   }
 
   render(frame) {
     if (frame.revision < this.revision) return;
     this.session = frame.name;
+    this.frame = frame;
     this.control(frame.control);
     const { cols, rows } = frame.size;
+    const viewport = viewportSize(this.output);
     let output = '\x1b[?25l';
-    if (!this.size || this.size.cols !== cols || this.size.rows !== rows) {
+    if (!this.size || this.size.cols !== cols || this.size.rows !== rows ||
+      !this.viewport || this.viewport.cols !== viewport.cols || this.viewport.rows !== viewport.rows) {
       this.rows = [];
       this.size = frame.size;
+      this.viewport = viewport;
       output += '\x1b[0m\x1b[2J\x1b[H';
     }
     for (let row = 0; row < frame.rows.length; row++) {
-      if (frame.rows[row] !== this.rows[row] && row < this.output.rows) {
+      if (frame.rows[row] !== this.rows[row] && row < viewport.rows) {
         output += `\x1b[${row + 1};1H\x1b[0m\x1b[2K${frame.rows[row]}`;
       }
     }
@@ -55,9 +129,7 @@ class TerminalView {
       output += `\x1b[?2004${modes.bracketedPaste ? 'h' : 'l'}`;
       this.modes = modes;
     }
-    const cursorRow = Math.min(frame.cursor.row + 1, this.output.rows || rows);
-    const cursorCol = Math.min(frame.cursor.col + 1, this.output.columns || cols);
-    output += `\x1b[0m\x1b[${cursorRow};${cursorCol}H\x1b[?25h`;
+    output += this.statusSequence() + this.cursorSequence();
     this.output.write(output);
     this.rows = frame.rows;
     this.revision = frame.revision;
@@ -96,7 +168,7 @@ export async function attachTerminal(client, session) {
     else if (message.event === 'control') view.control(message.control);
     else if (message.event === 'exit') {
       exited = true;
-      view.title(`Session exited (${message.info.exit?.exitCode ?? 'unknown'}). Press any key to detach.`);
+      view.showMessage(`Session exited (${message.info.exit?.exitCode ?? 'unknown'}). Press any key to detach.`);
     }
   }
 
@@ -105,8 +177,8 @@ export async function attachTerminal(client, session) {
     if (error.code === 'DISCONNECTED') finish('Bridge connection closed.');
     else if (error.code === 'SESSION_EXITED') {
       exited = true;
-      view.title('Session exited. Press any key to detach.');
-    } else view.title(error.message);
+      view.showMessage('Session exited. Press any key to detach.');
+    } else view.showMessage(error.message);
   }
 
   function request(method, params = {}) {
@@ -125,10 +197,12 @@ export async function attachTerminal(client, session) {
         if (character === PREFIX) {
           flush();
           prefix = true;
+          view.setPrefix(true);
         } else text += character;
         continue;
       }
       prefix = false;
+      view.setPrefix(false);
       if (character === 'd') {
         flush();
         finish('Detached. The shared session remains available.');
@@ -165,7 +239,10 @@ export async function attachTerminal(client, session) {
     }
   }
 
-  const handleResize = () => request('resize', { cols: output.columns, rows: output.rows });
+  const handleResize = () => {
+    view.resize();
+    request('resize', viewportSize(output));
+  };
   const handleSignal = () => finish('Detached. The shared session remains available.');
   const handleClose = () => finish('Bridge connection closed.');
   const originalRawMode = input.isRaw;
@@ -173,7 +250,7 @@ export async function attachTerminal(client, session) {
   client.on('event', handleEvent);
   client.once('closed', handleClose);
   try {
-    const { frame } = await client.request('attach', { session, cols: output.columns, rows: output.rows });
+    const { frame } = await client.request('attach', { session, ...viewportSize(output) });
     if (finished) return;
     input.setRawMode(true);
     input.setEncoding('utf8');

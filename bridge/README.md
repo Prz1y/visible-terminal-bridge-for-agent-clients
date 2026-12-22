@@ -31,6 +31,8 @@ node src/cli.js attach demo
 
 The attached terminal shows the actual shared PTY screen. Both the human and agent interact with the same shell, environment, and SSH process. For example, enter `ssh -tt user@host` in this shared shell and type the password manually if needed. Keep the normal host-key validation and the test machine's own authorization rules.
 
+The bottom status bar displays the active input owner, session name, and handoff shortcuts. The viewer reserves one row for it, so full-screen programs and the shell cursor remain within the PTY viewport. Pressing Ctrl+] highlights the available prefix commands.
+
 ## Agent CLI
 
 Use the JSON responses to locate the session and obtain an input lease. Use a distinct agent name per client.
