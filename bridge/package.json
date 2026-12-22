@@ -15,6 +15,7 @@
     "schema": "node src/schema.js",
     "test:access": "node test/access.js",
     "test:protocol": "node test/protocol.js",
+    "test:pty": "node test/pty.js",
     "test:windows": "node test/smoke.js --windows"
   },
   "engines": {

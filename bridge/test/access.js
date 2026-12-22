@@ -282,7 +282,8 @@ await isolated(async ({ file, env, cli, info, registration, peer, hello }) => {
     } finally { await fs.rm(file('unsafe.json'), { force: true }); }
     console.log('PASS actual Windows runtime/file/pipe ACLs and rejection of a nonprivate credential');
   } else {
-    for (const name of await fs.readdir(env.VTB_RUNTIME_DIR)) {
+    assert.ok((await fs.lstat(registration.endpoint)).isSocket());
+    for (const name of ['.', ...await fs.readdir(env.VTB_RUNTIME_DIR)]) {
       const stat = await fs.lstat(file(name));
       assert.equal(stat.uid, process.getuid());
       assert.equal(stat.mode & 0o077, 0);

@@ -36,7 +36,7 @@ const timeoutMs = z.int().min(1).max(300000).optional();
 const size = object({ cols: z.int().min(2).max(1000), rows: z.int().min(1).max(500) });
 const target = object({ session: uuid });
 const viewTarget = object({ viewId: uuid });
-const status = z.enum(['active', 'exited', 'all']);
+const status = z.enum(['active', 'exited', 'lost', 'all']);
 
 export const envelope = object({
   id: requestId, method: label.max(64), params: z.unknown(), brokerInstanceId: uuid.optional(),
@@ -50,14 +50,14 @@ const info = object({
   capabilities: object({
     methods, manualAttach: flag, viewerHost: string.nullable(), views: strings, closeView: flag,
     focus: flag, close: flag, listStatus: z.array(status), forget: flag, envRefs: flag,
-    wsl: flag, observe: strings,
+    wsl: flag, observe: strings, ptyBackend: z.enum(['conpty', 'unix']).nullable(),
   }),
 });
 const control = object({
   owner: z.enum(['available', 'agent', 'human']), agent: string.nullable(), principalId: uuid.nullable(), generation: count,
 });
 const sessionInfo = object({
-  id: uuid, name: label, pid: count, program: label, status: z.enum(['running', 'closing', 'exited']),
+  id: uuid, name: label, pid: count, program: label, status: z.enum(['running', 'closing', 'exited', 'lost']),
   exit: object({ exitCode: z.int(), signal: z.int().optional() }).nullable(), size, control,
 });
 const view = object({
@@ -79,7 +79,7 @@ const frame = sessionInfo.extend({
 });
 const receipt = object({ submitted: z.literal(true), session: uuid, revision: count });
 const observed = receipt.extend({
-  beforeRevision: count, reason: z.enum(['matched', 'observed', 'quiet', 'session-exited', 'timeout']), snapshot: full,
+  beforeRevision: count, reason: z.enum(['matched', 'observed', 'quiet', 'session-exited', 'session-lost', 'timeout']), snapshot: full,
 });
 const observation = z.union([
   object({ timeoutMs }), object({ text: label, timeoutMs }),
@@ -95,6 +95,7 @@ const eventBase = object({ ...instance, sequence: requestId, sessionId: uuid, vi
 export const event = z.discriminatedUnion('event', [
   eventBase.extend({ event: z.literal('control'), control }),
   eventBase.extend({ event: z.literal('exit'), info: sessionInfo }),
+  eventBase.extend({ event: z.literal('lost'), info: sessionInfo }),
   eventBase.extend({ event: z.literal('frame'), frame }),
   eventBase.extend({ event: z.literal('detach') }),
 ]);
@@ -120,7 +121,7 @@ export const contract = {
   }), sessionInfo),
   snapshot: method(target.extend({ since: count.optional(), history: count.max(1000).optional() }), snapshot),
   wait: method(target.extend({ text: label, timeoutMs, afterRevision: count.optional() }),
-    object({ matched: flag, reason: z.enum(['matched', 'timeout', 'exited']), snapshot: full })),
+    object({ matched: flag, reason: z.enum(['matched', 'timeout', 'exited', 'lost']), snapshot: full })),
   acquire: method(target.extend({ agent: label }), object({ session: uuid, lease: uuid, control })),
   release: method(target.extend({ lease: uuid }), control),
   input: method(action, z.union([receipt, observed])),

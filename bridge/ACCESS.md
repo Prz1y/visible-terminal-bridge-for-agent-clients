@@ -2,8 +2,9 @@
 
 A credential authenticates one principal for the life of this broker. Display
 names may repeat. The broker checks the principal, effective permissions and
-exact targets on every [protocol](PROTOCOL.md) operation. The PTY, screen
-parser and input arbiter stay in the same broker. No client owns a second PTY.
+exact targets on every [protocol](PROTOCOL.md) operation. The broker owns the
+PTY, screen parser and input arbiter. Windows isolates native handles in a
+[broker child](PTY.md). No client owns a second PTY.
 
 ## Operator workflow
 

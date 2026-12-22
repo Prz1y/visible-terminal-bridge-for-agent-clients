@@ -12,7 +12,7 @@ const HELP = `Visible Terminal Bridge (development prototype)
   rotate PRINCIPAL_ID                    Replace a delegated credential
   revoke PRINCIPAL_ID                    Revoke a delegated credential
   secret --stdin [--for PRINCIPAL_ID]      Register a one-use secret from a pipe
-  list [--status active|exited|all]      List sessions and views (default all)
+  list [--status active|exited|lost|all] List sessions and views (default all)
   open SESSION [--tab-of VIEW_ID] [--request-id ID]  Open a window or tab
   focus VIEW_ID                          Request and check foreground focus
   close-view VIEW_ID                     Detach only this viewer

@@ -17,6 +17,9 @@ import {
 
 let ready = false;
 const sessions = new Map();
+const starting = new Set();
+const active = session => ['running', 'closing'].includes(session.status);
+const busy = () => starting.size > 0 || [...sessions.values()].some(active);
 const peers = new Set();
 let stopping = false;
 
@@ -26,7 +29,7 @@ function sessionFor(identifier) {
   return session;
 }
 
-function newSession(context, params) {
+async function newSession(context, params) {
   const { name, args = [], cols = 100, rows = 30 } = params;
   const program = params.program || (process.platform === 'win32' ? 'powershell.exe' : process.env.SHELL || '/bin/sh');
   const cwd = path.resolve(params.cwd || process.cwd());
@@ -35,20 +38,24 @@ function newSession(context, params) {
   requireValue(name === undefined || typeof name === 'string' && name.trim().length > 0 &&
     !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(name),
   'INVALID_NAME', 'Specify a nonempty session name that is not a session ID.');
-  requireValue(!name || ![...sessions.values()].some(session => session.name === name),
+  requireValue(!name || ![...sessions.values(), ...starting].some(session => session.name === name),
     'NAME_EXISTS', 'A session with that name already exists.');
   validateSize(cols, rows);
   const env = childEnvironment(params, context.access.principalId);
-  let session;
+  const session = new TerminalSession({ name, program, cols, rows });
+  starting.add(session);
   try {
-    session = new TerminalSession({ name, program, args, cwd, env, cols, rows });
+    await session.start({ args, cwd, env, cols, rows });
   } catch (error) {
+    session.dispose();
     if (error instanceof BridgeError) throw error;
     throw new BridgeError('SPAWN_FAILED', 'Could not start the requested terminal program.');
+  } finally {
+    starting.delete(session);
   }
   sessions.set(session.id, session);
   if (context.access.sessions !== '*') context.access.sessions.push(session.id);
-  session.once('exit', () => endViews(session, { keepManual: !session.closeRequested }));
+  session.once('end', () => endViews(session, { keepManual: !session.closeRequested }));
   return session.info();
 }
 
@@ -75,9 +82,8 @@ async function dispatch(context, method, params) {
       return { ...bridgeInfo(true), access: context.access };
     case 'list': {
       const { status = 'all' } = params;
-      requireValue(['active', 'exited', 'all'].includes(status), 'INVALID_STATUS', 'Use active, exited or all.');
       return [...sessions.values()].filter(visible)
-        .filter(session => status === 'all' || (session.status === 'exited') === (status === 'exited'))
+        .filter(session => status === 'all' || (status === 'active' ? active(session) : session.status === status))
         .map(session => ({ ...session.info(), ...listViews(context, session) }));
     }
     case 'secret':
@@ -106,7 +112,7 @@ async function dispatch(context, method, params) {
       return viewerReady(attachedViewer(context, params.viewId));
     case 'human-input': {
       const { session } = attachedViewer(context, params.viewId);
-      session.humanInput(params.text, principalId);
+      await session.humanInput(params.text, principalId);
       return { control: session.info().control };
     }
     case 'human-takeover':
@@ -133,14 +139,14 @@ async function dispatch(context, method, params) {
     case 'forget': {
       const session = sessions.get(params.session);
       requireValue(session, 'SESSION_NOT_FOUND', 'Specify an existing session ID.');
-      requireValue(session.status === 'exited', 'SESSION_ACTIVE', 'Only an exited session can be forgotten.');
+      requireValue(!active(session), 'SESSION_ACTIVE', 'Active sessions cannot be forgotten.');
       endViews(session, { forget: true });
       sessions.delete(session.id);
       session.dispose();
       return { session: session.id, forgotten: true };
     }
     case 'stop':
-      requireValue(![...sessions.values()].some(session => session.status !== 'exited'),
+      requireValue(!busy(),
         'SESSIONS_RUNNING', 'Close active terminal sessions explicitly before stopping the bridge.');
       stopping = true;
       return { stopping: true };
@@ -245,7 +251,7 @@ try {
   for (const signal of ['SIGINT', 'SIGTERM']) {
     process.on(signal, () => {
       if (stopping) return;
-      if ([...sessions.values()].some(session => session.status !== 'exited')) {
+      if (busy()) {
         console.error('Active sessions remain. Close them explicitly before stopping the bridge.');
         return;
       }

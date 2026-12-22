@@ -16,6 +16,8 @@ See [VTB protocol 2](PROTOCOL.md) for negotiation, the public schema, version 1 
 
 See [local authorization](ACCESS.md) for scoped credentials, permission ceilings and OS checks.
 
+See [PTY behavior and platform tests](PTY.md) for process ownership, output flow and exit evidence.
+
 ## Install and run
 
 Use Node.js 20 or newer and npm. Install dependencies in this directory with `npm ci`. Windows uses the ConPTY DLL shipped by `node-pty`. Its `useConptyDll` option is marked experimental by upstream. It closes the PTY by handle and avoids the default backend's delayed console enumeration and PID fallback. Review native package installation scripts under your local npm policy.
@@ -54,7 +56,7 @@ node src/cli.js close-view $tab.viewId
 
 The corresponding MCP tools are `terminal_attach({session, tabOf?, requestId?})`, `terminal_focus({viewId})` and `terminal_close_view({viewId})`. Use an attached bridge-launched view for `tabOf`. Repeated opens for the same session, surface kind and target window share one opening or attached view. Supply a distinct `--request-id` / `requestId` for an additional view.
 
-- `list` and `terminal_list` still return an array with all sessions by default. Filter with `--status active|exited|all` or MCP `status`. Active includes closing sessions. Each entry adds `viewerCount` and `views` with stable `viewId`, `sessionId`, `kind`, `state`, `primary`, `viewerPid` and available window identity.
+- `list` and `terminal_list` return an array with all sessions by default. Filter with `--status active|exited|lost|all` or MCP `status`. Active includes closing sessions. Each entry adds `viewerCount` and `views` with stable `viewId`, `sessionId`, `kind`, `state`, `primary`, `viewerPid` and available window identity.
 - Open waits up to 12 seconds for an authenticated attach and renderer acknowledgement. Check `state`. A failed launch returns `failed` with a reason such as `LAUNCH_FAILED` or `ATTACH_TIMEOUT`. The PTY survives. An expired handshake cannot attach later. Inspect `opening`, `attached`, `failed` and `disconnected` records before retrying.
 - Focus uses Windows PowerShell, UI Automation and [Win32 foreground checks](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-setforegroundwindow). When available the helper binds a tab's runtime ID and window handle at launch so title edits and reordering do not retarget it. Check `focused` and `reason`. Windows can return `foreground-denied`. Unsupported selection, unavailable windows, restricted helpers and manual hosts return explicit negative results. No keystrokes are synthesized.
 - `close-view` disconnects just the specified viewer. A manual viewer returns to its caller. A dedicated surface closes on normal viewer exit according to the host's close-on-exit settings. The bridge never kills the terminal emulator. Other views, PTY PID and owner persist.

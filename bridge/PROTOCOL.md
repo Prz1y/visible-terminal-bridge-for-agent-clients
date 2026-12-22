@@ -98,11 +98,19 @@ Use machine codes. Messages are diagnostic and never an authorization signal.
 | SESSION_NOT_FOUND, VIEW_NOT_FOUND, NOT_ATTACHED, STALE_INSTANCE | Missing target, wrong binding or unverified instance. |
 | HUMAN_CONTROL, AGENT_CONTROL, LEASE_REVOKED, SCREEN_CHANGED | Conflicting owner, invalid lease or stale screen. Read current state. |
 | SESSION_EXITED, SESSION_ACTIVE, SESSIONS_RUNNING, CONFIRM_REQUIRED | Lifecycle or confirmation condition failed. |
+| SESSION_CLOSING, SESSION_LOST | Closure in progress or PTY owner lost without confirmed process exit. |
+| SPAWN_FAILED, PTY_WRITE_FAILED, PTY_RESIZE_FAILED, PTY_CLOSE_FAILED | Native start failed or the named operation could not be confirmed. Inspect the session before further action. |
 | BROKER_UNAVAILABLE, DISCONNECTED, REQUEST_TIMEOUT, STATE_UNKNOWN | Local connection unavailable, failed send, client deadline or lost/invalid reply. Check actual state before further action. |
 
 An observation `reason: "timeout"` is a successful reply. A submission receipt
 only confirms submission. Client timeout or disconnect after sending leaves the
 outcome unknown. Never infer remote completion or automatically repeat input.
+
+`info.capabilities.ptyBackend` is `conpty`, `unix` or null when unsupported.
+A lost PTY has `status: "lost"`, null exit, a `lost` event with the same
+fields as `exit`, and reason `lost` for waits or `session-lost` for input
+observations. Filter it with `list({status:"lost"})`. Preserve its final
+available screen before forgetting. See [PTY behavior](PTY.md).
 
 ## Minimal local example
 

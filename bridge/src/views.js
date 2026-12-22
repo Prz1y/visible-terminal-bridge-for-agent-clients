@@ -136,6 +136,7 @@ export async function attachViewer(context, session, { viewId, viewerPid, cols, 
     frame: frame => context.notify(view, 'frame', { frame }),
     control: control => context.notify(view, 'control', { control }),
     exit: info => context.notify(view, 'exit', { info }),
+    lost: info => context.notify(view, 'lost', { info }),
   };
   Object.assign(view, { cols, rows, viewerPid, context, listeners });
   context.viewer = view;

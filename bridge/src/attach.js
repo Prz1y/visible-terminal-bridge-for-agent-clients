@@ -71,7 +71,7 @@ class TerminalView {
   statusSequence() {
     if (this.output.rows < 2 || !this.currentControl) return '';
     const { owner, agent } = this.currentControl;
-    const label = this.frame?.status === 'exited' ? 'Exited' :
+    const label = this.frame?.status === 'lost' ? 'Lost' : this.frame?.status === 'exited' ? 'Exited' :
       owner === 'agent' ? `Agent (${safeTitle(agent)})` : owner === 'human' ? 'Human' : 'Available';
     const ownerStyle = owner === 'agent' ? '\x1b[1;97;44m' :
       owner === 'human' ? '\x1b[1;30;42m' : '\x1b[1;30;43m';
@@ -170,7 +170,10 @@ export async function attachTerminal(client, session, viewId) {
     if (message.event === 'detach') finish('Detached by the bridge.');
     else if (message.event === 'frame') view.render(message.frame);
     else if (message.event === 'control') view.control(message.control);
-    else if (message.event === 'exit') {
+    else if (message.event === 'lost') {
+      exited = true;
+      view.showMessage('PTY lost. Process outcome unknown. Press any key to detach.');
+    } else if (message.event === 'exit') {
       exited = true;
       view.showMessage(`Session exited (${message.info.exit?.exitCode ?? 'unknown'}). Press any key to detach.`);
     }
@@ -191,7 +194,7 @@ export async function attachTerminal(client, session, viewId) {
   }
 
   function handleInput(chunk) {
-    if (exited) { finish('Session exited.'); return; }
+    if (exited) { finish('Detached.'); return; }
     let text = '';
     const flush = () => {
       if (text) request('human-input', { text });
@@ -264,6 +267,7 @@ export async function attachTerminal(client, session, viewId) {
     output.write(START_VIEW);
     ready = true;
     view.render(frame);
+    if (frame.status === 'lost') handleEvent({ event: 'lost', info: frame });
     if (frame.status === 'exited') handleEvent({ event: 'exit', info: frame });
     for (const message of queued) handleEvent(message);
     queued.length = 0;

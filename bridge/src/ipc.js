@@ -9,6 +9,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { BridgeError, requireValue } from './errors.js';
+import { ptyBackend } from './pty.js';
 import { protocol, capabilities, maxFrameBytes, uuid, contract, event, failure } from './protocol.js';
 
 const windows = process.platform === 'win32';
@@ -35,7 +36,7 @@ export function bridgeInfo(brokerRunning = false) {
       methods: capabilities,
       manualAttach: true, viewerHost: windows ? 'windows-terminal' : null,
       views: windows ? ['window', 'tab'] : [], closeView: true, focus: windows,
-      close: true, listStatus: ['all', 'active', 'exited'], forget: true,
+      ptyBackend, close: true, listStatus: ['all', 'active', 'exited', 'lost'], forget: true,
       envRefs: true, wsl: windows, observe: ['change', 'text', 'quiet', 'exit'],
     },
   };

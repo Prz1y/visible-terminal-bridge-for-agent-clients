@@ -1,0 +1,130 @@
+import assert from 'node:assert/strict';
+import { createRequire } from 'node:module';
+import os from 'node:os';
+import path from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
+import { cwd, exec, isolated } from './wire.js';
+
+const windows = process.platform === 'win32';
+console.log(process.platform, os.release(), process.version, 'node-pty', createRequire(import.meta.url)('node-pty/package.json').version);
+
+function gone(pid) {
+  assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' });
+}
+
+await isolated(async ({ info, registration, peer, hello, env, file }) => {
+  const manager = await peer();
+  await manager.call('hello', { ...hello, role: 'control' });
+  const call = manager.call;
+  const broker = registration.pid;
+  assert.equal((await call('ping')).pid, broker);
+  assert.equal(info.capabilities.ptyBackend, windows ? 'conpty' : 'unix');
+  console.log('broker', broker, info.runtimeId, info.brokerInstanceId);
+  const runtime = env.VTB_RUNTIME_DIR;
+  async function wait(session, text) {
+    const { matched, snapshot } = await call('wait', { session, text, timeoutMs: 8000 });
+    assert.ok(matched, 'Missing ' + text + ' in ' + snapshot.lines.join('\n'));
+    return snapshot;
+  }
+  async function create(options) {
+    const { ref } = await call('secret', { value: 'synthetic' });
+    return call('create', { cwd: runtime, envRefs: { VTB_TEST_INPUT: ref }, ...options });
+  }
+  async function drive({ id: session }) {
+    const { lease } = await call('acquire', { session, agent: 'pty-test' });
+    return params => call('input', { session, lease, ...params });
+  }
+  const shells = windows ? [
+    ['powershell.exe', ['-NoLogo', '-NoProfile'], "Write-Output ('SHELL_' + $PID + '_' + $env:VTB_TEST_INPUT); (Get-Location).Path"],
+    ['cmd.exe', ['/d', '/q'], 'echo SHELL_%VTB_TEST_INPUT% & cd'],
+  ] : [['/bin/sh', [], 'echo SHELL_$$_$VTB_TEST_INPUT; pwd']];
+  for (const [program, args, line] of shells) {
+    const shell = await create({ program, args, cols: 200 });
+    process.kill(shell.pid, 0);
+    const input = await drive(shell);
+    await input({ line });
+    const marker = program === 'cmd.exe' ? 'SHELL_synthetic' : 'SHELL_' + shell.pid + '_synthetic';
+    await wait(shell.id, marker);
+    await wait(shell.id, runtime);
+    const { snapshot } = await input({ line: 'exit 0', observe: { exit: true } });
+    assert.equal(snapshot.status, 'exited');
+    assert.equal(snapshot.exit.exitCode, 0);
+    gone(shell.pid);
+    console.log('PASS interactive', program, shell.pid, 'cwd, env, exit 0');
+  }
+
+  const options = { program: process.execPath, args: [path.join(cwd, 'test', 'pty-fixture.js'), 'two words', '', 'last'],
+    cols: 90, rows: 25 };
+  const a = await create(options);
+  const b = await create(options);
+  assert.notEqual(a.pid, b.pid);
+  for (const { id, pid } of [a, b]) {
+    process.kill(pid, 0);
+    assert.equal((await wait(id, 'READY ' + pid + ' 90x25')).buffer, 'alternate');
+  }
+  const { viewId } = await call('attach', { session: a.id, cols: 90, rows: 25 });
+  await call('resize', { viewId, cols: 112, rows: 32 });
+  assert.deepEqual((await wait(a.id, 'READY ' + a.pid + ' 112x32')).size, { cols: 112, rows: 32 });
+  await call('detach', { viewId });
+  const input = await drive(a);
+  await input({ keys: ['left'] });
+  await wait(a.id, 'LEFT');
+  console.log('PASS native TUI', a.pid, b.pid, 'argv, tty, resize 90x25 -> 112x32, arrow');
+  await input({ text: 'f' });
+  const deadline = Date.now() + 20000;
+  let bytes = 0;
+  while (bytes < 2 ** 21) {
+    assert.ok(Date.now() < deadline, 'Timed out at ' + bytes + ' bytes');
+    const { lines } = await call('snapshot', { session: a.id });
+    bytes = Math.max(bytes, ...lines.map(line => Number(/FLOOD (\d+)/.exec(line)?.[1] ?? 0)));
+    await delay(20);
+  }
+  const second = await drive(b);
+  await second({ keys: ['left'] });
+  await wait(b.id, 'LEFT');
+  const { snapshot } = await input({ keys: ['ctrl-c'], observe: { exit: true, timeoutMs: 12000 } });
+  assert.equal(snapshot.status, 'exited');
+  assert.equal(snapshot.exit.exitCode, 23);
+  assert.equal(snapshot.buffer, 'normal');
+  const final = snapshot.lines.join('\n');
+  assert.ok(Number(/CONTROL (\d+)/.exec(final)?.[1]) >= bytes);
+  assert.deepEqual(snapshot.lines.filter(s => s.startsWith('TAIL ')), Array.from({ length: 10 }, (_, n) => 'TAIL ' + n));
+  gone(a.pid);
+  console.log('PASS high output', bytes, 'bytes observed before Ctrl+C, other PTY responsive, ordered tail, exit 23');
+  const c = await create(options);
+  await wait(c.id, 'READY ' + c.pid);
+  const result = await call('close', { session: c.id });
+  assert.ok(!result.pending && result.exit && result.status === 'exited');
+  gone(c.pid);
+  process.kill(b.pid, 0);
+  await second({ keys: ['ctrl-c'], observe: { exit: true } });
+  gone(b.pid);
+  console.log('PASS targeted close', c.pid, result.exit, 'survivor', b.pid);
+
+  await manager.denied('SPAWN_FAILED', 'create', { program: process.execPath, cwd: file('absent') });
+  await manager.denied('INVALID_PROGRAM', 'create', { program: 'invalid\0path' });
+  if (windows) await manager.denied('SPAWN_FAILED', 'create', { program: file('absent.exe') });
+  const handles = async () => {
+    const command = '(Get-Process -Id ' + broker + ').HandleCount; @(Get-CimInstance Win32_Process -Filter "ParentProcessId=' +
+      broker + '" | Where-Object CommandLine -Match "conpty\\.js").Count';
+    const { stdout } = await exec('powershell.exe', ['-NoProfile', '-Command', command], { windowsHide: true });
+    const [count, children] = stdout.trim().split(/\s+/).map(Number);
+    assert.equal(children, 0);
+    return count;
+  };
+  const before = windows && await handles();
+  for (let n = 0; n < 8; n++) {
+    const { id, pid } = await call('create', { program: process.execPath, args: ['-e', "console.log('FINAL');process.exitCode=17"] });
+    const { snapshot } = await call('wait', { session: id, text: 'unreachable', timeoutMs: 5000 });
+    assert.equal(snapshot.exit?.exitCode, 17);
+    assert.ok(snapshot.lines.includes('FINAL'));
+    gone(pid);
+    await call('forget', { session: id });
+  }
+  if (windows) {
+    const after = await handles();
+    assert.ok(after <= before + 4, 'Broker handles ' + before + ' -> ' + after);
+    console.log('PASS no remaining ConPTY helpers, broker handles', before, '->', after);
+  }
+  console.log('PASS failed spawns, 8 fast exits with final output, PID disappearance and forget');
+});

@@ -1,6 +1,6 @@
 import { EventEmitter } from 'node:events';
 import { randomUUID } from 'node:crypto';
-import * as pty from 'node-pty';
+import { startPty } from './pty.js';
 import xterm from '@xterm/headless';
 import { BridgeError, requireValue } from './errors.js';
 
@@ -92,7 +92,7 @@ function styledLine(line, columns) {
 }
 
 export class TerminalSession extends EventEmitter {
-  constructor({ name, program, args = [], cwd, env, cols = 100, rows = 30 }) {
+  constructor({ name, program, cols = 100, rows = 30 }) {
     super();
     validateSize(cols, rows);
     this.id = randomUUID();
@@ -109,33 +109,28 @@ export class TerminalSession extends EventEmitter {
     this.outputPaused = false;
     this.frameTimer = null;
     this.snapshots = new Map();
-    try {
-      this.pty = pty.spawn(program, args, {
-        name: 'xterm-256color', cols, rows, cwd, env,
-        // The bundled ConPTY closes by handle, avoiding node-pty's delayed
-        // console enumeration and fallback kill by numeric PID on Windows.
-        useConptyDll: process.platform === 'win32',
-      });
-    } catch (error) {
-      this.terminal.dispose();
-      throw error;
-    }
-    this.pid = this.pty.pid;
     this.terminal.onData(data => {
-      if (this.status === 'running') this.pty.write(data);
+      if (this.status === 'running') this.pty.write(data).catch(() => {});
     });
-    this.pty.onData(data => this.enqueueOutput(data));
-    this.pty.onExit(exit => {
-      this.exit = exit;
+  }
+
+  async start({ args, cwd, env, cols, rows }) {
+    this.pty = startPty({ program: this.program, args, cwd, env, cols, rows }, data => this.enqueueOutput(data), exit => {
+      if (!this.pid) return;
+      this.ended = true;
       this.status = 'closing';
       this.setControl('available');
       this.pending.then(() => {
-        this.status = 'exited';
+        this.pty = null;
+        this.exit = exit;
+        this.status = exit ? 'exited' : 'lost';
         this.emit('screen');
         this.scheduleFrame();
-        this.emit('exit', this.info());
+        this.emit(exit ? 'exit' : 'lost', this.info());
+        this.emit('end');
       });
     });
+    this.pid = await this.pty.started;
   }
 
   enqueueOutput(data) {
@@ -149,7 +144,7 @@ export class TerminalSession extends EventEmitter {
       .then(() => {
         this.pendingBytes -= bytes;
         this.revision++;
-        if (this.outputPaused && this.pendingBytes < MAX_PENDING_OUTPUT / 4 && this.status === 'running') {
+        if (this.outputPaused && this.pendingBytes < MAX_PENDING_OUTPUT / 4) {
           this.pty.resume();
           this.outputPaused = false;
         }
@@ -167,6 +162,8 @@ export class TerminalSession extends EventEmitter {
   }
 
   ensureRunning() {
+    requireValue(this.status !== 'lost', 'SESSION_LOST', 'The PTY owner was lost. Process outcome is unknown.');
+    requireValue(this.status !== 'closing', 'SESSION_CLOSING', 'The terminal session is closing.');
     requireValue(this.status === 'running', 'SESSION_EXITED', 'The terminal session is no longer running.');
   }
 
@@ -221,7 +218,7 @@ export class TerminalSession extends EventEmitter {
     this.ensureRunning();
     requireValue(typeof data === 'string' && data.length > 0, 'INVALID_INPUT', 'Human input is empty.');
     this.takeover(principalId);
-    this.pty.write(data);
+    return this.pty.write(data);
   }
 
   async agentInput({ lease, text, line, keys, expectRevision, observe }, signal, principalId) {
@@ -248,7 +245,7 @@ export class TerminalSession extends EventEmitter {
     }
     if (observe !== undefined) validateObservation(observe);
     const beforeRevision = this.revision;
-    this.pty.write(data);
+    await this.pty.write(data);
     const receipt = { submitted: true, session: this.id, revision: beforeRevision };
     if (observe === undefined) return receipt;
     // From here on the operation is read-only, even if ownership changes.
@@ -259,14 +256,19 @@ export class TerminalSession extends EventEmitter {
   async resize(cols, rows) {
     this.ensureRunning();
     validateSize(cols, rows);
-    await this.pending;
-    this.ensureRunning();
-    if (cols === this.terminal.cols && rows === this.terminal.rows) return;
-    this.terminal.resize(cols, rows);
-    this.pty.resize(cols, rows);
-    this.revision++;
-    this.emit('screen');
-    this.scheduleFrame();
+    // Keep concurrent resizes and subsequent output in screen order. A
+    // rejected resize must neither change the grid nor poison later writes.
+    const resized = this.pending.then(async () => {
+      this.ensureRunning();
+      if (cols === this.terminal.cols && rows === this.terminal.rows) return;
+      await this.pty.resize(cols, rows);
+      this.terminal.resize(cols, rows);
+      this.revision++;
+      this.emit('screen');
+      this.scheduleFrame();
+    });
+    this.pending = resized.catch(() => {});
+    return resized;
   }
 
   screen() {
@@ -310,7 +312,7 @@ export class TerminalSession extends EventEmitter {
     validateObservation({ text, timeoutMs });
     await this.pending;
     const { reason, snapshot } = await this.observeScreen({ text, timeoutMs }, afterRevision, signal);
-    return { matched: reason === 'matched', reason: reason === 'session-exited' ? 'exited' : reason, snapshot };
+    return { matched: reason === 'matched', reason: reason.replace('session-', ''), snapshot };
   }
 
   observeScreen({ text, timeoutMs = 10000, quietMs, exit }, afterRevision, signal) {
@@ -333,6 +335,8 @@ export class TerminalSession extends EventEmitter {
           finish('matched');
         } else if (this.status === 'exited') {
           finish('session-exited');
+        } else if (this.status === 'lost') {
+          finish('session-lost');
         } else if (changed && text === undefined && !exit) {
           if (quietMs) quietTimer = setTimeout(() => finish('quiet'), quietMs);
           else finish('observed');
@@ -379,23 +383,29 @@ export class TerminalSession extends EventEmitter {
   }
 
   async close() {
-    if (this.status === 'running') {
-      this.pty.kill();
-      this.closeRequested = true;
-      if (this.status === 'running') this.status = 'closing';
-    }
-    if (this.status !== 'exited') {
-      await new Promise(resolve => {
-        const finish = () => {
+    if (this.status === 'running' || this.status === 'closing') {
+      await new Promise((resolve, reject) => {
+        const finish = error => {
           clearTimeout(timer);
-          this.off('exit', finish);
-          resolve();
+          this.off('end', finish);
+          if (error) reject(error);
+          else resolve();
         };
         const timer = setTimeout(finish, 5000);
-        this.once('exit', finish);
+        this.once('end', finish);
+        if (this.status === 'running') {
+          this.closeRequested = true;
+          this.status = 'closing';
+          this.pty.close().catch(error => {
+            if (this.ended) return;
+            this.status = 'running';
+            this.closeRequested = false;
+            finish(error);
+          });
+        }
       });
     }
-    return { ...this.info(), pending: this.status !== 'exited' };
+    return { ...this.info(), pending: this.status === 'closing' };
   }
 
   dispose() {
