@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { requireValue } from './errors.js';
+import { allowed, visibleView } from './access.js';
 import { validateSize } from './session.js';
 import { launch, windowOperation } from './windows-terminal.js';
 
@@ -9,30 +10,30 @@ const records = new Map();
 const connected = new Set();
 
 function primary(session) {
-  return [...connected].find(view => view.session === session);
+  return [...connected].find(view => view.session === session && allowed(view.context, 'resize'));
 }
 
 function describe(view) {
   return {
-    viewId: view.viewId, sessionId: view.session.id, kind: view.kind, state: view.state,
+    viewId: view.viewId, sessionId: view.session.id, ownerId: view.ownerId, kind: view.kind, state: view.state,
     primary: primary(view.session) === view, viewerPid: view.viewerPid ?? null,
     windowId: view.windowId, windowHandle: view.identity?.hwnd, windowPid: view.identity?.pid,
     reason: view.reason,
   };
 }
 
-export function listViews(session) {
-  const views = [...records.values()].filter(view => view.session === session).map(describe);
+export function listViews(context, session) {
+  const views = [...records.values()].filter(view => view.session === session && visibleView(context, view)).map(describe);
   return { viewerCount: views.filter(view => view.state === 'attached').length, views };
 }
 
-function record(session, kind) {
-  const view = { viewId: randomUUID(), session, kind, state: 'opening' };
+function record(context, session, kind) {
+  const view = { viewId: randomUUID(), ownerId: context.access.principalId, session, kind, state: 'opening' };
   records.set(view.viewId, view);
   return view;
 }
 
-function existing(viewId) {
+export function findView(viewId) {
   const view = records.get(viewId);
   requireValue(view, 'VIEW_NOT_FOUND', 'No such view.');
   return view;
@@ -45,22 +46,22 @@ function settle(view) {
   delete view.opening;
 }
 
-export function openView(session, { tabOf, requestId = 'default' }) {
+export function openView(context, session, { tabOf, requestId = 'default' }) {
   session.ensureRunning();
   requireValue(typeof requestId === 'string' && requestId.length > 0 && requestId.length <= 128,
     'INVALID_REQUEST_ID', 'Use a nonempty request ID of at most 128 characters.');
-  const host = tabOf === undefined ? null : existing(tabOf);
+  const host = tabOf === undefined ? null : findView(tabOf);
   requireValue(!host || host.state === 'attached' && host.windowId,
     'INVALID_HOST', 'Target an attached bridge-launched window or tab.');
   const kind = host ? 'tab' : 'window';
   for (const view of records.values()) {
-    if (view.session === session && view.kind === kind && view.requestId === requestId &&
+    if (view.session === session && visibleView(context, view) && view.kind === kind && view.requestId === requestId &&
         (!host || host.windowId === view.windowId)) {
       if (view.state === 'opening') return view.opening;
       if (view.state === 'attached') return describe(view);
     }
   }
-  const view = record(session, kind);
+  const view = record(context, session, kind);
   view.requestId = requestId;
   view.windowId = host?.windowId || `vtb-${view.viewId}`;
   view.expectedHandle = host?.identity?.hwnd;
@@ -103,7 +104,7 @@ export function detachViewer(context) {
 }
 
 export function closeView(viewId) {
-  const view = existing(viewId);
+  const view = findView(viewId);
   if (view.state === 'attached' || view.state === 'opening') disconnect(view, 'VIEW_CLOSED');
   return describe(view);
 }
@@ -117,7 +118,7 @@ export function endViews(session, { forget = false, keepManual = false } = {}) {
 }
 
 export async function focusView(viewId) {
-  const view = existing(viewId);
+  const view = findView(viewId);
   requireValue(view.state === 'attached', 'NOT_ATTACHED', 'This view is not attached.');
   if (!view.windowId) return { viewId, focused: false, reason: 'unsupported-host' };
   const result = await windowOperation(view, true);
@@ -128,7 +129,7 @@ export async function focusView(viewId) {
 export async function attachViewer(context, session, { viewId, viewerPid, cols, rows }) {
   requireValue(!context.viewer, 'ALREADY_ATTACHED', 'This viewer is already attached.');
   validateSize(cols, rows);
-  const view = viewId === undefined ? record(session, 'manual') : existing(viewId);
+  const view = viewId === undefined ? record(context, session, 'manual') : findView(viewId);
   requireValue(view.session === session && view.state === 'opening' && !view.context,
     'INVALID_VIEW', 'The view launch is stale, already bound or for a different session.');
   const listeners = {

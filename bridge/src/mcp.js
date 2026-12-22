@@ -11,6 +11,7 @@ export async function runMcp(args = []) {
     'allow-write': { type: 'boolean', default: false }, agent: { type: 'string' },
   } });
   const agent = values.agent || `mcp-${randomUUID().slice(0, 8)}`;
+  const role = values['allow-write'] ? 'agent' : 'observer';
   const server = new McpServer(implementation);
 
   // Both CLI and MCP use the same broker. Disconnecting this adapter leaves
@@ -19,10 +20,10 @@ export async function runMcp(args = []) {
     let client;
     try {
       if (method === 'info') {
-        const info = { ...await discoverBridge(), writeEnabled: values['allow-write'] };
+        const info = { ...await discoverBridge(role), writeEnabled: values['allow-write'] };
         return { content: [{ type: 'text', text: JSON.stringify(info) }] };
       }
-      client = await connectBridge({ role: 'agent', autoStart: options.autoStart ?? false });
+      client = await connectBridge({ role, autoStart: options.autoStart ?? false });
       if (params.session && !['close', 'forget'].includes(method)) {
         params.session = await resolveSession(client, params.session);
       }

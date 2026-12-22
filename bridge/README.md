@@ -14,6 +14,8 @@ The broker owns the child process and terminal emulator. Detaching a viewer or d
 
 See [VTB protocol 2](PROTOCOL.md) for negotiation, the public schema, version 1 migration and an independent client.
 
+See [local authorization](ACCESS.md) for scoped credentials, permission ceilings and OS checks.
+
 ## Install and run
 
 Use Node.js 20 or newer and npm. Install dependencies in this directory with `npm ci`. Windows uses the ConPTY DLL shipped by `node-pty`. Its `useConptyDll` option is marked experimental by upstream. It closes the PTY by handle and avoids the default backend's delayed console enumeration and PID fallback. Review native package installation scripts under your local npm policy.
@@ -38,7 +40,7 @@ The bottom status bar displays the active input owner, session name, and handoff
 
 ## Discover and manage views
 
-`info` and `terminal_info` report the implementation version, protocol, platform, absolute `nodePath` and `cliPath`, `runtimeId`, `runtimeDirectory`, `brokerRunning` and capabilities. MCP also reports `writeEnabled`. When offline they report the local adapter without starting a broker. Use the same `VTB_RUNTIME_DIR` for all participants. The package declares the optional `vt-bridge` bin, so a user-approved local shim can run `vt-bridge info`. No global installation or process inspection is required.
+`info` and `terminal_info` report the implementation version, protocol, platform, absolute `nodePath` and `cliPath`, `runtimeId`, `runtimeDirectory`, `brokerRunning` and capabilities. An online broker also returns the effective `access` grant. MCP reports `writeEnabled`. When offline they report the local adapter without starting a broker. Use the same `VTB_RUNTIME_DIR` for all participants. The package declares the optional `vt-bridge` bin, so a user-approved local shim can run `vt-bridge info`. No global installation or process inspection is required.
 
 On Windows, the broker launches a dedicated [Windows Terminal window or tab](https://learn.microsoft.com/en-us/windows/terminal/command-line-arguments) through the `wt.exe` app execution alias. The following example opens two views of the same PTY. Use another session ID in the second call for an independent shell and lease.
 
@@ -119,7 +121,7 @@ The attached user can use these keys:
 | Ctrl+] then `d` | Detach from the session |
 | Ctrl+] then Ctrl+] | Send the literal control key |
 
-After the user grants control, an agent obtains a new lease with `acquire`. A stale lease cannot be reused. Multiple agents may inspect a session, and one agent at a time holds an input lease. If several human views are attached, the first viewer controls the PTY window size.
+After the user grants control, an agent obtains a new lease with `acquire`. A stale lease cannot be reused. Multiple agents may inspect a session, and one agent at a time holds an input lease. The first viewer authorized to resize controls the PTY window size. Passive viewers never enter this election.
 
 ## MCP integration
 
@@ -142,7 +144,7 @@ For Google Antigravity, see the [Antigravity integration](../antigravity/README.
 
 ## Lifetime and permissions
 
-- The broker listens only on a local Windows named pipe or Unix domain socket. Its runtime directory contains an ephemeral authentication token. Use a private runtime directory under your OS user account. `VTB_RUNTIME_DIR` can select an isolated instance for development or testing.
+- The broker listens only on a local Windows named pipe or Unix domain socket. Its private runtime directory contains discovery metadata and separate per-principal credential files. Use a private runtime directory under your OS user account. `VTB_RUNTIME_DIR` can select an isolated instance for development or testing.
 - The broker and PTY inherit the launching user's privileges and request no elevation. Known restricted Codex profiles are rejected. A write-capable MCP integration requires explicit operator configuration and must comply with the client's actual permissions. The bridge must never be used to route around denied sandbox operations.
 - The input lease coordinates cooperative clients under the same authorized user. It is not OS-level isolation against arbitrary processes running as that user.
 - `close demo` is the authorized local operator path. For a running PTY, `terminal_close` requires explicit user authorization, the exact session UUID, `confirm: true` and the current lease held by that MCP agent. Never use local control to override another owner. Close ends the PTY and its views. It waits up to five seconds and returns `status`, `exit` and `pending`. If pending, inspect the session or repeat the same close by ID. Already exited IDs are safe to retry.
@@ -152,4 +154,4 @@ For Google Antigravity, see the [Antigravity integration](../antigravity/README.
 
 The viewer renders the live text screen, colors, and cursor. The agent can request bounded scrollback. Mouse interactions, image/graphics protocols, human viewer scrollback navigation, and complete terminal recording are pending future development. A `line` response confirms input submission; use a screen marker, command-specific evidence, or the existing test runner for command completion and exit status. Session process exit is reported separately.
 
-Run `npm test` for the CLI, real PTYs and manual viewers, status bars, leases, observations, synthetic environment delivery, filtering, closure and official SDK stdio MCP tests. `npm run test:windows` also opens actual Windows Terminal windows and a tab, checks focus, detach, reopening, failure handling and the foreground broker. Keep the desktop free during that test. Typing or scrolling in a test viewer can take control. Tests create private temporary runtimes and use no remote hardware.
+Run `npm run test:protocol` and `npm run test:access` for the independent wire and authorization suites. Run `npm test` for the CLI, real PTYs and manual viewers, status bars, leases, observations, synthetic environment delivery, filtering, closure and official SDK stdio MCP tests. `npm run test:windows` also opens actual Windows Terminal windows and a tab, checks focus, detach, reopening, failure handling and the foreground broker. Keep the desktop free during that test. Typing or scrolling in a test viewer can take control. Tests create private temporary runtimes and use no remote hardware.

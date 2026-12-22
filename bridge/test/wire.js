@@ -53,6 +53,7 @@ export async function connect(endpoint) {
 export async function isolated(test) {
   const runtime = await fs.mkdtemp(path.join(os.tmpdir(), 'vtb-wire-'));
   const env = { ...process.env, VTB_RUNTIME_DIR: runtime };
+  delete env.VTB_CREDENTIAL_FILE;
   const sockets = [];
   const file = name => path.join(runtime, name);
   async function cli(...args) {
@@ -73,7 +74,7 @@ export async function isolated(test) {
       sockets.push(client.socket);
       return client;
     }
-    const hello = { minProtocol: 2, maxProtocol: 2, role: 'agent', token: registration.token };
+    const hello = { minProtocol: 2, maxProtocol: 2, role: 'agent', ...JSON.parse(await fs.readFile(file('operator.json'), 'utf8')) };
     await test({ file, env, cli, info, registration, peer, hello });
   } finally {
     for (const socket of sockets) socket.destroy();

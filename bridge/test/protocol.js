@@ -19,6 +19,7 @@ await isolated(async ({ cli, info, registration, peer, hello }) => {
   await c.denied('UNSUPPORTED_VERSION', 'hello', { ...hello, minProtocol: 3, maxProtocol: 4 });
   await c.denied('INVALID_PARAMS', 'hello', { ...hello, minProtocol: 3 });
   await c.denied('CAPABILITY_UNAVAILABLE', 'hello', { ...hello, requireCapabilities: ['missing'] });
+  await c.denied('INVALID_PARAMS', 'hello', { ...hello, requireCapabilities: Array(65).fill('list') });
   await c.denied('AUTHENTICATION_FAILED', 'ping');
   const params = { ...hello, minProtocol: 1, maxProtocol: 3, requireCapabilities: ['snapshot', 'list'] };
   conforms('request.hello', { id: 8, method: 'hello', params });
@@ -92,8 +93,12 @@ await isolated(async ({ cli, info, registration, peer, hello }) => {
   }
   console.log('PASS concurrent IDs, observation timeout, attached view binding and ordered events');
 
+  const valid = '{"id":103,"method":"list","params":{}}';
+  c.socket.write(valid.padEnd(8 * 1024 * 1024 - 1) + '\n');
+  assert.equal((await c.receive()).id, 103);
+  const badUtf8 = Buffer.concat([Buffer.from('{"id":104,"method":"'), Buffer.from([0xff]), Buffer.from('","params":{}}\n')]);
   const invalid = [
-    '{\n', '{"id":false}\n', Buffer.from([123, 34, 0xff, 34, 58, 49, 125, 10]),
+    '{\n', '{"id":false}\n', badUtf8,
     '界'.repeat(2800000), Buffer.alloc(8 * 1024 * 1024, 32),
     JSON.stringify(wait) + '\n' + JSON.stringify(wait) + '\n',
   ];

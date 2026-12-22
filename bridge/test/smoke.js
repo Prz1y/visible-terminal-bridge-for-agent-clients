@@ -16,6 +16,7 @@ const directory = fileURLToPath(new URL('../', import.meta.url));
 const cliPath = path.join(directory, 'src', 'cli.js');
 const runtime = await fs.mkdtemp(path.join(os.tmpdir(), 'vtb-smoke-'));
 const env = { ...process.env, VTB_RUNTIME_DIR: runtime };
+delete env.VTB_CREDENTIAL_FILE;
 const windows = process.platform === 'win32';
 const desktop = process.argv.includes('--windows');
 const shell = windows ? 'powershell.exe' : '/bin/sh';
@@ -202,9 +203,13 @@ try {
   await mcp.close();
   mcp = await mcpStart(true);
   const online = await mcpCall('terminal_info');
-  assert.deepEqual(online, { ...offline, brokerRunning: true, writeEnabled: true });
+  assert.equal(online.access.role, 'agent');
+  assert.equal(online.runtimeDirectory, runtime);
+  assert.deepEqual(online, { ...offline, brokerRunning: true, writeEnabled: true, access: online.access });
   const registration = JSON.parse(await fs.readFile(path.join(runtime, 'broker.json'), 'utf8'));
-  assert.ok(!JSON.stringify(online).includes(registration.token));
+  assert.ok(!Object.hasOwn(registration, 'token'));
+  const credential = JSON.parse(await fs.readFile(path.join(runtime, 'operator.json'), 'utf8'));
+  assert.ok(!JSON.stringify(online).includes(credential.token));
   assert.ok(!JSON.stringify(online).includes(leaseA));
   const createdViaMcp = await mcpCall('terminal_create', { name: 'smoke-mcp-created',
     program: windows ? 'cmd.exe' : '/bin/sh', args: windows ? ['/d', '/q'] : [], cwd: directory });

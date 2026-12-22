@@ -305,7 +305,7 @@ Key behaviors:
 - **Deduplication on concurrent or repeated opens**: Opening the same session, surface kind (`window` or `tab`), target window, and `requestId` (default `default`) shares one `opening` or `attached` view. Pass a distinct `--request-id` / `requestId` to open an extra copy.
 - **`tabOf` target**: Must be an **attached, bridge-launched** view ID (manual `attach` terminals cannot host `--tab-of`).
 - **12-second handshake and failure isolation**: `open` waits up to 12 seconds for authenticated attach and first-frame render acknowledgement. Always check `state`. Failed launches return `state: "failed"` with a reason (`LAUNCH_FAILED`, `ATTACH_TIMEOUT`, `UNSUPPORTED_HOST`, `UNSUPPORTED_PATH`, `TAB_HOST_CHANGED`) while keeping the PTY alive; expired handshakes cannot attach later. `list` retains `opening`, `attached`, `failed`, and `disconnected` view records for inspection.
-- **Primary view (`primary`) controls PTY size**: When multiple views attach to one session, the first connected viewer (in handshake order) is `primary` and sets PTY dimensions on resize. When the primary view disconnects, the next connected viewer becomes `primary` and resizes the PTY.
+- **Primary view (`primary`) controls PTY size**: When multiple views attach to one session, the first resize-authorized viewer (in handshake order) is `primary` and sets PTY dimensions on resize. When the primary view disconnects, the next eligible viewer becomes `primary` and resizes the PTY.
 - **Non-intrusive focus (`focus` / `terminal_focus`)**: On Windows, focus uses PowerShell, UI Automation, and [Win32 foreground checks](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-setforegroundwindow), binding HWND, Windows Terminal PID, and Tab Runtime ID once attached (so title edits and tab reordering do not retarget it). No keystrokes are ever synthesized. Check `focused` and `reason` (Windows may return `foreground-denied`, `tab-selection-unsupported`, `window-unavailable`, `unsupported-host`, `focus-unavailable`, or `disconnected`).
 - **Manual `attach SESSION`**: Runs inside any interactive terminal as `kind: "manual"`, without requiring `wt.exe`; calling `focus` on a manual view returns `unsupported-host`.
 
@@ -371,7 +371,7 @@ When launching a **trusted new program** that accepts credentials via environmen
 - Returns only `{ "ref": "<UUID>", "expiresAt": "<ISO timestamp>" }`. The broker keeps the value in memory for at most **5 minutes**.
 - **Single-use consumption**: A validated spawn attempt consumes all references in the request immediately—**including when the spawn fails**.
 - There is **no** MCP tool to register or read secret values.
-- Variable names must match `/^[A-Za-z_][A-Za-z0-9_]*$/`, cannot repeat, and cannot use reserved names: `__proto__`, `TERM`, `WSLENV`, `VTB_RUNTIME_DIR`, `CODEX_PERMISSION_PROFILE` (case-insensitive).
+- Variable names must match `/^[A-Za-z_][A-Za-z0-9_]*$/`, cannot repeat, and cannot use reserved names: `__proto__`, `TERM`, `WSLENV`, `VTB_RUNTIME_DIR`, `VTB_CREDENTIAL_FILE`, `CODEX_PERMISSION_PROFILE` (case-insensitive).
 
 **PowerShell 7 example (authorized `ipmitool -E` SOL session via WSL):**
 
@@ -464,12 +464,9 @@ npm run test:windows  # Also launches real Windows Terminal windows/tabs (keep d
 ### 7.3 Permission and Security Model
 
 - **Local IPC only (no TCP listener)**: The broker **never** listens on a TCP port. It uses a local Windows named pipe (`\\.\pipe\visible-terminal-bridge-<hash>`) or a Unix domain socket (`<runtimeDir>/bridge.sock`).
-- **Private runtime directory and ephemeral token**: Default runtime directory is `%LOCALAPPDATA%\VisibleTerminalBridge` on Windows, or `$XDG_RUNTIME_DIR/visible-terminal-bridge-<uid>` (falling back to temp dir) on Unix. Directory mode is `0o700` (verified on Unix for owner UID and no group/other permissions). `broker.json` is written with mode `0o600` containing a fresh 64-hex-character authentication token compared with `timingSafeEqual`.
+- **Private runtime and credentials**. The default is `%LOCALAPPDATA%\VisibleTerminalBridge` on Windows or `$XDG_RUNTIME_DIR/visible-terminal-bridge-<uid>` (falling back to temp) on Unix. [Protocol 2](bridge/PROTOCOL.md) uses a metadata-only `broker.json` and [per-principal credential files](bridge/ACCESS.md). The broker enforces grants and scope on direct clients, CLI and MCP. Select a delegated identity with `VTB_CREDENTIAL_FILE`.
 - **Instance isolation**: Set `VTB_RUNTIME_DIR` to isolate an instance for development or testing; collaborating participants must point to the same directory.
-- **Three internal connection roles**:
-  - `human`: `attach`, `view-ready`, `human-input`, `human-takeover`, `human-grant`, `resize`, `detach` (plus read-only `info`, `list`, `snapshot`, `wait`, `ping`).
-  - `agent`: Used by the MCP adapter and regular CLI commands (`list`, `read`, `wait`, `acquire`, `line`/`text`/`key`, `release`, `open`, `focus`, `close-view`), plus `create`, `forget`, and lease-protected `close` (cannot call `secret` or `stop`).
-  - `control`: Local CLI management commands (`start`, `secret`, `new`, `close`, `forget`, `stop`); `secret` and `stop` are restricted exclusively to this role.
+- **Role ceilings** limit the permissions the operator can delegate. `observer` supports reading and passive attachment, `human` adds interactive input and sizing, and `agent` supports explicit PTY and view operations. The local `control` identity also manages credentials, secret registration and shutdown. An authenticated client may only narrow its authority. See the [grant table](bridge/ACCESS.md).
 - **No elevation or sandbox bypass**: The broker and PTY inherit the launching user's privileges and never request elevation. If `CODEX_PERMISSION_PROFILE` is set to anything other than `danger-full-access` (ignoring a leading `:`), both the CLI and broker reject access with `RESTRICTED_PROFILE`. Never use the bridge to circumvent denied sandbox operations.
 - **Cooperative leases, not OS isolation**: Input leases coordinate cooperative clients running under the same authorized OS user; they are not OS-level security isolation against arbitrary processes running as that user.
 - **Destructive-action guards**: Write-capable MCP tools require explicit `--allow-write`; `terminal_close` on a running session requires the exact session UUID, `confirm: true`, and the calling MCP agent's valid lease; `stop` refuses while active sessions exist; `forget` accepts exited sessions only.

@@ -100,7 +100,7 @@ export class TerminalSession extends EventEmitter {
     this.program = program;
     this.status = 'running';
     this.exit = null;
-    this.control = { owner: 'available', agent: null, generation: 0 };
+    this.control = { owner: 'available', agent: null, principalId: null, generation: 0 };
     this.lease = null;
     this.revision = 0;
     this.terminal = new Terminal({ cols, rows, scrollback: 1000, allowProposedApi: true });
@@ -170,41 +170,44 @@ export class TerminalSession extends EventEmitter {
     requireValue(this.status === 'running', 'SESSION_EXITED', 'The terminal session is no longer running.');
   }
 
-  setControl(owner, agent = null) {
-    this.control = { owner, agent, generation: this.control.generation + 1 };
+  setControl(owner, agent = null, principalId = null) {
+    this.control = { owner, agent, principalId, generation: this.control.generation + 1 };
     this.lease = owner === 'agent' ? randomUUID() : null;
     this.emit('control', { ...this.control });
   }
 
-  acquire(agent) {
+  acquire(agent, principalId) {
     this.ensureRunning();
     requireValue(typeof agent === 'string' && agent.trim().length > 0,
       'INVALID_AGENT', 'An agent name is required.');
     if (this.control.owner === 'human') {
       throw new BridgeError('HUMAN_CONTROL', 'The human has control. Wait for an explicit handoff.');
     }
-    if (this.control.owner === 'agent' && this.control.agent !== agent) {
+    if (this.control.owner === 'agent' && (this.control.principalId !== principalId || this.control.agent !== agent)) {
       throw new BridgeError('AGENT_CONTROL', 'Another agent holds the input lease.');
     }
-    if (this.control.owner === 'available') this.setControl('agent', agent);
+    if (this.control.owner === 'available') this.setControl('agent', agent, principalId);
     return { session: this.id, lease: this.lease, control: { ...this.control } };
   }
 
-  checkLease(lease) {
+  checkLease(lease, principalId) {
     this.ensureRunning();
     requireValue(this.control.owner === 'agent' && typeof lease === 'string' && lease === this.lease,
       'LEASE_REVOKED', 'The agent input lease is no longer valid. Read the session state before continuing.');
+    requireValue(this.control.principalId === principalId, 'AGENT_CONTROL', 'Another principal owns this lease.');
   }
 
-  release(lease) {
-    this.checkLease(lease);
+  release(lease, principalId) {
+    this.checkLease(lease, principalId);
     this.setControl('available');
     return { ...this.control };
   }
 
-  takeover() {
+  takeover(principalId) {
     this.ensureRunning();
-    if (this.control.owner !== 'human') this.setControl('human');
+    if (this.control.owner !== 'human' || this.control.principalId !== principalId) {
+      this.setControl('human', null, principalId);
+    }
     return { ...this.control };
   }
 
@@ -214,17 +217,18 @@ export class TerminalSession extends EventEmitter {
     return { ...this.control };
   }
 
-  humanInput(data) {
+  humanInput(data, principalId) {
     this.ensureRunning();
     requireValue(typeof data === 'string' && data.length > 0, 'INVALID_INPUT', 'Human input is empty.');
-    this.takeover();
+    this.takeover(principalId);
     this.pty.write(data);
   }
 
-  async agentInput({ lease, text, line, keys, expectRevision, observe }, signal) {
-    this.checkLease(lease);
+  async agentInput({ lease, text, line, keys, expectRevision, observe }, signal, principalId) {
+    this.checkLease(lease, principalId);
     await this.pending;
-    this.checkLease(lease);
+    requireValue(!signal.aborted, 'DISCONNECTED', 'The client disconnected before submission.');
+    this.checkLease(lease, principalId);
     if (expectRevision !== undefined) {
       requireValue(expectRevision === this.revision, 'SCREEN_CHANGED', 'The screen changed. Read it again before sending input.');
     }

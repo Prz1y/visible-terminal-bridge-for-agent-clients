@@ -29,7 +29,9 @@ line is discarded. Other transports must preserve object boundaries and order.
   features. Support alone grants no permission. One successful hello per connection.
 - Protocol 1 has no acceptable implicit negotiation. A missing range or a disjoint
   range fails with `UNSUPPORTED_VERSION`. Upgrade the broker and adapters together
-  after intentionally finishing old sessions. New clients reject a v1 hello response.
+  after intentionally finishing old sessions. A v1 CLI can reject the token-free
+  registration locally with `INVALID_REGISTRATION` before even sending hello.
+  New clients reject a v1 hello response.
   Unknown methods and fields are rejected. Negotiate new optional methods first.
   Incompatible envelope, field or semantic changes require a new protocol version.
 - `runtimeId` identifies a location. `brokerInstanceId` identifies a process,
@@ -53,16 +55,35 @@ line is discarded. Other transports must preserve object boundaries and order.
 
 ## Methods and authorization
 
-| Methods | Semantics |
+Protocol 2 requires a broker-issued `principalId` and matching private `token` in
+hello. Neither a display name, a claimed role nor a permission profile establishes
+identity. The selected role defaults to the issued role. A delegated caller may
+request its own role or narrow to observer. The operator may select any role.
+Permissions are intersected with that role's ceiling. `hello.access` and online
+`info.access` contain the effective principal ID, display name, role, permissions
+and session/view scopes. Scope is a UUID array or `"*"`. Session creation adds
+that exact ID to the creator's scope. An owned view is also visible within the
+session scope. A view grant never widens the session scope.
+
+| Methods | Required authority and behavior |
 | --- | --- |
-| ping, info, list | Health, implementation and feature discovery, session and view inventory. |
-| snapshot, wait | Full screen, cached delta or literal wait. History forces a full screen. Wait defaults to 10 s, up to 300 s. |
-| create, secret | Start one PTY (agent/control) or register a one-use value (control). |
-| acquire, release, input | Agent only. One of text, one line or named keys. Optional revision guard and one observation mode. Quiet must be shorter than timeout. |
-| open, focus, close-view | Agent/control. Check state and reason. Closing a view preserves the PTY. |
-| attach, view-ready, detach | Human. Bind a view, acknowledge rendering, release the connection's view. Omit viewerPid for an immediately ready manual view. |
-| human-input, human-takeover, human-grant, resize | Only on the bound view. Actual input takes control. Primary viewer sizes the PTY. |
-| close, forget, stop | Agent close needs confirm and matching current lease for a running PTY. Local control may explicitly close. Forget requires exit. Only control may stop an idle broker. |
+| ping, info, list | Authenticated. Counts, sessions and views are filtered. List includes view owner IDs. |
+| grant, rotate, revoke | Operator `manage`. Issue or replace a private credential file, or remove authorization. Return public metadata only. |
+| snapshot, wait | `read` on the session. Full screen, cached delta or literal wait. Nonzero history also needs `history` and forces a full screen. Wait defaults to 10 s, up to 300 s. |
+| create | `create`. Each env reference additionally requires `secret-use` and matching recipient. |
+| secret | Operator `secret`. Register via a trusted input channel for the operator or a specific authorized principal. |
+| acquire, release | `lease` on the session. Delegated labels come from the grant. Owner checks bind the authenticated principal, even with identical labels. |
+| input | `input` and current principal's lease. One of text, one line or named keys. Optional revision guard and one observation mode. Quiet must be shorter than timeout. |
+| open | `open` permits launching an interactive local operator window. A tab also needs visibility of the host view and its session. Launch reuse respects view visibility. |
+| focus, close-view | `focus` or `close-view` on a visible view. Closing another principal's view additionally needs `close-others`. Check state and reason. Closing preserves the PTY. |
+| attach, view-ready, detach | `attach` on the session. Create a manual viewer, acknowledge rendering, release the connection's view. Omit viewerPid for an immediately ready manual view. Only the local operator can bind a pending desktop launch. |
+| human-input, human-takeover, human-grant | `human-input` on the bound view. Actual input takes control. |
+| resize | `resize` on the bound view. Only resize-authorized viewers participate in primary election. |
+| close | `close` on the session. Agent close requires confirm and matching current lease on running PTYs. Local operator may explicitly close. |
+| forget, stop | `forget` on an exited session. `stop` is operator-only and requires an idle broker. |
+
+See [local authorization](ACCESS.md) for grant ceilings, credential lifecycle and OS boundaries.
+No method reads diagnostic logs or recordings. Future persistence belongs to M08.
 
 ## Error handling
 
@@ -72,6 +93,7 @@ Use machine codes. Messages are diagnostic and never an authorization signal.
 | --- | --- |
 | UNSUPPORTED_VERSION, CAPABILITY_UNAVAILABLE | No common version or a required feature is missing. |
 | AUTHENTICATION_FAILED, ALREADY_AUTHENTICATED, FORBIDDEN, RESTRICTED_PROFILE | Missing/invalid credential, repeated hello, denied operation or known restricted environment. |
+| UNSAFE_RUNTIME, INVALID_REGISTRATION, PRINCIPAL_NOT_FOUND | Failed private-path/IPC checks, bad discovery file or absent delegated identity. |
 | INVALID_REQUEST, UNKNOWN_METHOD, INVALID_PARAMS | Envelope, dispatch or schema failure. Domain checks may further return INVALID_WAIT, INVALID_ENV, INVALID_SECRET_REF, UNKNOWN_KEY and other specific diagnostics. |
 | SESSION_NOT_FOUND, VIEW_NOT_FOUND, NOT_ATTACHED, STALE_INSTANCE | Missing target, wrong binding or unverified instance. |
 | HUMAN_CONTROL, AGENT_CONTROL, LEASE_REVOKED, SCREEN_CHANGED | Conflicting owner, invalid lease or stale screen. Read current state. |
@@ -84,7 +106,7 @@ outcome unknown. Never infer remote completion or automatically repeat input.
 
 ## Minimal local example
 
-Use an authorized private registration. This Node.js example uses only the standard
+Use a verified private runtime, its local endpoint and an authorized observer credential file. This Node.js example uses only the standard
 library. It requests no viewer and assumes a running broker with a visible session.
 
 ```js
@@ -93,8 +115,14 @@ import { join } from 'node:path';
 import { createConnection } from 'node:net';
 import { createInterface } from 'node:readline';
 
+const permissionProfile = process.env.CODEX_PERMISSION_PROFILE;
+if (permissionProfile !== undefined && !/^:?danger-full-access$/.test(permissionProfile)) {
+  throw Error('Restricted profile');
+}
 const file = name => join(process.env.VTB_RUNTIME_DIR, name);
-const { endpoint, token } = JSON.parse(await readFile(file('broker.json'), 'utf8'));
+const { endpoint, protocol } = JSON.parse(await readFile(file('broker.json'), 'utf8'));
+if (protocol !== 2) throw Error('Upgrade required');
+const { principalId, token } = JSON.parse(await readFile(process.env.VTB_CREDENTIAL_FILE, 'utf8'));
 const socket = createConnection(endpoint);
 const lines = createInterface({ input: socket })[Symbol.asyncIterator]();
 let id = 0;
@@ -106,7 +134,7 @@ async function call(method, params = {}) {
 }
 try {
   const hello = await call('hello', { minProtocol: 2, maxProtocol: 2,
-    token, role: 'agent', requireCapabilities: ['list', 'snapshot'] });
+    principalId, token, permissionProfile, role: 'observer', requireCapabilities: ['list', 'snapshot'] });
   if (hello.protocol !== 2) throw Error('Unsupported version');
   const [first] = await call('list');
   if (first) console.log((await call('snapshot', { session: first.id })).revision);

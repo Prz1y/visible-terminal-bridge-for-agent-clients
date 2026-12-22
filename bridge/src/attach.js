@@ -27,7 +27,8 @@ function fitStatus(text, columns) {
 }
 
 class TerminalView {
-  constructor(output) {
+  constructor(output, interactive) {
+    this.interactive = interactive;
     this.output = output;
     this.rows = [];
     this.revision = -1;
@@ -76,7 +77,7 @@ class TerminalView {
       owner === 'human' ? '\x1b[1;30;42m' : '\x1b[1;30;43m';
     const barStyle = '\x1b[0;97;100m';
     const ownerPart = fitStatus(` Control: ${label} `, this.output.columns);
-    const detail = this.prefix ? ' | Prefix: g Grant | t Take | d Detach | Ctrl+] Literal' :
+    const detail = !this.interactive ? ' | Read only | Ctrl+] d Detach' : this.prefix ? ' | Prefix: g Grant | t Take | d Detach | Ctrl+] Literal' :
       ` | ${safeTitle(this.session)} | ${this.message ? safeTitle(this.message) : 'Ctrl+] g Grant | Ctrl+] t Take | Ctrl+] d Detach'}`;
     const detailPart = fitStatus(detail, this.output.columns - ownerPart.columns);
     return `\x1b[${this.output.rows};1H${barStyle}\x1b[2K${ownerStyle}${ownerPart.text}${barStyle}${detailPart.text}\x1b[K\x1b[0m`;
@@ -142,7 +143,9 @@ export async function attachTerminal(client, session, viewId) {
   requireValue(input.isTTY && output.isTTY && typeof input.setRawMode === 'function',
     'TERMINAL_REQUIRED', 'Run attach in a real interactive terminal.');
 
-  const view = new TerminalView(output);
+  const { permissions } = client.hello.access;
+  const interactive = permissions.includes('human-input');
+  const view = new TerminalView(output, interactive);
   const queued = [];
   let ready = false;
   let finished = false;
@@ -183,6 +186,7 @@ export async function attachTerminal(client, session, viewId) {
   }
 
   function request(method, params = {}) {
+    if (!interactive && method.startsWith('human-')) return;
     client.request(method, { ...params, viewId }).catch(reportError);
   }
 
@@ -242,7 +246,7 @@ export async function attachTerminal(client, session, viewId) {
 
   const handleResize = () => {
     view.resize();
-    request('resize', viewportSize(output));
+    if (permissions.includes('resize')) request('resize', viewportSize(output));
   };
   const handleSignal = () => finish('Detached. The shared session remains available.');
   const handleClose = () => finish('Bridge connection closed.');

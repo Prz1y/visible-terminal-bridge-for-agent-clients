@@ -1,14 +1,15 @@
 import { EventEmitter } from 'node:events';
-import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
-import { spawn } from 'node:child_process';
+import { createHash, randomBytes } from 'node:crypto';
+import { spawn, execFile } from 'node:child_process';
 import fs from 'node:fs/promises';
-import { openSync, closeSync, readFileSync } from 'node:fs';
+import { openSync, closeSync, readFileSync, writeFileSync, renameSync, rmSync } from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
 import { BridgeError, requireValue } from './errors.js';
-import { protocol, capabilities, maxFrameBytes, sessionId, contract, event, failure } from './protocol.js';
+import { protocol, capabilities, maxFrameBytes, uuid, contract, event, failure } from './protocol.js';
 
 const windows = process.platform === 'win32';
 
@@ -46,43 +47,101 @@ export function checkPermissionProfile(profile = process.env.CODEX_PERMISSION_PR
   }
 }
 
-export async function prepareRuntimeDirectory() {
-  await fs.mkdir(runtimeDirectory, { recursive: true, mode: 0o700 });
-  if (!windows) {
-    const stat = await fs.lstat(runtimeDirectory);
-    requireValue(stat.isDirectory() && stat.uid === process.getuid() && (stat.mode & 0o077) === 0,
-      'UNSAFE_RUNTIME', 'The runtime directory must be owned by the current user and have private permissions.');
+export const operatorPath = path.join(runtimeDirectory, 'operator.json');
+const helper = fileURLToPath(new URL('./windows-ipc.ps1', import.meta.url));
+const exec = promisify(execFile);
+const delegated = process.env.VTB_CREDENTIAL_FILE !== undefined;
+
+export function requireLocalOperator() {
+  checkPermissionProfile();
+  requireValue(!delegated, 'FORBIDDEN', 'Delegated clients cannot start a broker.');
+}
+
+async function windowsSecurity(mode, credential) {
+  const powershell = path.join(process.env.SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+  const args = ['-NoProfile', '-NonInteractive', '-File', helper, '-Mode', mode, '-Directory', runtimeDirectory,
+    '-PipeName', path.win32.basename(endpoint)];
+  if (credential) args.push('-Credential', credential);
+  try {
+    await exec(powershell, args, { windowsHide: true, timeout: 6000 });
+  } catch (error) {
+    if (error.code === 2) throw new BridgeError('BROKER_UNAVAILABLE', 'The local bridge is not running.');
+    throw new BridgeError('UNSAFE_RUNTIME', 'Could not verify private Windows runtime or named pipe access.');
   }
 }
 
-export async function readRegistration() {
-  try {
-    const registration = JSON.parse(await fs.readFile(registrationPath, 'utf8'));
-    requireValue(registration.endpoint === endpoint && /^[a-f0-9]{64}$/.test(registration.token),
-      'INVALID_REGISTRATION', 'The broker registration is invalid.');
-    return registration;
-  } catch (error) {
-    if (error.code === 'ENOENT') return null;
+async function verifyPath(file, kind, optional = false) {
+  const stat = await fs.lstat(file).catch(error => {
+    if (optional && error.code === 'ENOENT') return null;
+    throw new BridgeError('UNSAFE_RUNTIME', 'Cannot verify a private runtime path.');
+  });
+  if (!stat) return false;
+  const expected = kind === 'directory' ? stat.isDirectory() :
+    kind === 'socket' ? stat.isSocket() : stat.isFile() && stat.nlink === 1;
+  requireValue(expected && (windows || stat.uid === process.getuid() && (stat.mode & 0o077) === 0),
+    'UNSAFE_RUNTIME', 'Expected an owner-private runtime path.');
+  return true;
+}
+
+export async function prepareRuntimeDirectory() {
+  requireLocalOperator();
+  await fs.mkdir(runtimeDirectory, { recursive: true, mode: 0o700 });
+  await verifyPath(runtimeDirectory, 'directory');
+  for (const file of [registrationPath, operatorPath, path.join(runtimeDirectory, 'broker.log')]) {
+    await verifyPath(file, 'file', true);
+  }
+  if (windows) await windowsSecurity('Prepare', operatorPath);
+}
+
+export async function secureEndpoint() {
+  if (windows) return windowsSecurity('SealPipe');
+  await fs.chmod(endpoint, 0o600);
+  await verifyPath(endpoint, 'socket');
+}
+
+// No caller-supplied destination. Credentials are published only inside the private directory.
+export function publishPrivate(file, value) {
+  const temporary = file + '.' + randomBytes(8).toString('hex') + '.tmp';
+  writeFileSync(temporary, JSON.stringify(value), { mode: 0o600, flag: 'wx' });
+  try { renameSync(temporary, file); }
+  catch (error) {
+    rmSync(temporary, { force: true });
     throw error;
   }
 }
 
-export async function publishRegistration(token) {
-  const temporary = `${registrationPath}.${randomBytes(8).toString('hex')}.tmp`;
-  await fs.writeFile(temporary, JSON.stringify({ endpoint, token, pid: process.pid }), { mode: 0o600, flag: 'wx' });
-  await fs.rename(temporary, registrationPath);
+export function publishRegistration() {
+  publishPrivate(registrationPath, { endpoint, pid: process.pid, protocol, runtimeId: instance });
 }
 
-export async function removeRegistration(token) {
-  const registration = await readRegistration();
-  if (registration?.token === token) await fs.unlink(registrationPath);
+export async function removeRegistration() {
+  await fs.unlink(registrationPath);
 }
 
-export function authenticate(received, expected) {
-  if (typeof received !== 'string' || received.length !== expected.length) return false;
-  const candidate = Buffer.from(received, 'utf8');
-  const secret = Buffer.from(expected, 'utf8');
-  return candidate.length === secret.length && timingSafeEqual(candidate, secret);
+async function readJSON(file) {
+  try { return JSON.parse(await fs.readFile(file, 'utf8')); }
+  catch { throw new BridgeError('INVALID_REGISTRATION', 'Invalid private bridge file.'); }
+}
+
+async function readCredentials() {
+  if (!await verifyPath(registrationPath, 'file', true)) {
+    throw new BridgeError('BROKER_UNAVAILABLE', 'The local terminal bridge is not running.');
+  }
+  const file = delegated ? process.env.VTB_CREDENTIAL_FILE : operatorPath;
+  requireValue(file && path.isAbsolute(file), 'AUTHENTICATION_FAILED', 'Select an absolute credential file.');
+  await verifyPath(runtimeDirectory, 'directory');
+  const exists = await verifyPath(file, 'file', true);
+  if (windows) await windowsSecurity('Check', file);
+  else await verifyPath(endpoint, 'socket');
+  const registration = await readJSON(registrationPath);
+  requireValue(registration?.protocol === protocol, 'UNSUPPORTED_VERSION', 'Upgrade the broker to protocol 2.');
+  requireValue(registration.endpoint === endpoint && registration.runtimeId === instance,
+    'INVALID_REGISTRATION', 'The broker registration is invalid.');
+  requireValue(exists, 'AUTHENTICATION_FAILED', 'No client credential.');
+  const credential = await readJSON(file);
+  requireValue(uuid.safeParse(credential?.principalId).success && typeof credential.token === 'string' && /^[a-f0-9]{64}$/.test(credential.token),
+    'AUTHENTICATION_FAILED', 'Invalid client credential.');
+  return { principalId: credential.principalId, token: credential.token };
 }
 
 // One bounded JSON-lines connection. The broker never exposes a TCP listener.
@@ -202,8 +261,7 @@ export class BridgeClient extends EventEmitter {
 }
 
 async function connectExisting(role) {
-  const registration = await readRegistration();
-  if (!registration) throw new BridgeError('BROKER_UNAVAILABLE', 'The local terminal bridge is not running.');
+  const credential = await readCredentials();
   const socket = net.createConnection(endpoint);
   try {
     await new Promise((resolve, reject) => {
@@ -217,9 +275,9 @@ async function connectExisting(role) {
     const client = new BridgeClient(new JsonPeer(socket));
     client.hello = await client.request('hello', {
       minProtocol: protocol, maxProtocol: protocol,
-      token: registration.token, role, permissionProfile: process.env.CODEX_PERMISSION_PROFILE ?? null,
+      ...credential, role, permissionProfile: process.env.CODEX_PERMISSION_PROFILE ?? null,
     }, 2000);
-    requireValue(client.hello.runtimeId === instance, 'STALE_INSTANCE', 'Unexpected bridge runtime.');
+    requireValue(client.hello.access.principalId === credential.principalId && client.hello.runtimeId === instance, 'STALE_INSTANCE', 'Unexpected bridge runtime.');
     return client;
   } catch (error) {
     socket.destroy();
@@ -253,15 +311,15 @@ async function startBroker() {
       await new Promise(resolve => setTimeout(resolve, 100));
     }
   }
-  throw new BridgeError('BROKER_UNAVAILABLE', `The broker did not start. Check ${logPath}.`);
+  throw new BridgeError('BROKER_UNAVAILABLE', 'The broker did not start. Check the private broker log.');
 }
 
-export async function connectBridge({ role = 'agent', autoStart = false } = {}) {
+export async function connectBridge({ role, autoStart = false } = {}) {
   checkPermissionProfile();
   try {
     return await connectExisting(role);
   } catch (error) {
-    if (!autoStart || error.code !== 'BROKER_UNAVAILABLE') throw error;
+    if (delegated || !autoStart || error.code !== 'BROKER_UNAVAILABLE') throw error;
     await startBroker();
     return connectExisting(role);
   }
@@ -269,16 +327,16 @@ export async function connectBridge({ role = 'agent', autoStart = false } = {}) 
 
 // Names are local conveniences. Only the resolved UUID crosses the wire.
 export async function resolveSession(client, identifier) {
-  if (sessionId.safeParse(identifier).success) return identifier;
+  if (uuid.safeParse(identifier).success) return identifier;
   const match = (await client.request('list')).find(item => item.name === identifier);
   requireValue(match, 'SESSION_NOT_FOUND', 'No such terminal session.');
   return match.id;
 }
 
-export async function discoverBridge() {
+export async function discoverBridge(role) {
   let client;
   try {
-    client = await connectBridge();
+    client = await connectBridge({ role });
     return await client.request('info');
   } catch (error) {
     if (error.code === 'BROKER_UNAVAILABLE') return bridgeInfo();

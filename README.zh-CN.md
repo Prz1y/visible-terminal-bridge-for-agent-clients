@@ -305,7 +305,7 @@ node src/cli.js close-view $tab.viewId
 - **并发与重复打开自动去重**：相同的会话、视图类型（窗口或标签页）、目标窗口与 `requestId`（默认 `default`）会共享同一个 `opening` 或 `attached` 视图。确需再开一个副本时，传入不同的 `--request-id` / `requestId`。
 - **`tabOf` 的目标要求**：必须是**已附加且由桥接启动**的视图 ID（手动 `attach` 的终端不能作为 `--tab-of` 宿主）。
 - **12 秒握手与失败隔离**：`open` 最多等待 12 秒完成认证附加与首帧渲染确认。请检查返回的 `state`；失败时返回 `state: "failed"` 及具体原因（如 `LAUNCH_FAILED`、`ATTACH_TIMEOUT`、`UNSUPPORTED_HOST`、`UNSUPPORTED_PATH`、`TAB_HOST_CHANGED`），底层 PTY 不会退出，过期握手也不会在之后偷偷连上。`list` 的 `views` 数组会保留 `opening`、`attached`、`failed`、`disconnected` 记录供排查。
-- **主视图（`primary`）决定尺寸**：多个视图同时附加同一会话时，按握手顺序第一个连接上的视图为 `primary`，PTY 窗口尺寸跟随它缩放；主视图断开时，下一个仍连接的视图会自动继任 `primary` 并同步 PTY 尺寸。
+- **主视图（`primary`）决定尺寸**：多个视图同时附加同一会话时，按握手顺序第一个有调整尺寸权限的视图为 `primary`，PTY 窗口尺寸跟随它缩放；主视图断开时，下一个仍连接且有调整尺寸权限的视图会自动继任 `primary` 并同步 PTY 尺寸。
 - **聚焦（`focus` / `terminal_focus`）不强抢**：Windows 借助 PowerShell、UI Automation 和 [Win32 前台窗口 API](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-setforegroundwindow) 校验，并在附加就绪时绑定 HWND、WT 进程 PID 与标签页 Runtime ID（因此用户改标题或拖动重排标签页也不会定位错）。桥接**绝不**模拟按键强行抢焦点，请始终检查返回的 `focused` 与 `reason`（例如系统拒绝时会返回 `foreground-denied`，其他可能原因包括 `tab-selection-unsupported`、`window-unavailable`、`unsupported-host`、`focus-unavailable`、`disconnected`）。
 - **手动 `attach SESSION`**：在任意交互式终端运行，视图类型为 `manual`，不依赖 `wt.exe`；对其调用 `focus` 会返回 `unsupported-host`。
 
@@ -371,7 +371,7 @@ node src/cli.js close-view $tab.viewId
 - 仅返回 `{ "ref": "<UUID>", "expiresAt": "<ISO时间>" }`。秘密值只保存在 `broker` 内存中，最多保留 **5 分钟**。
 - **一次性消费**：通过格式校验的启动尝试会立刻消费该请求里的全部引用——**即使程序启动失败也不退回**。
 - **没有**通过 MCP 注册或读取秘密值的工具。
-- 环境变量名须匹配 `/^[A-Za-z_][A-Za-z0-9_]*$/`，不能重复，也不能覆盖保留名称：`__proto__`、`TERM`、`WSLENV`、`VTB_RUNTIME_DIR`、`CODEX_PERMISSION_PROFILE`（大小写不敏感）。
+- 环境变量名须匹配 `/^[A-Za-z_][A-Za-z0-9_]*$/`，不能重复，也不能覆盖保留名称：`__proto__`、`TERM`、`WSLENV`、`VTB_RUNTIME_DIR`、`VTB_CREDENTIAL_FILE`、`CODEX_PERMISSION_PROFILE`（大小写不敏感）。
 
 **PowerShell 7 示例（配合 `ipmitool -E` 启动受权 SOL 控制台）：**
 
@@ -464,12 +464,9 @@ npm run test:windows  # 额外拉起真实 Windows Terminal 窗口与标签页�
 ### 7.3 权限与安全模型
 
 - **仅本地 IPC，无网络监听**：broker **从不**监听 TCP 端口，只使用本地 Windows 命名管道（`\\.\pipe\visible-terminal-bridge-<哈希>`）或 Unix domain socket（`<runtimeDir>/bridge.sock`）。
-- **私有运行时目录与随机令牌**：默认运行目录为 Windows `%LOCALAPPDATA%\VisibleTerminalBridge`，Unix `$XDG_RUNTIME_DIR/visible-terminal-bridge-<uid>`（回退至临时目录）。目录模式为 `0o700`（Unix 启动时校验目录所有者为当前用户且无组/其他用户权限）；`broker.json` 以 `0o600` 写入每次启动随机生成的 64 位十六进制令牌，连接握手使用常量时间比较（`timingSafeEqual`）。
+- **私有运行时目录和客户端凭据**。默认目录为 Windows `%LOCALAPPDATA%\VisibleTerminalBridge` 或 Unix `$XDG_RUNTIME_DIR/visible-terminal-bridge-<uid>`（回退至临时目录）。[协议 2](bridge/PROTOCOL.md) 的 `broker.json` 仅保存发现信息。[各身份的凭据](bridge/ACCESS.md) 分开存放。通过 `VTB_CREDENTIAL_FILE` 选择授权身份，Broker 统一校验直连、CLI 和 MCP 请求的权限和范围。
 - **多实例隔离**：可通过 `VTB_RUNTIME_DIR` 指定独立运行时目录；未授权隔离时，所有参与者须指向同一目录。
-- **三种内部连接角色**：
-  - `human`：仅限 `attach`、`view-ready`、`human-input`、`human-takeover`、`human-grant`、`resize`、`detach`（也可执行 `info`、`list`、`snapshot`、`wait`、`ping`）。
-  - `agent`：用于 MCP 适配器及 CLI 日常操作（`list`、`read`、`wait`、`acquire`、`line`/`text`/`key`、`release`、`open`、`focus`、`close-view`），也可执行 `create`、`forget` 和受保护的 `close`（但不能调用 `secret` 或 `stop`）。
-  - `control`：仅限本地 CLI 控制命令（`start`、`secret`、`new`、`close`、`forget`、`stop`）；`secret` 与 `stop` 仅允许该角色调用。
+- **角色与授权**。操作者可以向 `observer` 授予读屏和被动附加权限，向 `human` 另行授予输入和调整尺寸权限，向 `agent` 授予指定 PTY 和视图操作权限。本地 `control` 身份还可管理凭据、注册秘密值和停止服务。客户端只能缩小已获授权，详见[权限表](bridge/ACCESS.md)。
 - **不提权、不绕过沙箱**：broker 和 PTY 继承启动用户的权限，从不请求提权；如果环境变量 `CODEX_PERMISSION_PROFILE` 存在且（去掉前导 `:` 后）不是 `danger-full-access`，CLI 和 broker 会直接以 `RESTRICTED_PROFILE` 拒绝操作。**不得**将本桥接用于绕过被客户端沙箱拒绝的操作。
 - **租约是协作协调，不是 OS 隔离**：输入租约用于协调同一授权用户下的合作客户端（防止误操作和互相覆盖），无法抵御运行在同一 OS 用户下的任意恶意进程。
 - **显式防误删保护**：写模式 MCP 必须由操作者显式配置 `--allow-write`；`terminal_close` 对运行中会话要求精确 UUID、`confirm: true` 与当前 MCP Agent 持有的有效租约；`stop` 拒绝关闭存在活跃会话的 broker；`forget` 仅允许清理已退出会话。

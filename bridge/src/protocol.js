@@ -9,15 +9,28 @@ const string = z.string();
 const label = string.min(1);
 const flag = z.boolean();
 const count = z.int().nonnegative();
-const uuid = z.uuid();
-export const sessionId = uuid;
+export const uuid = z.uuid();
 const object = z.strictObject;
 const empty = object({});
 const strings = z.array(string);
 const runtimeId = string.regex(/^[a-f0-9]{24}$/);
 const instance = { runtimeId, brokerInstanceId: uuid.nullable() };
 const methods = z.array(label);
-const role = z.enum(['agent', 'control', 'human']);
+const delegatedRole = z.enum(['observer', 'agent', 'human']);
+const role = z.enum([...delegatedRole.options, 'control']);
+const ids = z.union([z.literal('*'), z.array(uuid)]);
+const scope = { sessions: ids, views: ids };
+export const rolePermissions = {
+  observer: ['read', 'history', 'attach'],
+  human: ['read', 'history', 'attach', 'human-input', 'resize'],
+  agent: ['read', 'history', 'create', 'secret-use', 'lease', 'input', 'open', 'focus',
+    'close-view', 'close-others', 'close', 'forget'],
+};
+rolePermissions.control = [...new Set([...Object.values(rolePermissions).flat(), 'manage', 'secret', 'stop'])];
+const permissions = z.array(z.enum(rolePermissions.control));
+const displayName = label.max(128).regex(/\S/);
+const access = object({ principalId: uuid, displayName, role, permissions, ...scope });
+const principal = object({ principalId: uuid });
 const version = z.int().positive();
 const timeoutMs = z.int().min(1).max(300000).optional();
 const size = object({ cols: z.int().min(2).max(1000), rows: z.int().min(1).max(500) });
@@ -33,6 +46,7 @@ export const failure = object({ id: requestId, error: object({ code: label, mess
 const info = object({
   name: label, version: label, protocol: z.literal(protocol), platform: label,
   nodePath: label, cliPath: label, ...instance, runtimeDirectory: label, brokerRunning: flag,
+  access: access.optional(),
   capabilities: object({
     methods, manualAttach: flag, viewerHost: string.nullable(), views: strings, closeView: flag,
     focus: flag, close: flag, listStatus: z.array(status), forget: flag, envRefs: flag,
@@ -40,14 +54,14 @@ const info = object({
   }),
 });
 const control = object({
-  owner: z.enum(['available', 'agent', 'human']), agent: string.nullable(), generation: count,
+  owner: z.enum(['available', 'agent', 'human']), agent: string.nullable(), principalId: uuid.nullable(), generation: count,
 });
 const sessionInfo = object({
   id: uuid, name: label, pid: count, program: label, status: z.enum(['running', 'closing', 'exited']),
   exit: object({ exitCode: z.int(), signal: z.int().optional() }).nullable(), size, control,
 });
 const view = object({
-  viewId: uuid, sessionId: uuid, kind: z.enum(['manual', 'window', 'tab']),
+  viewId: uuid, sessionId: uuid, ownerId: uuid, kind: z.enum(['manual', 'window', 'tab']),
   state: z.enum(['opening', 'attached', 'failed', 'disconnected']), primary: flag,
   viewerPid: count.nullable(), windowId: label.optional(), windowHandle: count.optional(),
   windowPid: count.optional(), reason: label.optional(),
@@ -90,13 +104,16 @@ function method(params, result) { return { params, result }; }
 export const contract = {
   hello: method(object({
     minProtocol: version, maxProtocol: version, requireCapabilities: z.array(label.max(64)).max(64).optional(),
-    token: label.max(256), role, permissionProfile: string.nullable().optional(),
-  }), object({ authenticated: z.literal(true), protocol: z.literal(protocol), ...instance, capabilities: methods })),
+    principalId: uuid, token: label.max(256), role: role.optional(), permissionProfile: string.nullable().optional(),
+  }), object({ authenticated: z.literal(true), protocol: z.literal(protocol), ...instance, capabilities: methods, access })),
+  grant: method(object({ displayName, role: delegatedRole, permissions, ...scope }), access),
+  rotate: method(principal, access),
+  revoke: method(principal, principal.extend({ revoked: z.literal(true) })),
   ping: method(empty, object({ running: z.literal(true), pid: count, sessions: count })),
   info: method(empty, info),
   list: method(object({ status: status.optional() }),
     z.array(sessionInfo.extend({ viewerCount: count, views: z.array(view) }))),
-  secret: method(object({ value: label.max(8192) }), object({ ref: uuid, expiresAt: z.iso.datetime() })),
+  secret: method(object({ value: label.max(8192), principalId: uuid.optional() }), object({ ref: uuid, expiresAt: z.iso.datetime() })),
   create: method(object({
     name: label.optional(), program: label.optional(), args: strings.optional(), cwd: label.optional(),
     ...size.partial().shape, envRefs: z.record(string, uuid).optional(), wsl: flag.optional(),
@@ -132,6 +149,9 @@ export function validateRequest(message) {
   if (method === 'hello') {
     requireValue(params?.minProtocol !== undefined && params?.maxProtocol !== undefined,
       'UNSUPPORTED_VERSION', 'Protocol 2 requires an explicit version range. Upgrade the client.');
+    // Bound untrusted lists before constructing per-element validation errors.
+    requireValue(!Array.isArray(params.requireCapabilities) || params.requireCapabilities.length <= 64,
+      'INVALID_PARAMS', 'Too many required capabilities.');
   }
   requireValue(contract[method].params.safeParse(params).success, 'INVALID_PARAMS', 'Invalid method parameters.');
   requireValue(message.brokerInstanceId === undefined, 'STALE_INSTANCE', 'The requested broker instance cannot be verified.');

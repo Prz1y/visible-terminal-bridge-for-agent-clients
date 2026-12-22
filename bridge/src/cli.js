@@ -8,7 +8,10 @@ const HELP = `Visible Terminal Bridge (development prototype)
   info                                   Discover the broker, runtime and CLI
   start [--foreground]                   Start the local broker
   new [--name NAME] [--cwd DIR] [--program FILE] [--env-ref NAME=REF]... [--wsl] [-- ARG ...]
-  secret --stdin                         Register a one-use secret from a pipe
+  grant --name NAME --role ROLE [--allow PERMISSION]... [--session ID]... [--view ID]...
+  rotate PRINCIPAL_ID                    Replace a delegated credential
+  revoke PRINCIPAL_ID                    Revoke a delegated credential
+  secret --stdin [--for PRINCIPAL_ID]      Register a one-use secret from a pipe
   list [--status active|exited|all]      List sessions and views (default all)
   open SESSION [--tab-of VIEW_ID] [--request-id ID]  Open a window or tab
   focus VIEW_ID                          Request and check foreground focus
@@ -21,7 +24,8 @@ const HELP = `Visible Terminal Bridge (development prototype)
   text SESSION --lease LEASE (--text TEXT | --stdin) [--expect REV]
   key SESSION --lease LEASE KEY... [--expect REV]
   release SESSION --lease LEASE          Release agent control
-  close SESSION                          End one session explicitly
+  close SESSION                          Local operator close
+  close SESSION_ID --confirm --stdin     Delegated agent close with piped lease
   forget SESSION_ID                      Discard one exited session and screen
   stop                                   Stop the broker after sessions exit
   mcp [--allow-write] [--agent NAME]      Start the stdio MCP adapter
@@ -67,11 +71,11 @@ async function stdinText(limit = Infinity) {
   return text;
 }
 
-async function call(method, params, { role = 'agent', autoStart = false, timeoutMs } = {}) {
+async function call(method, params, { role, autoStart = false, timeoutMs } = {}) {
   const { connectBridge, resolveSession } = await import('./ipc.js');
   const client = await connectBridge({ role, autoStart });
   try {
-    if (params.session && method !== 'forget') params.session = await resolveSession(client, params.session);
+    if (params.session && method !== 'forget' && !params.confirm) params.session = await resolveSession(client, params.session);
     const result = await client.request(method, params, timeoutMs);
     console.log(JSON.stringify(result, null, 2));
   } finally {
@@ -95,18 +99,42 @@ async function main() {
     case 'start': {
       const { values } = argumentsFor(args, { foreground: BOOLEAN });
       if (values.foreground) {
-        const { discoverBridge } = await import('./ipc.js');
+        const { discoverBridge, requireLocalOperator } = await import('./ipc.js');
+        requireLocalOperator();
         requireValue(!(await discoverBridge()).brokerRunning, 'BROKER_RUNNING', 'A broker is already running.');
         await import('./broker.js');
         await call('ping', {}, { role: 'control' });
       } else await call('ping', {}, { role: 'control', autoStart: true });
       return;
     }
+    case 'grant': {
+      const many = { ...STRING, multiple: true };
+      const { values, positionals } = argumentsFor(args, {
+        name: STRING, role: STRING, allow: many, session: many, view: many,
+        'all-sessions': BOOLEAN, 'all-views': BOOLEAN,
+      });
+      requireValue(!positionals.length && values.name && values.role &&
+        !(values.session && values['all-sessions']) && !(values.view && values['all-views']),
+      'INVALID_ARGUMENTS', 'Specify a name, role and unambiguous scope.');
+      await call('grant', {
+        displayName: values.name, role: values.role, permissions: values.allow ?? ['read'],
+        sessions: values['all-sessions'] ? '*' : values.session ?? [],
+        views: values['all-views'] ? '*' : values.view ?? [],
+      });
+      return;
+    }
+    case 'rotate':
+    case 'revoke': {
+      const { positionals } = argumentsFor(args);
+      requireValue(positionals.length === 1, 'INVALID_ARGUMENTS', 'Specify one principal ID.');
+      await call(command, { principalId: positionals[0] });
+      return;
+    }
     case 'secret': {
-      const { values, positionals } = argumentsFor(args, { stdin: BOOLEAN });
+      const { values, positionals } = argumentsFor(args, { stdin: BOOLEAN, for: STRING });
       requireValue(values.stdin && !positionals.length, 'INVALID_ARGUMENTS', 'Pipe the value to secret --stdin.');
       const value = (await stdinText(8194)).replace(/\r?\n$/, '');
-      await call('secret', { value }, { role: 'control', autoStart: true });
+      await call('secret', { value, principalId: values.for }, { role: 'control', autoStart: true });
       return;
     }
     case 'new': {
@@ -123,7 +151,7 @@ async function main() {
       }
       await call('create', { name: values.name, cwd: values.cwd || process.cwd(), envRefs, wsl: values.wsl,
         program: values.program, args: positionals, cols: integer(values.cols, 'cols'), rows: integer(values.rows, 'rows') },
-      { role: 'control', autoStart: true });
+      { autoStart: true });
       return;
     }
     case 'list': {
@@ -202,7 +230,7 @@ async function main() {
       // before ipc.js resolves any paths or reads a registration.
       if (values['runtime-dir']) process.env.VTB_RUNTIME_DIR = values['runtime-dir'];
       const { connectBridge, resolveSession } = await import('./ipc.js');
-      const client = await connectBridge({ role: 'human' });
+      const client = await connectBridge();
       try {
         await attachTerminal(client, await resolveSession(client, sessionArgument(positionals)), values['view-id']);
       } finally {
@@ -210,10 +238,20 @@ async function main() {
       }
       return;
     }
-    case 'forget':
     case 'close': {
+      const { values, positionals } = argumentsFor(args, { confirm: BOOLEAN, stdin: BOOLEAN });
+      const session = sessionArgument(positionals);
+      if (values.confirm || values.stdin) {
+        requireValue(values.confirm && values.stdin && process.env.VTB_CREDENTIAL_FILE !== undefined,
+          'INVALID_ARGUMENTS', 'Delegated close requires --confirm and a piped lease.');
+        const lease = (await stdinText(64)).trim();
+        await call('close', { session, confirm: true, lease }, { role: 'agent' });
+      } else await call('close', { session });
+      return;
+    }
+    case 'forget': {
       const { positionals } = argumentsFor(args);
-      await call(command, { session: sessionArgument(positionals) }, { role: 'control' });
+      await call(command, { session: sessionArgument(positionals) });
       return;
     }
     case 'stop':
@@ -225,7 +263,7 @@ async function main() {
       return;
     }
     default:
-      throw new BridgeError('UNKNOWN_COMMAND', `Unknown command: ${command}. Run --help for usage.`);
+      throw new BridgeError('UNKNOWN_COMMAND', 'Unknown command. Run --help for usage.');
   }
 }
 
@@ -233,7 +271,7 @@ try {
   await main();
 } catch (error) {
   console.error(JSON.stringify({ error: {
-    code: error.code || 'BRIDGE_ERROR', message: error.message || 'The terminal request failed.',
+    code: error.code || 'BRIDGE_ERROR', message: error instanceof BridgeError ? error.message : 'The terminal request failed.',
   } }));
   process.exitCode = 1;
 }

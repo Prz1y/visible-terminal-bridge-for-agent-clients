@@ -13,6 +13,7 @@
     "mcp": "node src/cli.js mcp",
     "test": "node test/smoke.js",
     "schema": "node src/schema.js",
+    "test:access": "node test/access.js",
     "test:protocol": "node test/protocol.js",
     "test:windows": "node test/smoke.js --windows"
   },
