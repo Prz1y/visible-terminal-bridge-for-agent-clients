@@ -1,6 +1,6 @@
 # Shared Terminal Bridge
 
-Development prototype for sharing a real PTY between human-visible terminals and agent clients. The Windows backend has been exercised on Windows 11. The underlying libraries also target Unix platforms, which need separate end-to-end validation.
+A shared terminal bridge for human-visible and agent-controlled PTY sessions. The Windows backend has been verified on Windows 11. The underlying libraries also target Unix platforms, which need separate end-to-end validation.
 
 ```text
 Human terminal (attach) ----+
@@ -134,7 +134,7 @@ Example local MCP server configuration (adjust the absolute path to the checkout
 
 Write mode adds `terminal_create`, `terminal_acquire`, `terminal_input`, `terminal_release`, `terminal_attach`, `terminal_focus`, `terminal_close_view`, `terminal_close` and `terminal_forget`. They use the same broker as the CLI and viewer.
 
-For Codex, the development branch's [visible terminal skill](../codex/SKILL.md) includes managed-session routing and retains the native Codex terminal workflow. This prototype can be invoked through the ordinary CLI or an explicitly configured MCP adapter.
+The [Codex visible terminal skill](../codex/SKILL.md) includes managed-session routing and retains the native Codex terminal workflow. The bridge can be invoked through the ordinary CLI or an explicitly configured MCP adapter.
 
 For Google Antigravity, see the [Antigravity integration](../antigravity/README.md) for a portable stdio MCP configuration example, skill, and optional rule built on this bridge.
 
@@ -146,8 +146,8 @@ For Google Antigravity, see the [Antigravity integration](../antigravity/README.
 - `close demo` is the authorized local operator path. For a running PTY, `terminal_close` requires explicit user authorization, the exact session UUID, `confirm: true` and the current lease held by that MCP agent. Never use local control to override another owner. Close ends the PTY and its views. It waits up to five seconds and returns `status`, `exit` and `pending`. If pending, inspect the session or repeat the same close by ID. Already exited IDs are safe to retry.
 - `stop` refuses active sessions. Final snapshots remain available until broker shutdown or explicit `forget SESSION_ID` / `terminal_forget({session})`. Preserve required evidence before forgetting. Only exited sessions can be forgotten, and a forgotten ID cannot resolve to a new session with the same name.
 
-## Prototype boundaries
+## Current capabilities and compatibility
 
-The viewer renders the live text screen, colors, and cursor. The agent can request bounded scrollback. Mouse interactions, image/graphics protocols, human viewer scrollback navigation, and complete terminal recording are outside this prototype. A `line` response confirms input submission; use a screen marker, command-specific evidence, or the existing test runner for command completion and exit status. Session process exit is reported separately.
+The viewer renders the live text screen, colors, and cursor. The agent can request bounded scrollback. Mouse interactions, image/graphics protocols, human viewer scrollback navigation, and complete terminal recording are pending future development. A `line` response confirms input submission; use a screen marker, command-specific evidence, or the existing test runner for command completion and exit status. Session process exit is reported separately.
 
 Run `npm test` for the CLI, real PTYs and manual viewers, status bars, leases, observations, synthetic environment delivery, filtering, closure and official SDK stdio MCP tests. `npm run test:windows` also opens actual Windows Terminal windows and a tab, checks focus, detach, reopening, failure handling and the foreground broker. Keep the desktop free during that test. Typing or scrolling in a test viewer can take control. Tests create private temporary runtimes and use no remote hardware.

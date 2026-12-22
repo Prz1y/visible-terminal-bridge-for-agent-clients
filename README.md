@@ -2,7 +2,7 @@
 
 Tools for operating real, user-visible terminal sessions from agent clients, including persistent SSH sessions and manual takeover.
 
-## Shared terminal bridge (development prototype)
+## Shared terminal bridge
 
 The [shared terminal bridge](bridge/README.md) provides managed PTYs, Windows Terminal windows and tabs, a manual viewer, a JSON CLI and a stdio MCP adapter. Discover the instance with `terminal_info` or `node bridge/src/cli.js info`. The broker owns each session and gives human input priority over agent leases.
 
