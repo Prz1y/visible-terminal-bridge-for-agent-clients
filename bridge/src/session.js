@@ -1,3 +1,4 @@
+import { ScreenState, styledLine } from './screen.js';
 import { EventEmitter } from 'node:events';
 import { randomUUID } from 'node:crypto';
 import { startPty } from './pty.js';
@@ -7,7 +8,6 @@ import { BridgeError, requireValue } from './errors.js';
 
 const { Terminal } = xterm;
 const MAX_PENDING_OUTPUT = 1024 * 1024;
-const SNAPSHOT_LIMIT = 8;
 const defaultLeaseMs = 300000;
 
 function validateObservation(options) {
@@ -49,50 +49,6 @@ function keySequence(name, modes) {
   throw new BridgeError('UNKNOWN_KEY', 'Unknown terminal key.');
 }
 
-function cellColor(cell, foreground) {
-  const prefix = foreground ? 38 : 48;
-  const rgb = foreground ? cell.isFgRGB() : cell.isBgRGB();
-  const palette = foreground ? cell.isFgPalette() : cell.isBgPalette();
-  const value = foreground ? cell.getFgColor() : cell.getBgColor();
-  if (rgb) return `${prefix};2;${value >> 16 & 255};${value >> 8 & 255};${value & 255}`;
-  if (palette) return `${prefix};5;${value}`;
-  return foreground ? '39' : '49';
-}
-
-function cellStyle(cell) {
-  const codes = ['0'];
-  if (!cell) return codes.join(';');
-  if (cell.isBold()) codes.push('1');
-  if (cell.isDim()) codes.push('2');
-  if (cell.isItalic()) codes.push('3');
-  if (cell.isUnderline()) codes.push('4');
-  if (cell.isBlink()) codes.push('5');
-  if (cell.isInverse()) codes.push('7');
-  if (cell.isInvisible()) codes.push('8');
-  if (cell.isStrikethrough()) codes.push('9');
-  codes.push(cellColor(cell, true), cellColor(cell, false));
-  return codes.join(';');
-}
-
-// Render the parsed cells, not the application's raw terminal queries. This
-// lets the headless terminal answer device queries without a human viewer's
-// terminal producing a duplicate reply that would look like human keystrokes.
-function styledLine(line, columns) {
-  let text = '';
-  let previousStyle = '';
-  for (let column = 0; column < columns; column++) {
-    const cell = line?.getCell(column);
-    if (cell?.getWidth() === 0) continue;
-    const style = cellStyle(cell);
-    if (style !== previousStyle) {
-      text += `\x1b[${style}m`;
-      previousStyle = style;
-    }
-    text += (cell?.getChars() || ' ').replace(/[\x00-\x1f\x7f]/g, '\ufffd');
-  }
-  return `${text}\x1b[0m`;
-}
-
 export class TerminalSession extends EventEmitter {
   constructor({ name, program, cols = 100, rows = 30, envRecipient = null }) {
     super();
@@ -125,7 +81,7 @@ export class TerminalSession extends EventEmitter {
     this.pendingBytes = 0;
     this.outputPaused = false;
     this.frameTimer = null;
-    this.snapshots = new Map();
+    this.display = new ScreenState(this.terminal);
     this.terminal.onData(data => {
       if (this.status === 'running') this.input.serialize(() => {
         if (this.status === 'running') return this.pty.write(data);
@@ -139,8 +95,9 @@ export class TerminalSession extends EventEmitter {
       this.ended = true;
       if (exit) this.exitedAt = new Date().toISOString();
       else this.lostAt = new Date().toISOString();
-      if (this.status !== 'closing') this.emit('state', 'closing');
+      const closing = this.status === 'closing';
       this.status = 'closing';
+      if (!closing) this.emit('state', 'closing');
       this.revoke(this.control.principalId, exit ? 'SESSION_EXITED' : 'SESSION_LOST');
       if (this.control.owner !== 'available') this.setControl('available');
       this.pending.then(() => {
@@ -265,7 +222,7 @@ export class TerminalSession extends EventEmitter {
       this.privateView = null;
     }
     this.privacyEpoch++;
-    this.snapshots.clear();
+    this.display.clear();
     this.setControl('human', { principalId, viewId });
     this.emit('privacy', { active: this.isPrivate(), principalId, viewId });
     this.decision('private', principalId, 'accepted', active ? 'START' : 'END', viewId);
@@ -452,6 +409,7 @@ export class TerminalSession extends EventEmitter {
       if (cols === this.terminal.cols && rows === this.terminal.rows) return;
       await this.pty.resize(cols, rows);
       this.terminal.resize(cols, rows);
+      this.display.clear();
       this.revision++;
       this.emit('screen');
       this.scheduleFrame();
@@ -461,40 +419,21 @@ export class TerminalSession extends EventEmitter {
   }
 
   screen() {
-    const buffer = this.terminal.buffer.active;
-    const lines = Array.from({ length: this.terminal.rows }, (_, row) =>
-      buffer.getLine(buffer.baseY + row)?.translateToString(true) ?? '');
-    return {
-      ...this.info(), revision: this.revision, buffer: buffer.type,
-      cursor: { col: buffer.cursorX, row: buffer.cursorY }, lines,
-    };
+    const { grid, ...screen } = this.display.read(this.revision, false);
+    return { ...this.info(), ...screen };
   }
 
-  async snapshot({ since, history = 0 } = {}) {
+  readSnapshot(options) {
+    return { ...this.info(), ...this.display.snapshot(this.revision, options) };
+  }
+
+  async snapshot(options = {}) {
     await this.pending;
     requireValue(!this.privateView, 'PRIVATE_SESSION', 'Private interaction cannot be captured in a snapshot.');
+    const { history = 0 } = options;
     requireValue(Number.isInteger(history) && history >= 0 && history <= 1000,
       'INVALID_HISTORY', 'History must be between 0 and 1000 lines.');
-    const current = this.screen();
-    const previous = this.snapshots.get(since);
-    this.snapshots.set(current.revision, current);
-    if (this.snapshots.size > SNAPSHOT_LIMIT) this.snapshots.delete(this.snapshots.keys().next().value);
-
-    if (history > 0) {
-      const buffer = this.terminal.buffer.active;
-      current.history = Array.from({ length: Math.min(buffer.baseY, history) }, (_, index) =>
-        buffer.getLine(Math.max(0, buffer.baseY - history) + index)?.translateToString(true) ?? '');
-    }
-
-    if (previous && history === 0 && previous.buffer === current.buffer &&
-      previous.size.cols === current.size.cols && previous.size.rows === current.size.rows) {
-      const { lines, ...rest } = current;
-      return {
-        ...rest, incremental: true, baseRevision: previous.revision,
-        changes: lines.flatMap((text, row) => text === previous.lines[row] ? [] : [{ row, text }]),
-      };
-    }
-    return { ...current, incremental: false };
+    return this.readSnapshot(options);
   }
 
   async waitFor({ text, timeoutMs, afterRevision }, signal) {
@@ -552,18 +491,8 @@ export class TerminalSession extends EventEmitter {
   }
 
   frame() {
-    const buffer = this.terminal.buffer.active;
-    return {
-      ...this.info(), revision: this.revision,
-      cursor: { col: buffer.cursorX, row: buffer.cursorY },
-      modes: {
-        applicationCursorKeys: this.terminal.modes.applicationCursorKeysMode,
-        applicationKeypad: this.terminal.modes.applicationKeypadMode,
-        bracketedPaste: this.terminal.modes.bracketedPasteMode,
-      },
-      rows: Array.from({ length: this.terminal.rows }, (_, row) =>
-        styledLine(buffer.getLine(buffer.baseY + row), this.terminal.cols)),
-    };
+    const { lines, ...display } = this.display.read(this.revision, true);
+    return { ...this.info(), ...display, rows: display.grid.map(row => styledLine(row)) };
   }
 
   async currentFrame() {
@@ -572,9 +501,10 @@ export class TerminalSession extends EventEmitter {
   }
 
   scheduleFrame() {
-    if (!this.listenerCount('frame') || this.frameTimer) return;
+    if (this.frameTimer || !this.listenerCount('frame') && !this.listenerCount('paint')) return;
     this.frameTimer = setTimeout(() => {
       this.frameTimer = null;
+      this.emit('paint');
       if (this.listenerCount('frame')) this.emit('frame', this.frame());
     }, 25);
   }
@@ -610,6 +540,9 @@ export class TerminalSession extends EventEmitter {
   }
 
   dispose() {
+    this.disposed = true;
+    this.emit('dispose');
+    this.display.clear();
     clearTimeout(this.leaseTimer);
     clearTimeout(this.frameTimer);
     this.terminal.dispose();

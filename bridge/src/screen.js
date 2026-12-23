@@ -1,0 +1,171 @@
+// Rows are runs of cells sharing an attribute set and display width. A cell
+// is one xterm glyph (possibly multiple code points), or '' for an empty cell.
+const styles = {
+  bold: 1, dim: 2, italic: 3, underline: 4, blink: 5, inverse: 7,
+  invisible: 8, strikethrough: 9, overline: 53,
+};
+const attributes = Object.keys(styles).map(name => [name, 'is' + name[0].toUpperCase() + name.slice(1)]);
+
+function color(cell, fg) {
+  const value = fg ? cell.getFgColor() : cell.getBgColor();
+  if (fg ? cell.isFgRGB() : cell.isBgRGB()) return '#' + value.toString(16).padStart(6, '0');
+  if (fg ? cell.isFgPalette() : cell.isBgPalette()) return value;
+}
+
+function readRow(line, cols, scratch) {
+  const runs = [];
+  let last, lastFlags;
+  for (let col = 0; col < cols; col++) {
+    const cell = line.getCell(col, scratch);
+    const width = cell.getWidth();
+    if (!width) continue; // Already covered by a double-width glyph.
+    let fg, bg, flags = 0;
+    if (!cell.isAttributeDefault()) {
+      fg = color(cell, true);
+      bg = color(cell, false);
+      for (let i = 0; i < attributes.length; i++) if (cell[attributes[i][1]]()) flags |= 1 << i;
+    }
+    if (!last || last.width !== width || last.fg !== fg || last.bg !== bg || flags !== lastFlags) {
+      last = { width, cells: [] };
+      if (fg !== undefined) last.fg = fg;
+      if (bg !== undefined) last.bg = bg;
+      if (flags) last.styles = attributes.filter((_, i) => flags & 1 << i).map(([name]) => name);
+      lastFlags = flags;
+      runs.push(last);
+    }
+    last.cells.push(cell.getChars());
+  }
+  return { wrapped: line.isWrapped, runs };
+}
+
+function colorCode(value, prefix) {
+  if (typeof value === 'number') return prefix + ';5;' + value;
+  const rgb = Number.parseInt(value.slice(1), 16);
+  return [prefix, 2, rgb >> 16 & 255, rgb >> 8 & 255, rgb & 255].join(';');
+}
+
+function render(row, cols, styled) {
+  let text = '', used = 0;
+  runs: for (const { cells, width, fg, bg, styles: names } of row.runs) {
+    if (cols < width) break;
+    if (styled) {
+      const codes = [0];
+      if (names) for (const name of names) codes.push(styles[name]);
+      if (fg !== undefined) codes.push(colorCode(fg, 38));
+      if (bg !== undefined) codes.push(colorCode(bg, 48));
+      text += '\x1b[' + codes.join(';') + 'm';
+    }
+    for (const cell of cells) {
+      if (cols < width) break runs;
+      text += styled ? (cell || ' ').replace(/[\x00-\x1f\x7f-\x9f]/g, '\ufffd') : cell || ' ';
+      if (cell) used = text.length;
+      cols -= width;
+    }
+  }
+  return styled ? text + '\x1b[0m' : text.slice(0, used);
+}
+
+export function plainLine(row, cols = Infinity) {
+  return render(row, cols, false);
+}
+
+// Only emit locally generated SGR. Never forward raw program queries.
+export function styledLine(row, cols = Infinity) {
+  return render(row, cols, true);
+}
+
+export class ScreenState {
+  constructor(terminal) {
+    this.terminal = terminal;
+    this.cache = new Map();
+    this.visible = true;
+    this.sgrMouse = false;
+    terminal.buffer.onBufferChange(() => this.clear());
+    // Headless 6 exposes tracking but not mouse encoding or cursor visibility.
+    // Observe its parsed mode changes and let the default handlers run.
+    for (const final of ['h', 'l']) {
+      terminal.parser.registerCsiHandler({ prefix: '?', final }, params => {
+        for (const param of params) {
+          if (param === 25) this.visible = final === 'h';
+          if (param === 1006 || param === 1016) this.sgrMouse = param === 1006 && final === 'h';
+        }
+        return false;
+      });
+    }
+    terminal.parser.registerCsiHandler({ intermediates: '!', final: 'p' }, () => {
+      this.visible = true;
+      return false;
+    });
+    terminal.parser.registerEscHandler({ final: 'c' }, () => {
+      this.visible = true;
+      this.sgrMouse = false;
+      this.clear();
+      return false;
+    });
+  }
+
+  clear() {
+    this.cache.clear();
+  }
+
+  read(revision, structured) {
+    const cached = this.cache.get(revision);
+    if (cached && (!structured || cached.grid)) return cached;
+    const { buffer: { active }, modes, rows, cols } = this.terminal;
+    const screen = {
+      revision, buffer: active.type,
+      cursor: { col: active.cursorX, row: active.cursorY, visible: this.visible },
+      modes: {
+        applicationCursorKeys: modes.applicationCursorKeysMode,
+        applicationKeypad: modes.applicationKeypadMode,
+        bracketedPaste: modes.bracketedPasteMode,
+        sendFocus: modes.sendFocusMode,
+        mouseTracking: modes.mouseTrackingMode,
+        sgrMouse: this.sgrMouse,
+      },
+      lines: [],
+    };
+    if (structured) screen.grid = [];
+    const scratch = active.getNullCell();
+    for (let row = 0; row < rows; row++) {
+      const line = active.getLine(active.baseY + row);
+      if (structured) {
+        const parsed = readRow(line, cols, scratch);
+        screen.grid.push(parsed);
+        screen.lines.push(plainLine(parsed));
+      } else {
+        screen.lines.push(line.translateToString(true));
+      }
+    }
+    this.cache.set(revision, screen);
+    // A maximally sized terminal retains fewer historical frames.
+    const limit = Math.min(8, Math.floor(1000000 / (rows * cols)));
+    while (this.cache.size > limit) this.cache.delete(this.cache.keys().next().value);
+    return screen;
+  }
+
+  snapshot(revision, { since, structured = false, history = 0 } = {}) {
+    const previous = this.cache.get(since);
+    const { grid, lines, ...meta } = this.read(revision, structured);
+    if (previous && history === 0 && (!structured || previous.grid)) {
+      const changes = [];
+      for (let row = 0; row < lines.length; row++) {
+        if (previous.lines[row] === lines[row] && (!structured || grid === previous.grid ||
+          JSON.stringify(grid[row]) === JSON.stringify(previous.grid[row]))) continue;
+        const change = { row, text: lines[row] };
+        if (structured) change.cells = grid[row];
+        changes.push(change);
+      }
+      return { ...meta, incremental: true, baseRevision: since, changes };
+    }
+    const full = { ...meta, lines, incremental: false };
+    if (structured) full.grid = grid;
+    if (history) {
+      const { active } = this.terminal.buffer;
+      const first = Math.max(0, active.baseY - history);
+      full.history = Array.from({ length: active.baseY - first }, (_, i) =>
+        active.getLine(first + i).translateToString(true));
+    }
+    return full;
+  }
+}

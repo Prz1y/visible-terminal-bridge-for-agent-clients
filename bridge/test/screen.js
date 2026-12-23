@@ -1,0 +1,162 @@
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { EventEmitter, once } from 'node:events';
+import { TerminalSession } from '../src/session.js';
+import { plainLine, styledLine } from '../src/screen.js';
+import { subscribe, unsubscribe } from '../src/subscriptions.js';
+import { contract, event } from '../src/protocol.js';
+
+const session = new TerminalSession({ name: 'fixture', program: 'synthetic', rows: 4, cols: 20 });
+const input = [];
+session.pid = process.pid;
+session.pty = { async write(data) { input.push(data); }, async resize() {} };
+const read = options => session.snapshot({ structured: true, ...options });
+const write = async data => {
+  session.enqueueOutput(data);
+  await session.pending;
+};
+
+function reader() {
+  const socket = new EventEmitter();
+  const events = [];
+  const context = {
+    events, abort: new AbortController(), peer: { socket },
+    access: { role: 'observer', principalId: randomUUID(), permissions: ['read'] },
+    notify({ session: target, viewId }, name, payload) {
+      const message = {
+        event: name, runtimeId: '0'.repeat(24), brokerInstanceId: broker, sequence: events.length + 1,
+        sessionId: target.id, viewId, ...payload,
+      };
+      event.parse(message);
+      events.push(message);
+    },
+  };
+  return context;
+}
+const broker = randomUUID();
+
+// Apply only public wire fields. Never accept an older or different base.
+function apply(previous, update) {
+  if (!update.incremental) return update;
+  assert.equal(previous.id, update.id);
+  assert.equal(previous.revision, update.baseRevision);
+  const { baseRevision, changes, ...rest } = update;
+  const lines = [...previous.lines], grid = [...previous.grid];
+  for (const { row, text, cells } of changes) {
+    lines[row] = text;
+    grid[row] = cells;
+  }
+  return { ...rest, lines, grid, incremental: false };
+}
+
+try {
+  await write('\x1b[?1;66;1000;1004;1006;2004h\x1b[?25l\x1b[1;4;38;2;10;20;30;48;5;44m界Ae\u0301\x1b[0m\x1b[6n');
+  const first = await read();
+  contract.snapshot.result.parse(first);
+  assert.deepEqual(first.cursor, { row: 0, col: 4, visible: false });
+  assert.deepEqual(first.modes, {
+    applicationCursorKeys: true, applicationKeypad: true, bracketedPaste: true,
+    mouseTracking: 'vt200', sendFocus: true, sgrMouse: true,
+  });
+  const row = first.grid[0];
+  assert.deepEqual(row.runs[0], { width: 2, cells: ['界'], styles: ['bold', 'underline'], fg: '#0a141e', bg: 44 });
+  assert.deepEqual(row.runs[1].cells, ['A', 'e\u0301']);
+  assert.equal(plainLine(row, 1), '');
+  assert.equal(plainLine(row, 3), '界A');
+  assert.equal(plainLine(row, 4), '界Ae\u0301');
+  const frame = session.frame();
+  assert.deepEqual(frame.grid, first.grid);
+  assert.equal(frame.rows[0], styledLine(row));
+  assert.equal(frame.rows[0].replace(/\x1b\[[\d;]+m/g, '').trimEnd(), first.lines[0]);
+  assert.deepEqual(input, ['\x1b[1;5R']);
+  assert.ok(!frame.rows.join('').includes('[6n'));
+  assert.equal((await session.snapshot()).grid, undefined);
+  console.log('PASS Unicode cells, RGB and palette styles, cursor, modes, clipped rendering and one broker device reply');
+
+  await write('\r\x1b[33m界\x1b[0m');
+  const style = await read({ since: first.revision });
+  assert.equal(style.changes.length, 1);
+  assert.equal(style.changes[0].text, first.lines[0]);
+  const updated = apply(first, style);
+  assert.deepEqual(updated, await read());
+  await write('\x1b[3;2HXY\x1b[?25h');
+  const next = await read({ since: updated.revision });
+  contract.snapshot.result.parse(next);
+  assert.throws(() => apply(first, next), assert.AssertionError);
+  assert.deepEqual(apply(updated, next), await read());
+  assert.equal((await read({ since: 999999 })).incremental, false);
+  assert.equal((await read({ since: first.revision, history: 1 })).incremental, false);
+  console.log('PASS style-only and text deltas reproduce full models, stale order rejected, missing base resynchronized');
+
+  let before = await read();
+  await write('\x1b[?1049hTUI\x1b[?1049l');
+  assert.equal((await read({ since: before.revision })).incremental, false);
+  await write('\x1b[?1049h\x1b[2J\x1b[HTUI');
+  assert.equal((await read()).buffer, 'alternate');
+  await write('\x1b[?1049l\x1b[2J\x1b[H00\r\n11\r\n22\r\n33\r\n44\r\n55');
+  assert.deepEqual((await read({ history: 2 })).history, ['00', '11']);
+  before = await read();
+  await session.resize(24, 5);
+  await session.resize(20, 4);
+  assert.equal((await read({ since: before.revision })).incremental, false);
+  before = await read();
+  for (let i = 0; i < 9; i++) {
+    await write(String(i));
+    await read();
+  }
+  assert.equal((await read({ since: before.revision })).incremental, false);
+  console.log('PASS alternate buffer round trip, resize round trip, bounded history and cache eviction');
+
+  const fast = reader(), slow = reader();
+  const { subscriptionId, snapshot } = await subscribe(fast, session);
+  const delayed = await subscribe(slow, session);
+  await assert.rejects(subscribe(slow, session), { code: 'ALREADY_SUBSCRIBED' });
+  assert.throws(() => unsubscribe(slow, subscriptionId), { code: 'SUBSCRIPTION_NOT_FOUND' });
+  slow.peer.socket.writableNeedDrain = true;
+  const owner = randomUUID();
+  const { control } = session.acquire('writer', owner);
+  for (let i = 0; i < 3; i++) {
+    const painted = once(session, 'paint');
+    await write('\r\nscreen' + i);
+    await painted;
+  }
+  assert.deepEqual(slow.events.map(item => item.kind), ['control']);
+  assert.equal(slow.peer.socket.listenerCount('drain'), 1);
+  assert.deepEqual(fast.events.map(item => item.kind), ['control', 'change', 'change', 'change']);
+  const rebuilt = fast.events.slice(1).reduce((last, message) => apply(last, message.snapshot), snapshot);
+  assert.deepEqual(rebuilt, await read());
+  slow.peer.socket.writableNeedDrain = false;
+  slow.peer.socket.emit('drain');
+  assert.deepEqual(slow.events.at(-1).snapshot, rebuilt);
+  assert.equal(slow.events.at(-1).subscriptionId, delayed.subscriptionId);
+  assert.deepEqual(session.info().control, control);
+  assert.deepEqual(session.info().size, { cols: 20, rows: 4 });
+  assert.equal(input.length, 1);
+  unsubscribe(fast, subscriptionId);
+  const resumed = await subscribe(fast, session, rebuilt.revision);
+  assert.equal(resumed.snapshot.incremental, true);
+  slow.abort.abort();
+  assert.equal(slow.subscriptions.size, 0);
+  const lastPublic = session.revision;
+  const principalId = randomUUID(), viewId = randomUUID();
+  const human = { access: { principalId, role: 'human', permissions: ['private-input'] }, viewer: { viewId } };
+  await session.privacy(human, viewId, true, () => {});
+  const secret = randomUUID();
+  await write(secret);
+  session.emit('paint');
+  assert.equal(fast.events.at(-1).snapshot, undefined);
+  await assert.rejects(subscribe(reader(), session), { code: 'PRIVATE_SESSION' });
+  await assert.rejects(session.privacy(human, viewId, false, () => {}), { code: 'PRIVATE_RESIDUE' });
+  await write('\x1b[3J\x1b[2J\x1b[H');
+  await session.privacy(human, viewId, false, () => {});
+  assert.equal(fast.events.at(-1).snapshot.incremental, false);
+  assert.equal((await read({ since: lastPublic })).incremental, false);
+  assert.ok(!JSON.stringify(fast.events).includes(secret.slice(0, 8)));
+  session.status = 'lost';
+  session.emit('end');
+  assert.equal(fast.events.at(-1).kind, 'lost');
+  fast.abort.abort();
+  console.log('PASS independent readers, backpressure with one resync, control, disconnect, privacy reset and terminal loss');
+} finally {
+  session.dispose();
+}

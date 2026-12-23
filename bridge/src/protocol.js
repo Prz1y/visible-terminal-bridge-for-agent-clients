@@ -75,17 +75,37 @@ const view = object({
   viewerPid: count.nullable(), windowId: label.optional(), windowHandle: count.optional(),
   windowPid: count.optional(), reason: label.optional(),
 });
-const cursor = object({ col: count, row: count });
-const screen = sessionInfo.extend({ revision: count, cursor, buffer: z.enum(['normal', 'alternate']) });
-const full = screen.extend({ lines: strings });
-const snapshot = z.union([
-  full.extend({ incremental: z.literal(false), history: strings.optional() }),
-  screen.extend({ incremental: z.literal(true), baseRevision: count, changes: z.array(object({ row: count, text: string })) }),
-]);
-const frame = sessionInfo.extend({
-  revision: count, cursor, rows: strings,
-  modes: object({ applicationCursorKeys: flag, applicationKeypad: flag, bracketedPaste: flag }),
+const color = z.union([count.max(255), string.regex(/^#[0-9a-f]{6}$/)]);
+const row = object({
+  wrapped: flag, runs: z.array(object({
+    width: z.union([z.literal(1), z.literal(2)]), cells: strings.min(1),
+    fg: color.optional(), bg: color.optional(),
+    styles: z.array(z.enum(['bold', 'dim', 'italic', 'underline', 'blink', 'inverse', 'invisible',
+      'strikethrough', 'overline'])).optional(),
+  })),
 });
+const grid = z.array(row);
+const display = {
+  revision: count, buffer: z.enum(['normal', 'alternate']),
+  cursor: object({ col: count, row: count, visible: flag }),
+  modes: object({
+    applicationCursorKeys: flag, applicationKeypad: flag, bracketedPaste: flag, sendFocus: flag,
+    mouseTracking: z.enum(['none', 'x10', 'vt200', 'drag', 'any']), sgrMouse: flag,
+  }),
+};
+const screen = sessionInfo.extend(display);
+const full = screen.extend({ lines: strings });
+const delta = { incremental: z.literal(true), baseRevision: count };
+const change = object({ row: count, text: string });
+const snapshot = z.union([
+  full.extend({ incremental: z.literal(false), history: strings.optional(), grid: grid.optional() }),
+  screen.extend({ ...delta, changes: z.array(change.extend({ cells: row.optional() })) }),
+]);
+const richSnapshot = z.union([
+  full.extend({ incremental: z.literal(false), grid }),
+  screen.extend({ ...delta, changes: z.array(change.extend({ cells: row })) }),
+]);
+const frame = screen.extend({ rows: strings, grid });
 const ttlMs = z.int().min(1000).max(3600000).optional();
 const receipt = object({ submitted: z.literal(true), session: uuid, revision: count, operationId: uuid.optional() });
 const operation = target.extend({ operationId: uuid });
@@ -109,6 +129,9 @@ export const event = z.discriminatedUnion('event', [
   eventBase.extend({ event: z.literal('exit'), info: sessionInfo }),
   eventBase.extend({ event: z.literal('lost'), info: sessionInfo }),
   eventBase.extend({ event: z.literal('frame'), frame }),
+  eventBase.extend({ event: z.literal('screen'), viewId: z.null(), subscriptionId: uuid, info: sessionInfo,
+    kind: z.enum(['change', 'control', 'closing', 'close-failed', 'exited', 'lost', 'privacy', 'forgotten']),
+    snapshot: richSnapshot.optional() }),
   eventBase.extend({ event: z.literal('detach') }),
   eventBase.extend({ event: z.literal('lifecycle'), viewId: uuid.nullable(), at: timestamp,
     transition: z.enum(['created', 'closing', 'close-failed', 'exited', 'lost', 'forgotten', 'attached', 'detached', 'view-failed']) }),
@@ -140,7 +163,9 @@ export const contract = {
     name: label.optional(), program: label.optional(), args: strings.optional(), cwd: label.optional(),
     ...size.partial().shape, envRefs: z.record(string, uuid).optional(), wsl: flag.optional(), operationId: uuid.optional(),
   }), sessionInfo),
-  snapshot: method(target.extend({ since: count.optional(), history: count.max(1000).optional() }), snapshot),
+  snapshot: method(target.extend({ since: count.optional(), history: count.max(1000).optional(), structured: flag.optional() }), snapshot),
+  subscribe: method(target.extend({ since: count.optional() }), object({ subscriptionId: uuid, snapshot: richSnapshot })),
+  unsubscribe: method(object({ subscriptionId: uuid }), object({ unsubscribed: z.literal(true) })),
   wait: method(target.extend({ text: label, timeoutMs, afterRevision: count.optional() }),
     object({ matched: flag, reason: z.enum(['matched', 'timeout', 'exited', 'lost']), snapshot: full })),
   acquire: method(target.extend({ agent: label, ttlMs }), object({ session: uuid, lease: uuid, control })),

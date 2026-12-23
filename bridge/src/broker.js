@@ -2,6 +2,7 @@ import net from 'node:net';
 import path from 'node:path';
 import { BridgeError, requireValue } from './errors.js';
 import { TerminalSession, validateSize } from './session.js';
+import { subscribe, unsubscribe } from './subscriptions.js';
 import { unknownOperation } from './input.js';
 import { registerSecret, childEnvironment, revokeRecipient, revokeSecret, secretStatus } from './secrets.js';
 import {
@@ -148,6 +149,10 @@ async function dispatch(context, method, params, brokerInstanceId) {
       return secretStatus(params.ref, principalId, context.access.role === 'control');
     case 'revoke-secret':
       return revokeSecret(params.ref);
+    case 'subscribe':
+      return subscribe(context, sessionFor(params.session), params.since);
+    case 'unsubscribe':
+      return unsubscribe(context, params.subscriptionId);
     case 'create':
       return newSession(context, params);
     case 'snapshot':

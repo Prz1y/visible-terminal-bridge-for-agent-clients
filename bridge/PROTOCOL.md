@@ -84,7 +84,8 @@ session scope. A view grant never widens the session scope.
 | --- | --- |
 | ping, info, list | Authenticated. Ping and info include [health and retention limits](BROKER.md). Counts, sessions and views are filtered. List includes view owner IDs. |
 | grant, rotate, revoke | Operator `manage`. Issue or replace a private credential file, or remove authorization. Return public metadata only. |
-| snapshot, wait | `read` on the session. Full screen, cached delta or literal wait. Nonzero history also needs `history` and forces a full screen. Wait defaults to 10 s, up to 300 s. |
+| snapshot, wait | `read` on the session. Text, [structured grid](SCREEN.md), cached delta or literal wait. Nonzero history also needs `history` and forces a full screen. Wait defaults to 10 s, up to 300 s. |
+| subscribe, unsubscribe | `read` on the session. Return an initial structured snapshot, then ordered [screen and control events](SCREEN.md) until cancellation, disconnect or forget. |
 | create | `create`. Each env reference additionally requires `secret-use` and matching recipient, variable and any bound creation UUID. |
 | secret, revoke-secret | Operator `secret`. Register through a trusted input channel, or invalidate a pending reference. |
 | secret-status | `read`, `secret-use` or `secret`. Status only, restricted to the recipient and local control role. |
@@ -121,6 +122,7 @@ Use machine codes. Messages are diagnostic and never an authorization signal.
 | SESSION_EXITED, SESSION_ACTIVE, SESSIONS_RUNNING, CONFIRM_REQUIRED | Lifecycle or confirmation condition failed. |
 | SESSION_CLOSING, SESSION_LOST | Closure in progress or PTY owner lost without confirmed process exit. |
 | SESSION_LIMIT, VIEW_LIMIT | Inspect active sessions or the session's live views. No active resources are evicted. |
+| SUBSCRIPTION_LIMIT, ALREADY_SUBSCRIBED, SUBSCRIPTION_NOT_FOUND | A connection may observe up to eight distinct session IDs. Cancel only its own active subscriptions. |
 | BROKER_RUNNING, BROKER_STOPPING, BROKER_START_FAILED, INVALID_LIMIT | Runtime claimed, shutdown in progress, failed startup or invalid operator capacity settings. |
 | SPAWN_FAILED, PTY_WRITE_FAILED, PTY_RESIZE_FAILED, PTY_CLOSE_FAILED | Native start failed or the named operation could not be confirmed. Inspect the session before further action. |
 | BROKER_UNAVAILABLE, DISCONNECTED, REQUEST_TIMEOUT, STATE_UNKNOWN | Local connection unavailable, failed send, client deadline or lost/invalid reply. Check actual state before further action. |

@@ -28,6 +28,7 @@ export function visibleView(context, view) {
 }
 
 const required = {
+  subscribe: 'read', unsubscribe: 'read',
   ping: null, info: null, list: null,
   grant: 'manage', rotate: 'manage', revoke: 'manage', secret: 'secret', stop: 'stop',
   'secret-status': null, 'revoke-secret': 'secret', 'human-private': 'private-input',
