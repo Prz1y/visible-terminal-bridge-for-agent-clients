@@ -4,7 +4,7 @@
 
 Share a single real, user-visible terminal session between a human operator and multiple agent clients (such as Codex, Google Antigravity, and other CLI / MCP clients), with persistent SSH sessions, live viewing, instant manual takeover, and lossless handoff.
 
-> **Candidate `0.3.0-rc.1`** uses protocol 2. Windows 11 is the local acceptance platform. Linux and macOS require independent native validation. Check [the broker upgrade procedure](bridge/BROKER.md) before switching versions.
+> **Candidate `0.3.0-rc.2`** uses protocol 2. Windows 11 is the local acceptance platform. Linux and macOS require independent native validation. Check [the broker upgrade procedure](bridge/BROKER.md) before switching versions.
 
 - [Agent workflow](bridge/CLIENTS.md) · [SSH relay](bridge/REMOTE.md) · [Installation and conformance](bridge/RELEASE.md)
 
@@ -21,9 +21,9 @@ When an AI agent operates remote servers or runs tests for you, three problems c
 **What the experience looks like:**
 
 - An agent opens a real terminal window you can see, connects to a test machine, or runs an interactive test.
-- While you simply watch, the screen updates live and the bottom status bar shows blue `Control: Agent (<name>)`. Passive viewing **never** steals the agent's lease.
+- While you simply watch, the screen updates live and the bottom status bar shows blue `AGENT codex`. Passive viewing **never** steals the agent's lease.
 - In an interactive viewer, typing takes over from the agent. For a sensitive prompt press `Ctrl+] p` first, wait for private mode confirmation, and check that the program has disabled echo. See [private interaction](bridge/SECRETS.md) for the conditions to resume sharing.
-- When you are done, press `Ctrl+]` then `g`. The status bar turns yellow `Control: Available`, and an agent can acquire a fresh lease, read the latest screen, and resume inside the exact same shell and SSH connection.
+- When you are done, press `Ctrl+]` then `g`. The status bar turns yellow `AVAILABLE`, and an agent can acquire a fresh lease, read the latest screen, and resume inside the exact same shell and SSH connection.
 - Even if you detach the window—or an agent client exits—the underlying PTY process and any running job keep running.
 
 ### How It Works
@@ -128,8 +128,8 @@ $lease | node src/cli.js release demo --lease-stdin
 
 Try human interaction inside the visible window:
 
-1. Type a few characters (for example `ssh -tt user@host`): the status bar switches immediately to green `Control: Human` and invalidates the old `$lease`.
-2. Press `Ctrl+]` then `g`: the status bar switches back to yellow `Control: Available`; an agent must call `acquire` again to obtain a fresh lease.
+1. Type a few characters (for example `ssh -tt user@host`): the status bar switches immediately to green `YOU` and invalidates the old `$lease`.
+2. Press `Ctrl+]` then `g`: the status bar switches back to yellow `AVAILABLE`; an agent must call `acquire` again to obtain a fresh lease.
 3. Press `Ctrl+]` then `d`: detaches only your viewer window while `demo` and its processes keep running.
 
 When finished with the demo session, clean up explicitly:
@@ -362,7 +362,9 @@ Notes:
 
 ### 6.1 Bottom Status Bar and Window Title
 
-The bottom row shows the active owner, short session and view IDs, attachment state and hints. It stays outside the program screen. Blue denotes an agent, green a human, and yellow available control.
+The bottom row shows the current owner and one relevant shortcut. Blue `AGENT codex` or `AGENT antigravity` includes the actual agent name. Green `YOU` marks this writer and `HUMAN` marks another human view. Yellow `AVAILABLE` means an agent may acquire a lease. Read-only and private views are marked separately. Short session and view IDs remain in the title.
+
+Press `Ctrl+]` to see more keys. Use `t` to take over or `g` to hand off the current input without pressing Enter. The agent must acquire a fresh lease.
 
 - Use `attach SESSION --read-only` or `open SESSION --read-only` for observation without typing or resizing the shared PTY.
 - Press and release Ctrl+] then use `c` to freeze for host copy, `u` or `j` to page through history, and `l` to return live.

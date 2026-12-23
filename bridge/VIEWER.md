@@ -36,7 +36,7 @@ node src/cli.js close-view $watch.viewId
   binds the resulting launch with an observer connection. A pending launch
   rejects a mismatched mode. The default is interactive. Reuse keys include
   mode, session, surface kind, target window and request ID.
-- Match session and view IDs in the status bar to `list`. Titles contain only
+- Match the short session and view IDs in the window title to `list`. Titles contain only
   identity and fixed labels. The broker binds the Windows host using a
   unique initial title, HWND, process and available tab identity. Check
   `focused` and `reason` even when opening succeeded. The OS may deny focus.
@@ -53,7 +53,14 @@ node src/cli.js close-view $watch.viewId
 
 ## Keyboard and disclosure
 
-Press **Ctrl+]**, release it, then press one key.
+The bottom row shows one shortcut beside the current owner. It prioritizes
+the agent name in narrow windows. A trailing `~` marks a shortened name.
+`YOU` means this view can type, `HUMAN` means another human owns the input
+and `HUMAN OFFLINE` means that writer disconnected. A read-only view
+offers history instead of takeover. Private views keep the `PRIVATE` label.
+
+Press **Ctrl+]**, release it, then press one key. The row expands to show
+the available commands while it waits for that key.
 
 | Key | Effect |
 | --- | --- |

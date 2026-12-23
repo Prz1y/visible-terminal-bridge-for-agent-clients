@@ -97,9 +97,38 @@ async function fixture(role, source = initial, permissions = rolePermissions[rol
   };
 }
 
+const bar = await fixture('human');
+const bottom = async () => (await bar.text()).split('\n').at(-1).trim();
+assert.equal(await bottom(), 'AGENT Viewer Agent   Ctrl+] t Take over');
+bar.send('\x1d');
+assert.match(await bottom(), /t Take over  d Detach  c Copy  u History  p Private/);
+bar.send('t');
+assert.equal(await bottom(), 'YOU   Ctrl+] g Hand off');
+bar.setControl(control('human', 3, randomUUID()));
+assert.equal(await bottom(), 'HUMAN   Ctrl+] t Take over');
+bar.setControl(control('human', 4, randomUUID(), { disconnected: true }));
+assert.equal(await bottom(), 'HUMAN OFFLINE   Ctrl+] t Take over');
+bar.setControl(control('agent', 5, null, { agent: 'antigravity' }));
+for (const cols of [117, 80, 40, 32, 24, 20]) {
+  bar.tty.resize(cols, 9);
+  bar.output.columns = cols;
+  bar.output.emit('resize');
+  const line = await bottom();
+  assert.ok(line.startsWith('AGENT antigravity'), line);
+  assert.ok(line.length <= cols);
+  if (cols >= 40) assert.equal(line, 'AGENT antigravity   Ctrl+] t Take over');
+  if (cols === 32) assert.equal(line, 'AGENT antigravity   Ctrl+] t');
+  if (cols <= 24) assert.equal(line, 'AGENT antigravity');
+}
+bar.setControl(control('agent', 6, null, { agent: 'Code Agent\x1b]0;\x07' + '界'.repeat(50) }));
+assert.match(await bottom(), /^AGENT Code Agent.*~$/);
+assert.equal(bar.typed(), '');
+await bar.close();
+console.log('PASS concise status, multi-word names, narrow terminals and distinct human views');
+
 const watch = await fixture('observer');
-assert.match(await watch.text(), /Read only \| Control: Agent \(Viewer Agent\)/);
-assert.ok((await watch.text()).includes(`S:${session.slice(0, 8)} V:${watch.viewId.slice(0, 8)}`));
+assert.match(await watch.text(), /READ ONLY  AGENT Viewer Agent   Ctrl\+\] u History/);
+assert.ok(watch.titles.some(title => title.includes(`S:${session.slice(0, 8)} V:${watch.viewId.slice(0, 8)}`)));
 assert.ok((await watch.text()).includes('中文e\u0301'));
 assert.equal(watch.tty.buffer.active.getLine(7).getCell(0).getFgColor(), 1);
 assert.ok(watch.titles.every(title => !title.includes('NEVER_SHOW_IN_TITLE') && !title.includes('Viewer Agent')));
@@ -121,7 +150,7 @@ watch.setControl(control('human', 2, randomUUID(), { private: true }));
 resolveHistory({ history: ['STALE_HISTORY'], grid: initial.grid });
 watch.render(initial);
 const masked = await watch.text();
-assert.match(masked, /observation suspended/);
+assert.match(masked, /READ ONLY  PRIVATE   Ctrl\+\] d Detach/);
 assert.doesNotMatch(masked, /LINE_|中文|STALE_HISTORY/);
 watch.setControl(control('available', 3));
 assert.doesNotMatch(await watch.text(), /LINE_|中文/);
@@ -158,12 +187,12 @@ assert.equal(active.tty.modes.mouseTrackingMode, 'drag');
 console.log('PASS TUI key modes, deliberate mouse targeting, focus reports, literal prefix and split bracketed paste');
 
 active.send('\x1dt');
-assert.match(await active.text(), /Control: Human \(Operator\)/);
+assert.match(await active.text(), /YOU   Ctrl\+\] g Hand off/);
 active.send('\x1dg');
-assert.match(await active.text(), /Current input handed off/);
+assert.match(await active.text(), /AVAILABLE   Ctrl\+\] t Take over/);
 assert.equal(active.typed(), prior);
 active.send('\x1dpSHOULD_NOT_BE_SUBMITTED');
-assert.match(await active.text(), /Private input active/);
+assert.match(await active.text(), /PRIVATE YOU   Ctrl\+\] P End private/);
 assert.equal(active.typed(), prior);
 active.render(tui);
 assert.match(await active.text(), /TUI/);
@@ -176,7 +205,7 @@ assert.equal(active.typed(), prior + 'X');
 active.send('\x1dp');
 await active.text();
 active.send('\x1dP');
-assert.match(await active.text(), /Private mode ended/);
+assert.match(await active.text(), /YOU   Ctrl\+\] g Hand off/);
 assert.doesNotMatch(await active.text(), /TUI/);
 active.setControl(control('agent', 9, null, { expiresAt: new Date(0).toISOString() }));
 active.setControl(control('available', 10));

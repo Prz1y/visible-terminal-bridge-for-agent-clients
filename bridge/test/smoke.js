@@ -344,7 +344,7 @@ try {
     const { size } = await cli('read', session);
     return size.cols === 120 && size.rows === 34;
   }, 'human viewer resize with one reserved status row');
-  await eventually(() => statusLine().includes('Control: Agent (smoke-cli-a)') && statusLine().includes('Ctrl+] g Grant'),
+  await eventually(() => statusLine().includes('AGENT smoke-cli-a') && statusLine().includes('Ctrl+] t Take over'),
     'the bottom status bar displays the active agent and shortcut hints');
   assert.ok(visible.buffer.active.cursorY < visible.rows - 1, 'The shell cursor remains above the status bar');
   assert.equal((await cli('read', session)).control.owner, 'agent', 'Passive viewing must preserve the current lease');
@@ -364,13 +364,13 @@ try {
   otherViewer.onData(data => observer.write(data));
   let watchExited = false;
   otherViewer.onExit(() => { watchExited = true; });
-  await eventually(() => watchText().includes('Read only | Control: Agent (smoke-cli-a)') &&
-    watchText().includes('Attached |'), 'read-only status');
+  await eventually(() => watchText().includes('READ ONLY  AGENT smoke-cli-a') &&
+    watchText().includes('Ctrl+] u History'), 'read-only status');
   const watched = (await cli('list')).find(item => item.id === session);
   const watch = watched.views.find(view => view.readOnly);
   assert.equal(watch.primary, false);
   assert.equal(watch.state, 'attached');
-  assert.ok(watchText().includes(`S:${session.slice(0, 8)} V:${watch.viewId.slice(0, 8)}`));
+  assert.ok(!watchText().includes(watch.viewId.slice(0, 8)), 'The title carries view IDs outside the screen');
   assert.deepEqual(watched.size, { cols: 120, rows: 34 });
   await cli('line', session, '--lease', leaseA, '--text', windows
     ? "1..56 | ForEach-Object { 'VTB_HISTORY_' + $_ }"
@@ -398,13 +398,13 @@ try {
   otherViewer = pty.spawn(process.execPath, [cliPath, 'attach', secondSession], { cols: 120, rows: 35, cwd: directory, env, useConptyDll: windows });
   otherViewer.onData(data => { secondOutput += data; });
   otherViewer.onExit(() => { secondExited = true; });
-  await eventually(() => secondOutput.includes('Control: Agent (smoke-cli-second)'), 'independent second status bar');
+  await eventually(() => secondOutput.includes('AGENT smoke-cli-second'), 'independent second status bar');
   const human = windows
     ? "Write-Output ('BRIDGE_HUMAN_'+$bridgeValue)"
     : "printf '%s%s\\n' BRIDGE_HUMAN_ \"$bridgeValue\"";
   viewer.write(human[0]);
   await eventually(async () => (await cli('read', session)).control.owner === 'human', 'automatic human takeover');
-  await eventually(() => statusLine().includes('Control: Human'), 'the status bar updates when a human takes control');
+  await eventually(() => statusLine().includes('YOU   Ctrl+] g Hand off'), 'the status bar updates when a human takes control');
   await expectError('LEASE_REVOKED', 'line', session, '--lease', leaseA, '--text', 'echo UNEXPECTED_WRITE');
   await expectError('HUMAN_CONTROL', 'acquire', session, '--agent', 'smoke-cli-b');
   await mcpError('LEASE_REVOKED', 'terminal_close', { session, lease: leaseA, confirm: true });
@@ -419,14 +419,14 @@ try {
   assert.equal((await waitText(session, 'BRIDGE_HUMAN_41')).pid, created.pid);
   await eventually(() => visibleText().includes('BRIDGE_HUMAN_41'), 'human result on the visible viewer');
   viewer.write('\x1d');
-  await eventually(() => statusLine().includes('Prefix: g Grant'), 'the prefix menu appears in the bottom bar');
+  await eventually(() => statusLine().includes('g Hand off  d Detach'), 'the prefix menu appears in the bottom bar');
   viewer.write('g');
   await eventually(async () => (await cli('read', session)).control.owner === 'available', 'explicit human grant');
-  await eventually(() => statusLine().includes('Control: Available'), 'the status bar displays the available state');
+  await eventually(() => statusLine().includes('AVAILABLE   Ctrl+] t Take over'), 'the status bar displays the available state');
   const leaseB = (await cli('acquire', session, '--agent', 'smoke-cli-b')).lease;
   assert.notEqual(leaseA, leaseB);
   assert.equal((await cli('read', session)).control.agent, 'smoke-cli-b');
-  await eventually(() => statusLine().includes('Control: Agent (smoke-cli-b)'), 'the status bar displays the new agent');
+  await eventually(() => statusLine().includes('AGENT smoke-cli-b'), 'the status bar displays the new agent');
   await cli('line', session, '--lease', leaseB, '--text', windows
     ? "Write-Output ('BRIDGE_RESUMED_'+($bridgeValue+1))"
     : "printf '%s%s\\n' BRIDGE_RESUMED_ \"$((bridgeValue+1))\"");
@@ -439,7 +439,7 @@ try {
     const { size } = await cli('read', session);
     return size.cols === 110 && size.rows === 23;
   }, 'the PTY follows the resized content viewport');
-  await eventually(() => statusLine().includes('Control: Agent (smoke-cli-b)'), 'the status bar follows the bottom row on resize');
+  await eventually(() => statusLine().includes('AGENT smoke-cli-b'), 'the status bar follows the bottom row on resize');
   assert.ok(visible.buffer.active.cursorY < visible.rows - 1);
   console.log('PASS ownership and shortcut status bar, prefix indicator, cursor placement and resize');
 
@@ -448,8 +448,8 @@ try {
   assert.equal(tui.buffer, 'alternate');
   await eventually(() => visibleText().includes('BRIDGE_TUI_READY'), 'TUI in the human view');
   assert.equal(tui.size.rows, 23);
-  assert.ok(statusLine().includes('Control: Agent (smoke-cli-b)'), 'The status bar stays visible in a full-screen TUI');
-  assert.ok(tui.lines.every(line => !line.includes('Control: Agent')), 'The PTY screen excludes the viewer status bar');
+  assert.ok(statusLine().includes('AGENT smoke-cli-b'), 'The status bar stays visible in a full-screen TUI');
+  assert.ok(tui.lines.every(line => !line.includes('AGENT smoke-cli-b')), 'The PTY screen excludes the viewer status bar');
   assert.equal((await cli('key', session, '--lease', leaseB, 'left', '--observe')).reason, 'observed');
   await waitText(session, 'BRIDGE_TUI_LEFT');
   const quiet = await cli('key', session, '--lease', leaseB, 'tab', '--quiet', '150');

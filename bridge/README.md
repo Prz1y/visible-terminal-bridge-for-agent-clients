@@ -40,7 +40,7 @@ node src/cli.js attach demo
 
 The attached terminal shows the actual shared PTY screen. Both the human and agent interact with the same shell, environment, and SSH process. For example, enter `ssh -tt user@host` in this shared shell and type the password manually if needed. Keep the normal host-key validation and the test machine's own authorization rules.
 
-The bottom status bar displays the active input owner, short session and view IDs, and handoff shortcuts. The viewer reserves one row for it. Use `node src/cli.js attach demo --read-only` to watch without shared input or resize privileges. See [native viewers](VIEWER.md) for copy, local history, private input and host support.
+The bottom status bar displays the active input owner and one relevant shortcut. Press Ctrl+] to expand the menu. The title carries the short session and view IDs. The viewer reserves one row for it. Use `node src/cli.js attach demo --read-only` to watch without shared input or resize privileges. See [native viewers](VIEWER.md) for copy, local history, private input and host support.
 
 ## Discover and manage views
 

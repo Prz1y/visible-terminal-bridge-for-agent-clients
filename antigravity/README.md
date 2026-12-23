@@ -47,7 +47,7 @@ Replace the placeholder path with the absolute path to your local `bridge/src/cl
 Notes:
 
 - On Windows, using the full path to `node.exe` avoids `PATH` resolution issues in GUI-launched Antigravity processes. On macOS/Linux, use `node` or the full path to your Node.js binary.
-- Use a distinct `--agent` value (for example `antigravity-neon`) so the attached terminal status bar identifies which client holds the lease.
+- Use a distinct `--agent` value (for example `antigravity`) so the attached terminal status bar identifies which client holds the lease.
 - Omit `--allow-write` for read-only discovery and observation. Enable it only for approved creation, input and lifecycle operations.
 
 ### Reload and inspect in Antigravity
@@ -94,10 +94,10 @@ If you want Antigravity to prefer `visible-terminal-bridge` by default for autho
 
 ## 4. Verify end-to-end
 
-1. Call `terminal_info` from Antigravity or Neon. Check `runtimeId`, `brokerRunning` and `writeEnabled`. Use `terminal_list` with `{"status":"active"}` for normal selection.
+1. Call `terminal_info` from Antigravity. Check `runtimeId`, `brokerRunning` and `writeEnabled`. Use `terminal_list` with `{"status":"active"}` for normal selection.
 2. Create a disposable local smoke session with `terminal_create` (for example `name: "antigravity-smoke"`, `program: "powershell.exe"`, `args: ["-NoLogo", "-NoProfile"]` on Windows, or your local shell on Unix).
 3. Call `terminal_acquire` and submit a benign command with `terminal_input`. For PowerShell use `line` set to `Write-Output ('AGY_'+'READY')` and `observe` set to `{"text":"AGY_READY"}`. Confirm `reason=matched`, the output and the PID in `snapshot`.
-4. Call `terminal_attach` for the session. Verify `state=attached`, then `terminal_focus` by `viewId`. Confirm the status bar shows `Agent (<agent-name>)`. Typing a key switches that session to `Human` and revokes its lease. Press `Ctrl+]` then `g` to grant control and acquire a fresh lease.
+4. Call `terminal_attach` for the session. Verify `state=attached`, then `terminal_focus` by `viewId`. Confirm the status bar shows `AGENT antigravity` for the assigned client name. Typing a key in that view switches the bar to `YOU` and revokes its lease. Press `Ctrl+]` then `g` to grant control and acquire a fresh lease.
 5. Detach the viewer with `terminal_close_view` and verify the PTY PID and lease persist. Release the lease to leave the session running. To end an explicitly authorized disposable session, keep its valid lease and pass it to `terminal_close` with the exact session UUID and `confirm: true`. Verify `status=exited` before `terminal_forget`. Leave shared brokers running.
 
 Read the [shared client workflow](../bridge/CLIENTS.md) for lease renewal, operation status and bounded observations. The [SSH relay](../bridge/REMOTE.md) uses target-side paths in discovery.

@@ -27,8 +27,8 @@ To install the tarball in a fresh user-owned prefix, replace the paths and
 version in this PowerShell example. Use a dedicated directory per version.
 
 ```powershell
-$prefix = Join-Path $env:LOCALAPPDATA 'VTB/install/0.3.0-rc.1'
-npm install --prefix $prefix --no-audit --no-fund ../candidate/visible-terminal-bridge-0.3.0-rc.1.tgz
+$prefix = Join-Path $env:LOCALAPPDATA 'VTB/install/0.3.0-rc.2'
+npm install --prefix $prefix --no-audit --no-fund ../candidate/visible-terminal-bridge-0.3.0-rc.2.tgz
 $vtb = Join-Path $prefix 'node_modules/.bin/vt-bridge.cmd'
 & $vtb --help
 ```

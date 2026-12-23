@@ -4,7 +4,7 @@
 
 让人类和多个 Agent 客户端（如 Codex、Google Antigravity 以及其他支持 CLI / MCP 的客户端）共享同一个真实、可见的终端会话，支持持久 SSH 连接、实时围观、人工随时接管和无损交接。
 
-> **候选版本 `0.3.0-rc.1`** 使用协议 2。Windows 11 是本机验收环境。Linux 与 macOS 按独立平台验收。跨版本升级前请先查看 [Broker 生命周期与升级](bridge/BROKER.md)。
+> **候选版本 `0.3.0-rc.2`** 使用协议 2。Windows 11 是本机验收环境。Linux 与 macOS 按独立平台验收。跨版本升级前请先查看 [Broker 生命周期与升级](bridge/BROKER.md)。
 
 - [Agent 调用与交接](bridge/CLIENTS.md) · [SSH 转发](bridge/REMOTE.md) · [安装与兼容性验收](bridge/RELEASE.md)
 
@@ -21,9 +21,9 @@
 **使用体验大概是这样的：**
 
 - Agent 打开一个你能直接看到的终端窗口，在里面连上测试机或跑交互式测试。
-- 你什么都不敲时，屏幕实时刷新，底部状态栏显示蓝色的 `Control: Agent (<名称>)`，你可以安心旁观，**不会**抢走 Agent 的控制权。
+- 你什么都不敲时，屏幕实时刷新，底部状态栏显示蓝色的 `AGENT codex`，你可以安心旁观，**不会**抢走 Agent 的控制权。
 - 在交互视图中，按键会从 Agent 手中接管输入。遇到密码提示，先按 `Ctrl+] p`，等状态栏确认进入私密模式，并核对程序已关闭回显。恢复共享的条件见[私密交互说明](bridge/SECRETS.md)。
-- 你处理完后按 `Ctrl+]` 再按 `g`，状态栏变成黄色的 `Control: Available`，Agent 重新申请新租约、读最新屏幕后就能接着用同一个 Shell 和 SSH 连接继续工作。
+- 你处理完后按 `Ctrl+]` 再按 `g`，状态栏变成黄色的 `AVAILABLE`，Agent 重新申请新租约、读最新屏幕后就能接着用同一个 Shell 和 SSH 连接继续工作。
 - 即使你断开窗口，甚至 Agent 客户端退出，底层的终端进程和正在跑的任务依然活着。
 
 ### 它是怎么实现的？
@@ -128,8 +128,8 @@ $lease | node src/cli.js release demo --lease-stdin
 
 现在可以在可见窗口里试着交互：
 
-1. 直接敲几个字符（例如 `ssh -tt user@host`）：状态栏立刻切到绿色 `Control: Human`；此时旧的 `$lease` 会失效。
-2. 按 `Ctrl+]` 再按 `g`：状态栏切回黄色 `Control: Available`，Agent 需要重新 `acquire` 才能继续输入。
+1. 直接敲几个字符（例如 `ssh -tt user@host`）：状态栏立刻切到绿色 `YOU`；此时旧的 `$lease` 会失效。
+2. 按 `Ctrl+]` 再按 `g`：状态栏切回黄色 `AVAILABLE`，Agent 需要重新 `acquire` 才能继续输入。
 3. 按 `Ctrl+]` 再按 `d`：只断开你当前这个窗口，底层 `demo` 会话和里面的进程仍然运行。
 
 用完测试会话后，如需彻底清理：
@@ -362,7 +362,9 @@ node src/cli.js close-view $tab.viewId
 
 ### 6.1 底部状态栏与窗口标题
 
-状态栏为终端底部保留一行。它显示当前控制权、会话和视图的短 ID、附加状态与快捷键。蓝色代表 Agent，绿色代表人工，黄色代表可申请控制。状态栏独立于程序屏幕。
+底栏只占一行。蓝色 `AGENT codex` 或 `AGENT antigravity` 显示实际控制者的名称。绿色 `YOU` 表示你正在输入，`HUMAN` 表示另一个窗口有人控制，黄色 `AVAILABLE` 表示可以申请控制。只读和私密视图会单独标记。会话和视图的短 ID 在窗口标题中。
+
+平时只提示当前可用的操作。按 `Ctrl+]` 再按 `t` 接管，按 `Ctrl+]` 再按 `g` 交还当前输入。交还不会发送回车，Agent 需要重新获取租约。按下 `Ctrl+]` 后，底栏会展开其他快捷键。
 
 - 旁观时用 `attach SESSION --read-only` 或 `open SESSION --read-only`。只读视图不写入或控制共享尺寸。
 - 按 `Ctrl+]` 后松开，再按 `c` 冻结以便使用宿主的复制功能，`u` 或 `j` 翻页，`l` 返回实时视图。

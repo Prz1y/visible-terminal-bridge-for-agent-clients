@@ -231,7 +231,7 @@ try {
   const viewerPid = await viewer.started;
   assert.equal(a.private, true, 'The environment grant restricts the shell screen');
   await until(() => display.includes('READY first ' + programPid) &&
-    display.includes('Control: Private | Agent (lifetime)'), 'real CLI render with restricted disclosure and owner');
+    display.includes('PRIVATE AGENT lifetime'), 'real CLI render with restricted disclosure and owner');
   assert.equal((await mcpRead(session)).pid, a.pid);
   await viewer.write('\x1dd');
   await until(() => viewerEnded && gone(viewerPid), 'viewer exit');

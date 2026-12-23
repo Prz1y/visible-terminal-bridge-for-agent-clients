@@ -83,26 +83,70 @@ class TerminalView {
 
   status() {
     if (this.output.rows < 2) return '';
-    const { owner, agent, principalId, viewId, disconnected } = this.control;
-    const who = viewId === this.viewId ? fit(this.access.displayName, 24).text : principalId?.slice(0, 8);
-    let label = owner === 'agent' ? `Agent (${fit(agent, 32).text})` :
-      owner === 'human' ? `Human (${who ?? 'operator'})${disconnected ? ' disconnected' : ''}` : 'Available';
-    if (this.masked) label = 'Private - observation suspended';
-    else if (this.control.private || this.frame?.private) label = 'Private | ' + label;
+    const { owner, agent, viewId, disconnected } = this.control;
+    const mine = owner === 'human' && viewId === this.viewId && !disconnected;
+    const hidden = this.masked;
+    const restricted = this.control.private || this.frame?.private;
+    const width = this.output.columns;
+    const bar = '\x1b[0;38;2;201;213;225;48;2;26;35;49m';
+    const key = '\x1b[1;97m';
+    const color = this.ended ? '232;154;144' : restricted ? '222;177;255' :
+      owner === 'agent' ? '130;198;255' : owner === 'human' ? '115;227;178' : '250;211;127';
+    const badge = '\x1b[0;1;38;2;12;23;36;48;2;' + color + 'm';
+
+    // The title carries both IDs. Reserve room for the next valid shortcut.
+    const mode = this.interactive ? '' : width < 36 ? 'RO ' : 'READ ONLY  ';
+    const state = owner === 'agent' ? 'AGENT' : owner === 'available' ? 'AVAILABLE' :
+      mine ? 'YOU' : disconnected ? 'HUMAN OFFLINE' : 'HUMAN';
+    let label = mode + (restricted ? 'PRIVATE ' : '') + state;
+    if (hidden) label = mode + 'PRIVATE';
     if (this.ended) label = this.ended;
-    const style = owner === 'agent' ? '\x1b[1;97;44m' :
-      owner === 'human' ? '\x1b[1;30;42m' : '\x1b[1;30;43m';
-    const bar = '\x1b[0;97;100m';
-    const header = fit(` ${this.interactive ? '' : 'Read only | '}Control: ${label} `, this.output.columns);
-    const hints = this.masked ? 'Ctrl+] d Detach' :
-      this.copy ? `Copy | ${this.copy.offset} lines back | PgUp/PgDn | Esc Live` :
-      !this.interactive ? 'Ctrl+] u History | c Copy | d Detach' :
-      this.prefix ? 'Prefix: g Grant | t Take | d Detach | c Copy | u Up | p/P Private | Ctrl+] Literal' :
-      this.control.private ? 'Ctrl+] P End private | d Detach' :
-      'Ctrl+] g Grant | Ctrl+] t Take | Ctrl+] d Detach | c Copy | u Up';
-    const state = this.ended ? '' : this.attached ? 'Attached | ' : 'Opening | ';
-    const detail = fit(` | ${this.identity} | ${state}${this.message || hints}`, this.output.columns - header.columns);
-    return `\x1b[${this.output.rows};1H${bar}\x1b[2K${style}${header.text}${bar}${detail.text}\x1b[0m`;
+    if (!hidden && !this.ended && owner === 'agent') {
+      const name = safeText(agent).trim();
+      const room = width - label.length - 3;
+      const keyWidth = '  Ctrl+] t'.length;
+      const limit = Math.min(32, room >= 12 + keyWidth ? room - keyWidth : room);
+      if (name && limit >= 3) {
+        const clipped = fit(name, limit).text;
+        label += ' ' + (clipped === name ? name : fit(name, limit - 1).text + '~');
+      }
+    }
+    const header = fit(' ' + label + ' ', width);
+    let remaining = width - header.columns;
+    let line = '\x1b[' + this.output.rows + ';1H' + bar + '\x1b[2K' + badge + header.text + bar;
+    const hint = (shortcut, description) => {
+      const prefix = '  ' + shortcut;
+      if (prefix.length > remaining) return false;
+      const full = prefix.length + 1 + description.length <= remaining;
+      line += key + prefix + bar + (full ? ' ' + description : '');
+      remaining -= prefix.length + (full ? 1 + description.length : 0);
+      return full;
+    };
+    const message = text => { line += fit('  ' + text, remaining).text; };
+
+    if (this.message) message(this.message);
+    else if (!this.attached) message('Opening...');
+    else if (this.copy && !this.prefix) {
+      hint('Esc', 'Live');
+      message('Copy | ' + this.copy.offset + ' lines back | PgUp/PgDn');
+    } else {
+      const history = !restricted && this.access.permissions.includes('history');
+      const primary = hidden || (!this.interactive && !history && !this.copy) ? ['d', 'Detach'] : this.copy ? ['l', 'Live'] :
+        !this.interactive ? ['u', 'History'] : this.control.private ? ['P', 'End private'] :
+        mine ? ['g', 'Hand off'] : ['t', 'Take over'];
+      if (this.prefix) {
+        const menu = [primary];
+        if (primary[0] !== 'd') {
+          menu.push(['d', 'Detach']);
+          if (!restricted && !this.copy) menu.push(['c', 'Copy']);
+          if (history && (this.interactive || this.copy)) menu.push(['u', 'History']);
+          if (!restricted && this.interactive && this.access.permissions.includes('private-input')) menu.push(['p', 'Private']);
+          if (this.interactive && !this.copy) menu.push(['Ctrl+]', 'Literal']);
+        }
+        for (const item of menu) if (!hint(...item)) break;
+      } else hint('Ctrl+] ' + primary[0], primary[1]);
+    }
+    return line + '\x1b[0m';
   }
 
   draw() {
@@ -239,12 +283,11 @@ export async function attachTerminal(client, session, viewId, { input = process.
       const control = result.control ?? result;
       if (control.generation < view.control.generation) return;
       view.setControl(control);
-      if (method === 'human-grant') view.show('Current input handed off. No Enter sent.');
-      else if (method === 'human-takeover') view.show('You have control.');
+      if (method === 'human-grant' || method === 'human-takeover') view.show('');
       else if (method === 'human-private') {
         const confirmed = view.control.private === params.active && (!params.active || view.control.viewId === viewId);
         if (confirmed) privateRequested = false;
-        view.show(confirmed ? params.active ? 'Private input active' : 'Private mode ended' : 'Private mode not confirmed');
+        view.show(confirmed ? '' : 'Private mode not confirmed');
       }
     }).catch(reportError).finally(() => {
       if (method === 'human-private') switchingPrivate = false;
