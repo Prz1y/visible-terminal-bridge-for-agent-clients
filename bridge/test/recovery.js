@@ -10,20 +10,19 @@ import { stripVTControlCharacters } from 'node:util';
 import { startPty } from '../src/pty.js';
 import { cliPath, cwd, exec, isolatedEnvironment, waitForExit } from './wire.js';
 
-async function until(check) {
+async function until(check, stage = 'isolated recovery fixture') {
   const deadline = Date.now() + 20000;
   while (Date.now() < deadline) {
     const result = await check();
     if (result) return result;
     await delay(80);
   }
-  assert.fail('Timed out waiting for the isolated recovery fixture');
+  assert.fail('Timed out waiting for ' + stage);
 }
 
 async function main() {
   const root = await mkdtemp(join(tmpdir(), 'vtb-survivor-'));
-  const original = { ...isolatedEnvironment(root), VTB_RECOVERY_MS: '60000',
-    VTB_INHERIT_ENV: 'NODE_DEBUG', NODE_DEBUG: 'vtb-recovery' };
+  const original = { ...isolatedEnvironment(root), VTB_RECOVERY_MS: '60000' };
   const run = async (env, ...args) => JSON.parse((await exec(process.execPath, [cliPath, ...args],
     { cwd, env, windowsHide: true, timeout: 20000 })).stdout);
   const cli = (...args) => run(original, ...args);
@@ -58,18 +57,16 @@ async function main() {
     broker.kill('SIGKILL');
     await death;
 
-    try {
-      kept = await until(async () => (await cli('recover')).find(item => item.sourceSession === old.id));
-    } finally {
-      const trace = join(root, 'fixture-trace');
-      console.log('ConPTY recovery', await readFile(trace, 'utf8').catch(() => 'no trace'));
-      await unlink(trace).catch(error => { if (error.code !== 'ENOENT') throw error; });
-    }
+    kept = await until(async () => {
+      assert.doesNotThrow(() => process.kill(old.pid, 0), 'The original PTY program was lost with its owner');
+      return (await cli('recover')).find(item => item.sourceSession === old.id);
+    }, 'a new private broker for the surviving PTY');
     assert.equal(kept.pid, old.pid);
     assert.equal(kept.sourceInstance, initial.brokerInstanceId);
     assert.notEqual(kept.brokerInstanceId, initial.brokerInstanceId);
     assert.notEqual(kept.session, old.id);
     assert.equal(kept.runtimeDirectory, join(root, 'recovery-' + old.id));
+    console.log('PASS Windows PTY and process survived owner failure with a new private broker');
     childEnv = { ...isolatedEnvironment(kept.runtimeDirectory), VTB_BROKER_INSTANCE_ID: kept.brokerInstanceId };
     const [entry] = await run(childEnv, 'list');
     assert.equal(entry.control.owner, 'human');
@@ -83,9 +80,9 @@ async function main() {
     viewer = startPty({ program: process.execPath, args: [cliPath, 'recover', old.id],
       cwd, env: original, cols: 100, rows: 22 }, data => { display += data; }, () => { ended = true; });
     await viewer.started;
-    await until(() => stripVTControlCharacters(display).includes('PRIVATE YOU'));
+    await until(() => stripVTControlCharacters(display).includes('PRIVATE YOU'), 'the private operator viewer');
     await viewer.write('B');
-    await until(() => stripVTControlCharacters(display).includes('SEEN_' + old.pid + '_2_B'));
+    await until(() => stripVTControlCharacters(display).includes('SEEN_' + old.pid + '_2_B'), 'the original in-memory counter');
     await viewer.write('\x1dd');
     await until(() => ended);
     assert.equal((await run(childEnv, 'list'))[0].pid, old.pid);

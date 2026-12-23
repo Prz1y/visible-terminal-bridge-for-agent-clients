@@ -27,6 +27,9 @@ export function startPty({ program, args, cwd, env, cols, rows, recovery }, onDa
   let stream, submit, started;
   if (windows) {
     const child = fork(new URL('./conpty.js', import.meta.url), [], {
+      // libuv normally binds a Windows child to the parent's lifetime.
+      // Keep IPC and the process handle. No breakaway from an enclosing job.
+      detached: Boolean(recovery),
       stdio: ['ignore', 'pipe', 'ignore', 'ipc'], windowsHide: true, execArgv: [], env: userEnvironment(),
     });
     stream = child.stdout.setEncoding('utf8');

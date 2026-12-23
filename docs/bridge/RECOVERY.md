@@ -1,6 +1,7 @@
 # Recovering a live Windows PTY after broker failure
 
-This is an opt-in development feature. Runtime validation is pending.
+This is an opt-in development feature. The Windows CI fixture uses a
+disposable program to check PID continuity and an in-memory counter.
 An ordinary viewer disconnect needs only another attachment to the live
 broker. Use recovery when the original broker process has actually died.
 
@@ -22,6 +23,11 @@ session UUID, broker instance and local program PID when selecting the
 original session. Recovery is limited to Windows sessions launched without
 environment secret references. Keep sensitive jobs out of this optional
 mode unless their policy allows the operator to reclaim them.
+
+Only eligible sessions use Node's `detached` option for the Windows
+helper. This avoids [libuv's parent-exit cleanup](https://github.com/libuv/libuv/blob/v1.x/src/win/process.c#L1046-L1085)
+while retaining the broker's process handle and IPC channel. It does
+not request Windows job breakaway or change an enclosing job's rules.
 
 ## After a broker crash
 

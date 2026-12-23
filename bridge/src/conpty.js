@@ -2,8 +2,6 @@
 // native handles behind on normal Windows exit. Bound them to one process
 // lifetime. Only explicit, bounded owner-loss recovery can promote this helper.
 import { spawn } from 'node-pty';
-import { appendFileSync } from 'node:fs';
-import path from 'node:path';
 
 let terminal;
 let ended = false;
@@ -11,18 +9,6 @@ let closing = false;
 let orphaned = false;
 let recovery;
 let forward;
-const originalRuntime = process.env.VTB_RUNTIME_DIR;
-
-function trace(stage, error) {
-  if (process.env.NODE_DEBUG !== 'vtb-recovery' || !originalRuntime ||
-      !path.basename(originalRuntime).startsWith('vtb-survivor-') ||
-      process.env.VTB_RUNTIME_DIR !== originalRuntime) return;
-  const code = error?.code ?? error?.name;
-  try {
-    appendFileSync(path.join(process.env.VTB_RUNTIME_DIR, 'fixture-trace'),
-      stage + (typeof code === 'string' && /^[a-zA-Z_0-9]+$/.test(code) ? ' ' + code : '') + '\n', { mode: 0o600 });
-  } catch { /* Only the isolated test runtime can collect fixture diagnostics. */ }
-}
 
 function terminate() {
   try {
@@ -34,7 +20,6 @@ function terminate() {
 
 function finish(code) {
   if (ended) return;
-  trace('pty-ended');
   ended = true;
   if (orphaned) return;
   if (!process.connected) process.exit(0);
@@ -47,18 +32,14 @@ function finish(code) {
 
 async function ownerGone() {
   if (orphaned) return;
-  trace('disconnected ' + [!!terminal, ended, closing, !!recovery].join('/'));
   orphaned = true;
   if (!terminal || ended || closing || !recovery) return terminate();
   try {
     terminal.pause();
     forward.dispose();
-    trace('paused');
     const { keepTerminal } = await import('./recovery.js');
-    trace('loaded');
     await keepTerminal(terminal, recovery, () => ended);
-  } catch (error) {
-    trace('failed', error);
+  } catch {
     terminate();
   }
 }
@@ -72,9 +53,6 @@ process.once('message', ({ program, args, options, recovery: policy }) => {
     process.exit(1);
   }
   recovery = policy;
-  trace('ready ' + !!policy);
-  process.once('uncaughtExceptionMonitor', error => trace('exception', error));
-  process.once('exit', status => trace('exit ' + status));
   forward = terminal.onData(data => {
     if (!orphaned && !process.stdout.write(data)) terminal.pause();
   });
