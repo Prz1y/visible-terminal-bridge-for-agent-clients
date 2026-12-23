@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { realpath } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
@@ -20,7 +21,8 @@ await isolated(async ({ info, registration, peer, hello, env, file }) => {
   assert.equal((await call('ping')).pid, broker);
   assert.equal(info.capabilities.ptyBackend, windows ? 'conpty' : 'unix');
   console.log('broker', broker, info.runtimeId, info.brokerInstanceId);
-  const runtime = env.VTB_RUNTIME_DIR;
+  // PowerShell expands short Windows temp paths (RUNNER~1) in Get-Location.
+  const runtime = windows ? await realpath(env.VTB_RUNTIME_DIR) : env.VTB_RUNTIME_DIR;
   async function wait(session, text) {
     const { matched, snapshot } = await call('wait', { session, text, timeoutMs: 8000 });
     assert.ok(matched, 'Missing ' + text + ' in ' + snapshot.lines.join('\n'));
