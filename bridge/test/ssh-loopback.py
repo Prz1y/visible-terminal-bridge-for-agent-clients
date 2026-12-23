@@ -20,8 +20,8 @@ NODE = shutil.which("node")
 logging.getLogger("paramiko").setLevel(logging.CRITICAL)
 
 
-def cli(env, *args, error=None):
-    proc = subprocess.run([NODE, str(CLI), *args], capture_output=True, env=env, timeout=25)
+def cli(env, *args, error=None, stdin=None):
+    proc = subprocess.run([NODE, str(CLI), *args], capture_output=True, env=env, timeout=25, input=stdin)
     if error:
         assert proc.returncode and json.loads(proc.stderr)["error"]["code"] == error, proc.stderr
         return
@@ -55,7 +55,7 @@ class Endpoint(paramiko.ServerInterface):
         return True
 
 
-def serve(listener, host_key, user_key, env, stopped):
+def serve(listener, host_key, user_key, env, stopped, drop_receipt):
     while not stopped.is_set():
         try:
             sock, addr = listener.accept()
@@ -74,7 +74,11 @@ def serve(listener, host_key, user_key, env, stopped):
                                   stdout=subprocess.PIPE, bufsize=0, env=env) as child:
                 def stream_responses():
                     try:
-                        while data := child.stdout.read(65536):
+                        while data := child.stdout.readline():
+                            if drop_receipt.is_set() and json.loads(data).get("result", {}).get("submitted"):
+                                drop_receipt.clear()
+                                transport.close()
+                                return
                             chan.sendall(data)
                     except (OSError, EOFError):
                         pass
@@ -106,6 +110,7 @@ def run(root, listener):
         envs.append(env)
 
     stopped = threading.Event()
+    drop_receipt = threading.Event()
     server = None
     started = []
     try:
@@ -139,7 +144,7 @@ def run(root, listener):
         config.write_text(f'Host test-relay\n  HostName 127.0.0.1\n  User fixture\n  Port {port}\n'
                           f'  IdentityFile "{private.as_posix()}"\n  IdentitiesOnly yes\n'
                           f'  UserKnownHostsFile "{known.as_posix()}"\n  UpdateHostKeys no\n')
-        server = threading.Thread(target=serve, args=(listener, host, client_key, relay, stopped), daemon=True)
+        server = threading.Thread(target=serve, args=(listener, host, client_key, relay, stopped, drop_receipt), daemon=True)
         server.start()
         env = {**local, "VTB_SSH_HOST": "test-relay", "VTB_SSH_CONFIG": str(config),
                "VTB_BROKER_INSTANCE_ID": remote["VTB_BROKER_INSTANCE_ID"]}
@@ -155,16 +160,21 @@ def run(root, listener):
         assert cli(local, "read", "same")["pid"] == targets[0]["pid"]
         cli(env, "read", targets[0]["id"], error="FORBIDDEN")
         owner = cli(env, "acquire", target["id"], "--agent", "remote")
-        key_args = ["key", target["id"], "--lease", owner["lease"], "left"]
+        lease = owner["lease"].encode()
         operation = str(uuid.uuid4())
-        if "operation-status" in info["capabilities"]["methods"]:
-            key_args.extend(["--operation-id", operation])
-        cli(env, *key_args)
+        drop_receipt.set()
+        cli(env, "key", target["id"], "--lease-stdin", "left", "--operation-id", operation,
+            stdin=lease, error="STATE_UNKNOWN")
+        assert not drop_receipt.is_set()
         resumed = cli(env, "wait", target["id"], "--text", "BRIDGE_TUI_LEFT")
         assert resumed["matched"] and resumed["snapshot"]["pid"] == target["pid"]
-        if "operation-status" in info["capabilities"]["methods"]:
-            assert cli(env, "operation-status", target["id"], "--operation-id", operation)["state"] == "submitted"
-        cli(env, "release", target["id"], "--lease", owner["lease"])
+        assert sum("BRIDGE_TUI_LEFT" in line for line in resumed["snapshot"]["lines"]) == 1
+        assert cli(env, "operation-status", target["id"], "--operation-id", operation)["state"] == "submitted"
+        cli(env, "release", target["id"], "--lease-stdin", stdin=lease)
+        print("PASS interrupted encrypted channel after write, receipt query and no input replay")
+        sample = CLI.parents[1] / "examples" / "client.mjs"
+        reader = subprocess.run([NODE, str(sample), "list"], capture_output=True, env=env, timeout=25, check=True)
+        assert json.loads(reader.stdout)["sessions"] == [{"id": target["id"], "name": "same", "status": "running"}]
         cli(remote, "revoke", grant["principalId"])
         cli(env, "info", error="AUTHENTICATION_FAILED")
         assert cli(remote, "read", "same")["pid"] == target["pid"]

@@ -463,6 +463,7 @@ try {
   console.log('PASS alternate-screen TUI, cursor/key interaction and Ctrl+C');
 
   const leaseMcp = (await mcpCall('terminal_acquire', { session })).lease;
+  assert.equal((await mcpCall('terminal_snapshot', { session })).pid, created.pid);
   const quick = await mcpCall('terminal_input', { session, lease: leaseMcp, line: windows
     ? "Write-Output ('BRIDGE_'+'MCP_OK')" : "printf '%s%s\\n' BRIDGE_ MCP_OK" });
   assert.equal((await mcpCall('terminal_wait', { session, text: 'BRIDGE_MCP_OK' })).matched, true);
@@ -499,6 +500,7 @@ try {
   visible.dispose();
   assert.equal((await cli('read', session)).pid, created.pid);
   const lease = (await mcpCall('terminal_acquire', { session })).lease;
+  assert.equal((await mcpCall('terminal_snapshot', { session })).pid, created.pid);
   const views = desktop && await testWindows(created, createdViaMcp, secondLease, registration, credential);
   const preserved = await mcpCall('terminal_input', { session, lease,
     line: windows ? "Write-Output ('ONCE_'+$bridgeValue)" : 'echo ONCE_$bridgeValue', observe: { text: 'ONCE_42' } });

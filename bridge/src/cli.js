@@ -44,7 +44,8 @@ new also accepts --operation-id UUID and --env-refs-stdin (one JSON map).
 line, text and key optionally observe output after submission:
   [--observe | --until TEXT | --quiet MS | --until-exit] [--timeout MS]
 Observation is not proof of success. Never resend on timeout without checking.
-Pass secret references only to new. Never put credentials in command arguments.
+Use one-use references only for authorized launch, status or revocation.
+Keep credentials out of command arguments.
 
 Use --read-only to watch without input or shared resize permission.
 Ctrl+] g hands off the current input context, t takes control, d detaches.
