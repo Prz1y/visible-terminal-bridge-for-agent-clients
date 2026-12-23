@@ -59,6 +59,7 @@ export async function isolated(test, settings = {}) {
   const runtime = await fs.mkdtemp(path.join(os.tmpdir(), 'vtb-wire-'));
   const env = { ...isolatedEnvironment(runtime), ...settings };
   const sockets = [];
+  let started = false;
   const file = name => path.join(runtime, name);
   async function cli(...args) {
     const { stdout } = await exec(process.execPath, [cliPath, ...args], { cwd, env, windowsHide: true, timeout: 20000 });
@@ -68,6 +69,7 @@ export async function isolated(test, settings = {}) {
     const offline = await cli('info');
     assert.equal(offline.brokerRunning, false);
     const { pid } = await cli('start');
+    started = true;
     const info = await cli('info');
     const registration = JSON.parse(await fs.readFile(file('broker.json'), 'utf8'));
     assert.ok(info.brokerRunning && info.runtimeDirectory === runtime);
@@ -92,7 +94,10 @@ export async function isolated(test, settings = {}) {
     const active = name => name !== 'broker.log' && !audit.test(name);
     for (let i = 0; i < 100 && (await fs.readdir(runtime)).some(active); ++i) await delay(50);
     for (const name of (await fs.readdir(runtime)).filter(name => audit.test(name))) await fs.unlink(file(name));
-    assert.deepEqual(await fs.readdir(runtime), ['broker.log']);
+    // A failed prepare can leave an empty directory. Preserve the startup
+    // error without relaxing cleanup checks for a broker that did start.
+    const files = await fs.readdir(runtime);
+    if (started || files.length) assert.deepEqual(files, ['broker.log']);
     await fs.rm(file('broker.log'), { force: true, maxRetries: 5 });
     await fs.rmdir(runtime);
   }

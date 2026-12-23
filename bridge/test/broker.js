@@ -6,6 +6,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
+import xterm from '@xterm/headless';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { startPty } from '../src/pty.js';
@@ -225,17 +226,25 @@ try {
   const receipt = await admin.call('input', { session, lease, line: command, observe: { text: 'READY first ' } });
   const programPid = Number(/READY first (\d+)/.exec(receipt.snapshot.lines.join('\n'))?.[1]);
   assert.ok(programPid > 1 && programPid !== a.pid && !gone(programPid));
-  let display = '', viewerEnded = false;
+  // The PTY can color the PID independently of the rest of the line.
+  // Match the rendered program row and the reserved status row separately.
+  const display = new xterm.Terminal({ cols: 100, rows: 30, allowProposedApi: true });
+  let viewerEnded = false;
   viewer = startPty({ program: process.execPath, args: [cliPath, 'attach', session],
-    cols: 100, rows: 30, cwd, env }, data => { display += data; }, () => { viewerEnded = true; });
+    cols: display.cols, rows: display.rows, cwd, env }, data => display.write(data), () => { viewerEnded = true; });
   const viewerPid = await viewer.started;
   assert.equal(a.private, true, 'The environment grant restricts the shell screen');
-  await until(() => display.includes('READY first ' + programPid) &&
-    display.includes('PRIVATE AGENT lifetime'), 'real CLI render with restricted disclosure and owner');
+  await until(() => {
+    const buffer = display.buffer.active;
+    const rows = Array.from({ length: display.rows }, (_, i) =>
+      buffer.getLine(buffer.baseY + i)?.translateToString(true) ?? '');
+    return rows.pop().includes('PRIVATE AGENT lifetime') && rows.some(row => row.includes('READY first ' + programPid));
+  }, 'real CLI render with restricted disclosure and owner');
   assert.equal((await mcpRead(session)).pid, a.pid);
   await viewer.write('\x1dd');
   await until(() => viewerEnded && gone(viewerPid), 'viewer exit');
   viewer = null;
+  display.dispose();
   await until(async () => (await admin.call('list'))[0].viewerCount === 0, 'no remaining views');
   assert.ok(admin.events.some(e => e.transition === 'attached') && admin.events.some(e => e.transition === 'detached'));
   for (const socket of sockets) socket.destroy();
