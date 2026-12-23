@@ -106,9 +106,20 @@ export class ScreenState {
 
   clear() {
     this.cache.clear();
+    this.matchText = undefined;
   }
 
-  read(revision, structured) {
+  matches(revision, text) {
+    // Share one transient string among waiters without evicting a client
+    // snapshot for each chunk of PTY output.
+    if (this.matchText?.revision !== revision) {
+      const screen = this.read(revision, false, false);
+      this.matchText = { revision, value: screen.lines.join('\n') };
+    }
+    return this.matchText.value.includes(text);
+  }
+
+  read(revision, structured, retain = true) {
     const cached = this.cache.get(revision);
     if (cached && (!structured || cached.grid)) return cached;
     const { buffer: { active }, modes, rows, cols } = this.terminal;
@@ -137,6 +148,7 @@ export class ScreenState {
         screen.lines.push(line.translateToString(true));
       }
     }
+    if (!retain) return screen;
     this.cache.set(revision, screen);
     // A maximally sized terminal retains fewer historical frames.
     const limit = Math.min(8, Math.floor(1000000 / (rows * cols)));

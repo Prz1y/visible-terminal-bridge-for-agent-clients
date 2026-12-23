@@ -462,7 +462,7 @@ export class TerminalSession extends EventEmitter {
       const check = () => {
         clearTimeout(quietTimer);
         const changed = afterRevision === undefined || this.revision > afterRevision;
-        if (changed && text !== undefined && this.screen().lines.join('\n').includes(text)) {
+        if (changed && text !== undefined && this.display.matches(this.revision, text)) {
           finish('matched');
         } else if (this.status === 'exited') {
           finish('session-exited');

@@ -88,6 +88,18 @@ try {
   assert.equal((await read({ since: first.revision, history: 1 })).incremental, false);
   console.log('PASS style-only and text deltas reproduce full models, stale order rejected, missing base resynchronized');
 
+  // Shell echo can arrive as many small chunks during one observed input.
+  // Internal matching must not consume the caller's bounded snapshot history.
+  const base = await read();
+  const waiting = session.waitFor({ text: 'MATCH_DONE', timeoutMs: 2000 });
+  for (let n = 0; n < 16; n++) await write('\r' + String(n));
+  await write('\rMATCH_DONE');
+  assert.ok((await waiting).matched);
+  const afterWait = await read({ since: base.revision });
+  assert.equal(afterWait.incremental, true);
+  assert.deepEqual(apply(base, afterWait), await read());
+  console.log('PASS internal marker checks preserve the previously issued snapshot across fragmented output');
+
   let before = await read();
   await write('\x1b[?1049hTUI\x1b[?1049l');
   assert.equal((await read({ since: before.revision })).incremental, false);
