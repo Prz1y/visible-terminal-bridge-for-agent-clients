@@ -4,7 +4,7 @@
 
 让人类和多个 Agent 客户端（如 Codex、Google Antigravity 以及其他支持 CLI / MCP 的客户端）共享同一个真实、可见的终端会话，支持持久 SSH 连接、实时围观、人工随时接管和无损交接。
 
-> **候选版本 `0.3.0-rc.2`** 使用协议 2。Windows 11 是本机验收环境。Linux 与 macOS 按独立平台验收。跨版本升级前请先查看 [Broker 生命周期与升级](bridge/BROKER.md)。
+> **候选版本 `0.3.0-rc.3`** 使用协议 2。Windows 11 是本机验收环境。Linux 与 macOS 按独立平台验收。跨版本升级前请先查看 [Broker 生命周期与升级](bridge/BROKER.md)。
 
 - [Agent 调用与交接](bridge/CLIENTS.md) · [SSH 转发](bridge/REMOTE.md) · [安装与兼容性验收](bridge/RELEASE.md)
 
@@ -363,6 +363,8 @@ node src/cli.js close-view $tab.viewId
 ### 6.1 底部状态栏与窗口标题
 
 底栏只占一行。蓝色 `AGENT codex` 或 `AGENT antigravity` 显示实际控制者的名称。绿色 `YOU` 表示你正在输入，`HUMAN` 表示另一个窗口有人控制，黄色 `AVAILABLE` 表示可以申请控制。只读和私密视图会单独标记。会话和视图的短 ID 在窗口标题中。
+
+默认人类优先，直接输入就能接管。担心滚轮、误按或粘贴打断 Agent 时，可以在打开视图的客户端环境中设置 `VTB_AUTO_TAKEOVER=0`。只有 Agent 正持有租约时，才需要先按 `Ctrl+]` 再按 `t`，等底栏显示 `YOU` 后输入。之前被拦下的内容会丢弃。无人控制时仍可直接输入。设为 `1` 或移除设置即可恢复默认。详见[配置范围](bridge/VIEWER.md#automatic-takeover)。
 
 平时只提示当前可用的操作。按 `Ctrl+]` 再按 `t` 接管，按 `Ctrl+]` 再按 `g` 交还当前输入。交还不会发送回车，Agent 需要重新获取租约。按下 `Ctrl+]` 后，底栏会展开其他快捷键。
 

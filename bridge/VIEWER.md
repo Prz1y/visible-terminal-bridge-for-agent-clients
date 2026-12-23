@@ -51,6 +51,35 @@ node src/cli.js close-view $watch.viewId
   and session ID, then attach again if the session is alive. No input is
   replayed. Explicit process exit and loss of PTY ownership are distinct.
 
+## Automatic takeover
+
+Human input has priority by default. With `VTB_AUTO_TAKEOVER=1` or no
+setting, typing in an interactive view takes over immediately from an
+agent. Set `VTB_AUTO_TAKEOVER=0` to require **Ctrl+]**, then **t** while
+an agent holds the lease. Wait for `YOU` before typing. A blocked key,
+interrupt, paste or mouse report is discarded. No held input is replayed.
+The guard also applies before entering private mode. When the lease expires
+or is released, the first ordinary key works immediately.
+
+- Put the setting in the existing CLI environment or Node env file used
+  for `open` or manual `attach`. For a stdio MCP client, use its existing
+  server environment, for example `"env": { "VTB_AUTO_TAKEOVER": "0" }`.
+  Restart only that adapter to reread an edited environment. New views use
+  the setting. Detach an older view if it is no longer needed.
+- A broker started with the value `0` requires the shortcut in every new
+  interactive view, including when the broker was auto-started. For a
+  per-client preference, start the shared broker with the default first.
+  Unset the option or set it to `1` to use the default on new views.
+- No change to read-only access, private input or explicit human handoff.
+  Another human view continues to require an explicit takeover.
+
+The protocol accepts optional `autoTakeover: false` at open or manual
+attach. The broker binds it to the view and reports the restriction in
+the open/attach response. Repeated open requests reuse only matching
+policies. Clients omit this field by default. Use matching versions
+for the opt-out. Do not retry with a weaker setting if an older broker
+rejects the request.
+
 ## Keyboard and disclosure
 
 The bottom row shows one shortcut beside the current owner. It prioritizes
@@ -76,7 +105,7 @@ the available commands while it waits for that key.
 
 Watching, copying and paging leave the agent lease intact. While frozen,
 ordinary typing stays local. In an interactive live view, actual keyboard
-input or a deliberate supported mouse event takes control from the agent.
+input or a deliberate supported mouse event takes control from the agent by default.
 Another human writer requires an explicit takeover. A handoff sends no
 Enter, interrupt or line editing commands. The status bar reports ownership,
 a disconnected writer, expiry and private mode.

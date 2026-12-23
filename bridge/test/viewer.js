@@ -5,12 +5,15 @@ import { randomUUID } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import { setImmediate as tick, setTimeout as delay } from 'node:timers/promises';
 import xterm from '@xterm/headless';
+import { autoTakeover } from '../src/viewer-input.js';
 import { attachTerminal } from '../src/attach.js';
 import { ScreenState } from '../src/screen.js';
 import { rolePermissions } from '../src/protocol.js';
 import { TerminalSession } from '../src/session.js';
 import { attachViewer, closeView, endViews, listViews, resizeViewer } from '../src/views.js';
 
+// Cover the default independently of the developer's environment.
+delete process.env.VTB_AUTO_TAKEOVER;
 const session = randomUUID();
 const agent = randomUUID();
 const shared = new xterm.Terminal({ cols: 110, rows: 8, allowProposedApi: true });
@@ -54,7 +57,7 @@ async function fixture(role, source = initial, permissions = rolePermissions[rol
     snapshot: () => screen.snapshot(revision, { structured: true, history: 1000 }),
     async request(method, params) {
       calls.push({ method, params });
-      if (method === 'attach') return { frame: frame(source), viewId };
+      if (method === 'attach') return { frame: frame(source), viewId, autoTakeover: params.autoTakeover };
       if (method === 'view-ready') return { state: 'attached' };
       if (method === 'snapshot') return client.snapshot();
       assert.equal(params.viewId, viewId);
@@ -161,6 +164,36 @@ assert.match(await watch.close(), /Disconnected.*unknown/);
 console.log('PASS private boundary clears live and pending history, full restoration and IPC disconnection');
 
 const tui = await output('\x1b[?1049h\x1b[2J\x1b[H\x1b[?1h\x1b[?1002h\x1b[?1006h\x1b[?2004h\x1b[?25lTUI');
+assert.equal(autoTakeover('1'), true);
+assert.equal(autoTakeover('0'), false);
+assert.throws(() => autoTakeover('typo'), { code: 'INVALID_TAKEOVER' });
+const previousPreference = process.env.VTB_AUTO_TAKEOVER;
+process.env.VTB_AUTO_TAKEOVER = '0';
+const guarded = await fixture('human', tui);
+if (previousPreference === undefined) delete process.env.VTB_AUTO_TAKEOVER;
+else process.env.VTB_AUTO_TAKEOVER = previousPreference;
+assert.equal(guarded.calls[0].params.autoTakeover, false);
+assert.match(await guarded.text(), /Ctrl\+\] t Take over first/);
+guarded.send('x\x03\x1b[A\x1b[<64;4;3M\x1b[<65;4;3M\x1b[<0;4;3M');
+guarded.send('\x1b[200~paste\x1dt\x1b[201~\x1dp');
+assert.match(await guarded.text(), /Nothing sent/);
+assert.deepEqual(guarded.calls.map(c => c.method), ['attach', 'view-ready']);
+guarded.send('\x1b[200~interrupted');
+guarded.setControl(control('available', 2));
+guarded.send('again\x1b[201~');
+guarded.send('idle');
+assert.equal(guarded.typed(), 'idle');
+guarded.setControl(control('agent', 3));
+guarded.send('held');
+guarded.send('\x1dt');
+assert.match(await guarded.text(), /YOU   Ctrl\+\] g Hand off/);
+guarded.send('after');
+assert.equal(guarded.typed(), 'idleafter');
+guarded.send('\x1dg');
+assert.match(await guarded.text(), /AVAILABLE/);
+await guarded.close();
+console.log('PASS opt-out blocks wheel, mouse, arrow, interrupt, paste and private input during a lease only');
+
 const active = await fixture('control', tui, ['read', 'attach', 'human-input', 'private-input', 'resize']);
 assert.match(await active.text(), /TUI/);
 assert.equal(active.tty.modes.applicationCursorKeysMode, true);

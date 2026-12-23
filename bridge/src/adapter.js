@@ -3,6 +3,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { BridgeError, requireValue } from './errors.js';
 import { connectBridge, discoverBridge, resolveSession } from './ipc.js';
 import { compactResult } from './compact.js';
+import { autoTakeover } from './viewer-input.js';
 
 // CLI and stdio MCP each use one short-lived connection. A screen event is
 // captured before issuing subscribe so even an immediate update is observable.
@@ -39,6 +40,7 @@ async function nextScreen(client, { session, since, preferDelta, generation, tim
 }
 
 export async function invoke(method, params, options = {}) {
+  if (method === 'open' && !params.readOnly && !autoTakeover()) params = { ...params, autoTakeover: false };
   const result = await request(method, params, options);
   return options.compact ? compactResult(method, result) : result;
 }

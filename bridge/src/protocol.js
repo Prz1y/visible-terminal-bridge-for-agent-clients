@@ -47,6 +47,7 @@ const timeoutMs = z.int().min(1).max(300000).optional();
 const size = object({ cols: z.int().min(2).max(1000), rows: z.int().min(1).max(500) });
 const target = object({ session: uuid });
 const viewTarget = object({ viewId: uuid });
+const autoTakeover = z.literal(false).optional();
 const status = z.enum(['active', 'exited', 'lost', 'all']);
 
 export const envelope = object({
@@ -215,11 +216,12 @@ export const contract = {
     state: z.enum(['queued', 'sent', 'submitted', 'cancelled', 'rejected', 'unknown']),
     reason: label.nullable(), revision: count.nullable(), generation: count.nullable(),
   })),
-  open: method(target.extend({ tabOf: uuid.optional(), requestId: label.max(128).optional(), readOnly: flag.optional() }), view),
+  open: method(target.extend({ tabOf: uuid.optional(), requestId: label.max(128).optional(), readOnly: flag.optional(),
+    autoTakeover }), view.extend({ autoTakeover })),
   focus: method(viewTarget, object({ viewId: uuid, focused: flag, reason: label })),
   'close-view': method(viewTarget, view),
-  attach: method(target.extend({ viewId: uuid.optional(), viewerPid: z.int().positive().optional(), ...size.shape }),
-    object({ frame, primary: flag, viewId: uuid })),
+  attach: method(target.extend({ viewId: uuid.optional(), viewerPid: z.int().positive().optional(), autoTakeover, ...size.shape }),
+    object({ frame, primary: flag, viewId: uuid, autoTakeover })),
   'view-ready': method(viewTarget, view),
   'human-input': method(viewTarget.extend({ text: label, private: flag.optional() }), object({ control })),
   'human-private': method(viewTarget.extend({ active: flag }), control),

@@ -17,7 +17,9 @@ Use matching protocol 2 candidate builds. Discover `renew` and
   short-lived connection leaves the lease usable by the same principal.
   Running programs are unaffected. An agent closing a running session still
   needs the current lease, its close permission and explicit confirmation.
-* A human key or Ctrl+] t takes control immediately from an agent. Only the
+* By default a human key or Ctrl+] t takes control immediately from an agent.
+  With [automatic takeover disabled](VIEWER.md#automatic-takeover), only Ctrl+] t takes over during the lease.
+  The broker rejects implicit input with `TAKEOVER_REQUIRED` and keeps the original lease. Only the
   current human view can type. Another authorized human view must explicitly
   take over with Ctrl+] t, including after the current view disconnects.
   Disconnection keeps human ownership with `disconnected: true`. Watching,

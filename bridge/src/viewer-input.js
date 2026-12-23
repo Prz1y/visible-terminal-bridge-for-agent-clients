@@ -1,3 +1,13 @@
+import { requireValue } from './errors.js';
+
+// Unset clients omit the option completely for older protocol 2 brokers.
+// A client can request stricter behavior, never loosen the broker default.
+export function autoTakeover(value = process.env.VTB_AUTO_TAKEOVER) {
+  requireValue(value === undefined || value === '1' || value === '0',
+    'INVALID_TAKEOVER', 'Set VTB_AUTO_TAKEOVER to 1 (default) or 0 (explicit takeover during an agent lease).');
+  return value !== '0';
+}
+
 // Parse only terminal-generated framing. Ordinary keys, including arrow
 // sequences and a standalone Escape, remain application input.
 const START = '\x1b[200~';
@@ -29,7 +39,7 @@ export function viewerInput({ keys, paste, mouse, warning }) {
         pending = pending.slice(length);
         if (end < 0) return;
         pending = pending.slice(END.length);
-        if (invalidated) warning('Private mode changed during paste. Nothing sent.');
+        if (invalidated) warning('Input mode changed during paste. Nothing sent.');
         else if (overflow) warning('Paste too large. Nothing sent.');
         else paste(pasted);
         pasted = null;

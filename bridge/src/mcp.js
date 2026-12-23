@@ -59,7 +59,7 @@ export async function runMcp(args = []) {
   const session = z.string().min(1).describe(values.compact ? 'Session UUID or name' :
     'Session ID or name returned by terminal_list or terminal_create');
   const named = method => {
-    const { preferDelta, ...shape } = contract[method].params.shape;
+    const { preferDelta, autoTakeover, ...shape } = contract[method].params.shape;
     return { ...shape, session };
   };
   register('terminal_info', {

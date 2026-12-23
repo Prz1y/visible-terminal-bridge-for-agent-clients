@@ -117,6 +117,16 @@ function attachedViewer(context, viewId) {
   return context.viewer;
 }
 
+// Check live ownership at the broker even if the viewer has a stale frame.
+// The explicit human-takeover action remains available under either policy.
+function implicitWriter(context, viewId) {
+  const view = attachedViewer(context, viewId);
+  view.session.expire();
+  requireValue(view.autoTakeover || view.session.control.owner !== 'agent',
+    'TAKEOVER_REQUIRED', 'Press Ctrl+] then t before typing. No input was sent.');
+  return view.session;
+}
+
 async function dispatch(context, method, params, brokerInstanceId) {
   if (stopping) throw new BridgeError('BROKER_STOPPING', 'The local bridge is stopping.');
   authorize(context, method, params, findView);
@@ -214,13 +224,13 @@ async function dispatch(context, method, params, brokerInstanceId) {
     case 'view-ready':
       return viewerReady(attachedViewer(context, params.viewId));
     case 'human-input': {
-      const { session } = attachedViewer(context, params.viewId);
+      const session = implicitWriter(context, params.viewId);
       await session.humanInput(params.text, principalId, params.viewId, context.abort.signal,
         () => revalidate(session), params.private);
       return { control: session.info().control };
     }
     case 'human-private': {
-      const { session } = attachedViewer(context, params.viewId);
+      const session = implicitWriter(context, params.viewId);
       return session.privacy(context, params.viewId, params.active, () => revalidate(session));
     }
     case 'human-takeover':

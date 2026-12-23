@@ -51,6 +51,8 @@ Use one-use references only for authorized launch, status or revocation.
 Keep credentials out of command arguments.
 
 Use --read-only to watch without input or shared resize permission.
+VTB_AUTO_TAKEOVER=0 requires Ctrl+] t during an agent lease only.
+The default (1) lets ordinary human input take over immediately.
 Ctrl+] g hands off the current input context, t takes control, d detaches.
 Ctrl+] c freezes for host selection/copy, u/j page up/down, l returns live.
 Ctrl+] p starts private input, P requests safe disclosure again.

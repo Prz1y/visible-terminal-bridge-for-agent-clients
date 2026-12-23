@@ -1,7 +1,8 @@
 import { BridgeError, requireValue } from './errors.js';
 import { styledLine } from './screen.js';
-import { viewerInput } from './viewer-input.js';
+import { autoTakeover, viewerInput } from './viewer-input.js';
 
+const TAKEOVER_HINT = 'Ctrl+] t first. Nothing sent.';
 const PREFIX = '\x1d'; // Ctrl+]
 const MOUSE_OFF = '\x1b[?9l\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l';
 const RESET_VIEW = MOUSE_OFF + '\x1b[0m\x1b[?1l\x1b[?66l\x1b[?2004l\x1b[?7h\x1b[?25h\x1b[?1049l';
@@ -31,16 +32,21 @@ function fit(text, columns) {
 }
 
 class TerminalView {
-  constructor(output, session, viewId, access, invalidateInput) {
+  constructor(output, session, viewId, access, invalidateInput, automatic) {
     this.output = output;
     this.identity = `S:${session.slice(0, 8)} V:${viewId.slice(0, 8)}`;
     this.viewId = viewId;
     this.access = access;
+    this.automatic = automatic;
     this.invalidateInput = invalidateInput;
     this.interactive = access.permissions.includes('human-input');
     this.rows = [];
     this.revision = -1;
     this.message = '';
+  }
+
+  get needsTakeover() {
+    return this.interactive && !this.automatic && this.control?.owner === 'agent';
   }
 
   get masked() {
@@ -57,7 +63,12 @@ class TerminalView {
     if (prior && control.generation < prior.generation) return;
     if (prior && control.generation === prior.generation && control.expiresAt === prior.expiresAt &&
         control.private === prior.private && control.viewId === prior.viewId) return;
+    const wasGuarded = this.needsTakeover;
     this.control = control;
+    if (prior && wasGuarded !== this.needsTakeover) {
+      // Drop partial escape sequences and any paste spanning a handoff.
+      this.invalidateInput();
+    }
     this.message = '';
     if (prior?.owner === 'agent' && control.owner === 'available' &&
         prior.expiresAt && Date.parse(prior.expiresAt) <= Date.now()) this.message = 'Agent lease expired';
@@ -133,15 +144,15 @@ class TerminalView {
       const history = !restricted && this.access.permissions.includes('history');
       const primary = hidden || (!this.interactive && !history && !this.copy) ? ['d', 'Detach'] : this.copy ? ['l', 'Live'] :
         !this.interactive ? ['u', 'History'] : this.control.private ? ['P', 'End private'] :
-        mine ? ['g', 'Hand off'] : ['t', 'Take over'];
+        mine ? ['g', 'Hand off'] : ['t', this.needsTakeover ? 'Take over first' : 'Take over'];
       if (this.prefix) {
         const menu = [primary];
         if (primary[0] !== 'd') {
           menu.push(['d', 'Detach']);
           if (!restricted && !this.copy) menu.push(['c', 'Copy']);
           if (history && (this.interactive || this.copy)) menu.push(['u', 'History']);
-          if (!restricted && this.interactive && this.access.permissions.includes('private-input')) menu.push(['p', 'Private']);
-          if (this.interactive && !this.copy) menu.push(['Ctrl+]', 'Literal']);
+          if (!restricted && !this.needsTakeover && this.interactive && this.access.permissions.includes('private-input')) menu.push(['p', 'Private']);
+          if (this.interactive && !this.needsTakeover && !this.copy) menu.push(['Ctrl+]', 'Literal']);
         }
         for (const item of menu) if (!hint(...item)) break;
       } else hint('Ctrl+] ' + primary[0], primary[1]);
@@ -265,6 +276,7 @@ export async function attachTerminal(client, session, viewId, { input = process.
     if (error.code === 'DISCONNECTED') return handleClose();
     if (['SESSION_EXITED', 'SESSION_LOST'].includes(error.code)) view.ended = error.code;
     const message = {
+      TAKEOVER_REQUIRED: TAKEOVER_HINT,
       PRIVATE_SESSION: 'Private session. Observation suspended.',
       PRIVATE_RESIDUE: 'Still private. Clear the program screen before disclosing.',
       HUMAN_CONTROL: 'Another person has control. Ctrl+] t to take over.',
@@ -297,6 +309,7 @@ export async function attachTerminal(client, session, viewId, { input = process.
   function send(text) {
     if (!text || finished || view.copy) return;
     if (!view.interactive) return view.show('Read only. Nothing sent.');
+    if (view.needsTakeover) return view.show(TAKEOVER_HINT);
     if (switchingPrivate) return view.show('Wait for private mode confirmation. Nothing sent.');
     if (privateRequested) return view.show('Private input unconfirmed. Ctrl+] p retry, P cancel.');
     request('human-input', { text, ...(view.control.private ? { private: true } : {}) });
@@ -325,6 +338,7 @@ export async function attachTerminal(client, session, viewId, { input = process.
       view.show('');
       if (character === 'd') return finish('Detached. The shared session remains available.');
       if ('cujl'.includes(character)) view.scroll(client, session, character).catch(reportError);
+      else if (view.needsTakeover && character !== 't') return view.show(TAKEOVER_HINT);
       else if (character === 'g' && view.control.private) view.show('End private mode before handoff.');
       else if (character === 'g') request('human-grant');
       else if (character === 't') request('human-takeover');
@@ -370,14 +384,16 @@ export async function attachTerminal(client, session, viewId, { input = process.
   client.on('event', handleEvent);
   client.once('closed', handleClose);
   try {
-    const { frame, viewId: registered } = await client.request('attach',
-      { session, viewId, viewerPid: process.pid, ...viewportSize(output) });
+    const guard = viewId === undefined && access.permissions.includes('human-input') && !autoTakeover();
+    const { frame, viewId: registered, autoTakeover: automatic = true } = await client.request('attach',
+      { session, viewId, viewerPid: process.pid, ...viewportSize(output), ...(guard && { autoTakeover: false }) });
+    requireValue(!guard || !automatic, 'TAKEOVER_UNCONFIRMED', 'The broker did not confirm explicit takeover.');
     viewId = registered;
     if (finished) return;
     input.setRawMode(true);
     input.setEncoding('utf8');
     output.write(START_VIEW);
-    view = new TerminalView(output, session, viewId, access, parser.invalidate);
+    view = new TerminalView(output, session, viewId, access, parser.invalidate, automatic);
     view.render(frame);
     if (frame.status === 'lost' || frame.status === 'exited') {
       handleEvent({ event: frame.status === 'lost' ? 'lost' : 'exit', info: frame, sessionId: session, viewId });

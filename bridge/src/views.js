@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { requireValue } from './errors.js';
 import { allowed, visibleView } from './access.js';
 import { validateSize } from './session.js';
+import { autoTakeover } from './viewer-input.js';
 import { launch, windowOperation } from './windows-terminal.js';
 
 // Records survive disconnect for inspection. Only connected peers participate
@@ -27,11 +28,11 @@ export function listViews(context, session) {
   return { viewerCount: views.filter(view => view.state === 'attached').length, views };
 }
 
-function record(context, session, kind, readOnly) {
+function record(context, session, kind, readOnly, automatic) {
   const active = [...records.values()].filter(view => view.session === session &&
     (view.state === 'opening' || view.state === 'attached'));
   requireValue(active.length < context.limits.activeViews, 'VIEW_LIMIT', 'Active view capacity reached for this session.');
-  const view = { viewId: randomUUID(), ownerId: context.access.principalId, session, kind, readOnly, state: 'opening',
+  const view = { viewId: randomUUID(), ownerId: context.access.principalId, session, kind, readOnly, autoTakeover: automatic, state: 'opening',
     retention: context.limits.retainedViews };
   records.set(view.viewId, view);
   view.timer = setTimeout(() => {
@@ -46,9 +47,17 @@ export function findView(viewId) {
   return view;
 }
 
+// Only the open/attach handshake needs the setting. Keep inventory and
+// unrelated clients' protocol 2 responses compatible.
+function openResult(view) {
+  const result = describe(view);
+  if (!view.autoTakeover) result.autoTakeover = false;
+  return result;
+}
+
 function settle(view) {
   clearTimeout(view.timer);
-  view.resolve?.(describe(view));
+  view.resolve?.(openResult(view));
   delete view.resolve;
   delete view.opening;
 }
@@ -59,7 +68,7 @@ function attached(view) {
   view.session.emit('state', 'attached', view);
 }
 
-export function openView(context, session, { tabOf, requestId = 'default', readOnly = false }) {
+export function openView(context, session, { tabOf, requestId = 'default', readOnly = false, autoTakeover: requested }) {
   session.ensureRunning();
   requireValue(typeof requestId === 'string' && requestId.length > 0 && requestId.length <= 128,
     'INVALID_REQUEST_ID', 'Use a nonempty request ID of at most 128 characters.');
@@ -67,14 +76,15 @@ export function openView(context, session, { tabOf, requestId = 'default', readO
   requireValue(!host || host.state === 'attached' && host.windowId,
     'INVALID_HOST', 'Target an attached bridge-launched window or tab.');
   const kind = host ? 'tab' : 'window';
+  const automatic = readOnly || (autoTakeover() && requested !== false);
   for (const view of records.values()) {
     if (view.session === session && visibleView(context, view) && view.kind === kind && view.requestId === requestId &&
-        view.readOnly === readOnly && (!host || host.windowId === view.windowId)) {
+        view.readOnly === readOnly && view.autoTakeover === automatic && (!host || host.windowId === view.windowId)) {
       if (view.state === 'opening') return view.opening;
-      if (view.state === 'attached') return describe(view);
+      if (view.state === 'attached') return openResult(view);
     }
   }
-  const view = record(context, session, kind, readOnly);
+  const view = record(context, session, kind, readOnly, automatic);
   view.requestId = requestId;
   view.windowId = host?.windowId || `vtb-${view.viewId}`;
   view.expectedHandle = host?.identity?.hwnd;
@@ -146,11 +156,15 @@ export async function focusView(viewId) {
   return { viewId, ...result };
 }
 
-export async function attachViewer(context, session, { viewId, viewerPid, cols, rows }) {
+export async function attachViewer(context, session, { viewId, viewerPid, cols, rows, autoTakeover: requested }) {
   requireValue(!context.viewer, 'ALREADY_ATTACHED', 'This viewer is already attached.');
   validateSize(cols, rows);
   const readOnly = !allowed(context, 'human-input');
-  const view = viewId === undefined ? record(context, session, 'manual', readOnly) : findView(viewId);
+  // A Windows Terminal process may start with a fresh environment. Its
+  // authenticated pending view carries the policy selected at open time.
+  const view = viewId === undefined
+    ? record(context, session, 'manual', readOnly, readOnly || (autoTakeover() && requested !== false))
+    : findView(viewId);
   requireValue(view.session === session && view.state === 'opening' && !view.context,
     'INVALID_VIEW', 'The view launch is stale, already bound or for a different session.');
   requireValue(view.readOnly === readOnly && (!viewId || !readOnly || context.access.role === 'observer'),
@@ -176,7 +190,8 @@ export async function attachViewer(context, session, { viewId, viewerPid, cols, 
     session.requireDisclosure(context, view.viewId);
     // Older manual attach clients have no rendering acknowledgement.
     if (viewerPid === undefined && !viewId) attached(view);
-    return { frame, primary: primary(session) === view, viewId: view.viewId };
+    return { frame, primary: primary(session) === view, viewId: view.viewId,
+      ...(!view.autoTakeover && { autoTakeover: false }) };
   } catch (error) {
     if (context.viewer === view) detachViewer(context);
     throw error;

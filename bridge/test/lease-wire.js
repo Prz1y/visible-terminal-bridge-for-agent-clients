@@ -65,6 +65,14 @@ await isolated(async ({ peer, hello, info }) => {
     const { viewId } = await client.call('attach', { session, cols: 100, rows: 30 });
     return { viewId };
   };
+  // A native guard also applies to a stale or independently implemented viewer.
+  const guarded = await login('human');
+  const { viewId, autoTakeover } = await guarded.call('attach', { session, cols: 100, rows: 30, autoTakeover: false });
+  assert.equal(autoTakeover, false);
+  await guarded.denied('TAKEOVER_REQUIRED', 'human-input', { viewId, text: 'X' });
+  await guarded.denied('TAKEOVER_REQUIRED', 'human-private', { viewId, active: true });
+  assert.equal((await fresh.call('snapshot', { session })).control.generation, generation);
+  await guarded.call('detach', { viewId });
   const left = await view(person), right = await view(another);
   assert.equal((await fresh.call('snapshot', { session })).control.generation, generation);
   await person.call('human-input', { ...left, text: 'D' });
@@ -94,4 +102,40 @@ await isolated(async ({ peer, hello, info }) => {
   assert.notEqual(reacquired.lease, next.lease);
   await fresh.call('release', { session, lease: reacquired.lease });
   console.log('PASS actual expiry, stale generation, reacquire and release');
+
+  const manual = await guarded.call('attach', { session, cols: 100, rows: 30, autoTakeover: false });
+  const key = { viewId: manual.viewId };
+  await guarded.call('human-input', { ...key, text: 'G' });
+  assert.equal((await seen('COUNT_7_G')).control.owner, 'human');
+  await guarded.call('human-grant', key);
+  const writer = await fresh.call('acquire', owner);
+  await seen('COUNT_7_G');
+  await guarded.denied('TAKEOVER_REQUIRED', 'human-input', { ...key, text: 'X' });
+  await fresh.call('input', { session, lease: writer.lease, text: 'H' });
+  assert.equal((await seen('COUNT_8_H')).control.generation, writer.control.generation);
+  await guarded.call('human-takeover', key);
+  await fresh.denied('LEASE_REVOKED', 'input', { session, lease: writer.lease, text: 'X' });
+  await guarded.call('human-input', { ...key, text: 'I' });
+  await seen('COUNT_9_I');
+  await guarded.call('human-grant', key);
+  assert.equal((await fresh.call('snapshot', { session })).control.owner, 'available');
+  console.log('PASS idle first key, guarded agent lease, explicit takeover and no deferred bytes');
 });
+
+// A broker-wide opt-out protects even a manual client with no preference.
+await isolated(async ({ peer, hello }) => {
+  const agent = await peer();
+  await agent.call('hello', hello);
+  const { id: session } = await agent.call('create', { program: process.execPath, args: ['-e', program], cwd });
+  assert.ok((await agent.call('wait', { session, text: 'COUNTER_READY' })).matched);
+  const human = await peer();
+  await human.call('hello', { ...hello, role: 'human' });
+  const { viewId, autoTakeover } = await human.call('attach', { session, cols: 100, rows: 30 });
+  assert.equal(autoTakeover, false);
+  await agent.call('acquire', { session, agent: 'guard-check', ttlMs: 1000 });
+  await human.denied('TAKEOVER_REQUIRED', 'human-input', { viewId, text: 'X' });
+  await delay(1100);
+  await human.call('human-input', { viewId, text: 'Y' });
+  assert.ok((await agent.call('wait', { session, text: 'COUNT_1_Y' })).matched);
+  console.log('PASS broker opt-out with unconfigured viewer and ordinary input after lease expiry');
+}, { VTB_AUTO_TAKEOVER: '0' });

@@ -4,7 +4,7 @@
 
 Share a single real, user-visible terminal session between a human operator and multiple agent clients (such as Codex, Google Antigravity, and other CLI / MCP clients), with persistent SSH sessions, live viewing, instant manual takeover, and lossless handoff.
 
-> **Candidate `0.3.0-rc.2`** uses protocol 2. Windows 11 is the local acceptance platform. Linux and macOS require independent native validation. Check [the broker upgrade procedure](bridge/BROKER.md) before switching versions.
+> **Candidate `0.3.0-rc.3`** uses protocol 2. Windows 11 is the local acceptance platform. Linux and macOS require independent native validation. Check [the broker upgrade procedure](bridge/BROKER.md) before switching versions.
 
 - [Agent workflow](bridge/CLIENTS.md) · [SSH relay](bridge/REMOTE.md) · [Installation and conformance](bridge/RELEASE.md)
 
@@ -363,6 +363,8 @@ Notes:
 ### 6.1 Bottom Status Bar and Window Title
 
 The bottom row shows the current owner and one relevant shortcut. Blue `AGENT codex` or `AGENT antigravity` includes the actual agent name. Green `YOU` marks this writer and `HUMAN` marks another human view. Yellow `AVAILABLE` means an agent may acquire a lease. Read-only and private views are marked separately. Short session and view IDs remain in the title.
+
+Human input takes over by default. To require `Ctrl+] t` only during an agent lease, set `VTB_AUTO_TAKEOVER=0` for the client opening the view. Keys, paste and wheel events are then discarded while the agent owns input. An idle terminal still accepts the first key. See [configuration and scope](bridge/VIEWER.md#automatic-takeover).
 
 Press `Ctrl+]` to see more keys. Use `t` to take over or `g` to hand off the current input without pressing Enter. The agent must acquire a fresh lease.
 

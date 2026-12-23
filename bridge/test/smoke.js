@@ -56,11 +56,11 @@ async function waitText(session, text) {
   return result.snapshot;
 }
 
-async function mcpStart(write) {
+async function mcpStart(write, settings = {}) {
   const client = new Client({ name: 'bridge-smoke-client', version: '1.0.0' });
   await client.connect(new StdioClientTransport({
     command: process.execPath, args: [cliPath, 'mcp', ...(write ? ['--allow-write'] : []), '--agent', 'smoke-mcp'],
-    cwd: directory, env, stderr: 'pipe',
+    cwd: directory, env: { ...env, ...settings }, stderr: 'pipe',
   }));
   return client;
 }
@@ -142,6 +142,21 @@ async function exerciseWindows(first, second, lease, witness, hello) {
   const [a, retry] = await launches;
   assert.equal(a.state, 'attached');
   assert.equal(a.viewId, retry.viewId);
+  const explicit = await mcpStart(true, { VTB_AUTO_TAKEOVER: '0' });
+  try {
+    const guarded = await explicit.callTool({ name: 'terminal_attach', arguments: { session } });
+    assert.ok(!guarded.isError);
+    const view = JSON.parse(guarded.content[0].text);
+    assert.equal(view.state, 'attached');
+    assert.equal(view.autoTakeover, false);
+    assert.notEqual(view.viewId, a.viewId);
+    const again = await exec(process.execPath, [cliPath, 'open', session], {
+      cwd: directory, env: { ...env, VTB_AUTO_TAKEOVER: '0' }, windowsHide: true, timeout: 20000,
+    });
+    assert.equal(JSON.parse(again.stdout).viewId, view.viewId);
+    assert.equal((await cli('close-view', view.viewId)).state, 'disconnected');
+    console.log('PASS MCP and CLI reuse a guarded WT view separately from the default view');
+  } finally { await explicit.close(); }
   const b = await mcpCall('terminal_attach', { session: secondSession });
   assert.equal(b.state, 'attached');
   assert.notEqual(a.windowId, b.windowId);
