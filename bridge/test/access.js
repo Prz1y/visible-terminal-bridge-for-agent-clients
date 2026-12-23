@@ -152,10 +152,13 @@ await isolated(async ({ file, env, cli, info, registration, peer, hello }) => {
   assert.ok(!human.primary);
   await person.denied('FORBIDDEN', 'resize', { viewId: human.viewId, cols: 50, rows: 18 });
   await person.call('human-input', { viewId: human.viewId, text: '\t' });
+  const closer = await login(await issue('agent', ['close-view', 'close-others'], [session], [human.viewId]));
+  await closer.denied('HUMAN_CONTROL', 'close-view', { viewId: human.viewId });
   assert.ok((await reader.call('wait', { session, text: 'BRIDGE_TUI_TAB' })).matched);
   assert.equal((await reader.call('snapshot', { session })).control.principalId, person.principalId);
   await left.denied('LEASE_REVOKED', 'input', { session, lease, text: 'x' });
   await person.call('human-grant', { viewId: human.viewId });
+  assert.equal((await closer.call('close-view', { viewId: human.viewId })).state, 'disconnected');
   console.log('PASS hidden views, tab targets, close-others, passive sizing and real human input');
 
   const envA = delegated(a.principalId);

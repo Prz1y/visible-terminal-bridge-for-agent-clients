@@ -13,6 +13,8 @@ export function autoTakeover(value = process.env.VTB_AUTO_TAKEOVER) {
 const START = '\x1b[200~';
 const END = '\x1b[201~';
 const MAX_PASTE = 1024 * 1024;
+const partialSequence = /^\x1b(?:\[|O)[\x20-\x3f]{0,64}$/;
+const fullSequence = /^\x1b(?:\[|O)[\x20-\x3f]{0,64}[\x40-\x7e]/;
 const focusOrReport = /^\x1b\[(?:[IO]|\??\d+;\d+R|[?>][\d;]*c|0n)$/;
 // Modified F3 shares the CPR suffix. The viewer never queries the host's
 // cursor, so preserve the key when those encodings are indistinguishable.
@@ -20,10 +22,16 @@ const modifiedF3 = /^\x1b\[1;[2-8]R$/;
 
 export function viewerInput({ keys, paste, mouse, warning }) {
   let pending = '';
+  let discarded = 0;
   let pasted = null;
   let overflow = false;
   let invalidated = false;
   let escapeTimer;
+
+  function consume(length) {
+    pending = pending.slice(length);
+    discarded = Math.max(0, discarded - length);
+  }
 
   function write(data) {
     clearTimeout(escapeTimer);
@@ -36,36 +44,45 @@ export function viewerInput({ keys, paste, mouse, warning }) {
         const length = end < 0 ? Math.max(0, pending.length - END.length + 1) : end;
         if (pasted.length + length > MAX_PASTE) overflow = true;
         if (!overflow && !invalidated) pasted += pending.slice(0, length);
-        pending = pending.slice(length);
+        consume(length);
         if (end < 0) return;
-        pending = pending.slice(END.length);
-        if (invalidated) warning('Input mode changed during paste. Nothing sent.');
-        else if (overflow) warning('Paste too large. Nothing sent.');
-        else paste(pasted);
+        consume(END.length);
+        const value = pasted;
+        const notice = invalidated ? 'Input mode changed during paste. Nothing sent.' :
+          overflow ? 'Paste too large. Nothing sent.' : '';
         pasted = null;
         overflow = false;
         invalidated = false;
+        if (notice) warning(notice);
+        else paste(value);
         continue;
       }
       const esc = pending.indexOf('\x1b');
       if (esc !== 0) {
         const length = esc < 0 ? pending.length : esc;
-        keys(pending.slice(0, length));
-        pending = pending.slice(length);
+        const text = pending.slice(Math.min(discarded, length), length);
+        consume(length);
+        if (text) keys(text);
         continue;
       }
-      if (pending === '\x1b' || /^\x1b\[[\x20-\x3f]{0,64}$/.test(pending)) {
+      // Only a bare Escape is a complete ordinary key. Hold a partial CSI
+      // or SS3 until completion, even across slow or fragmented input reads.
+      if (pending === '\x1b') {
         escapeTimer = setTimeout(() => {
-          const remaining = pending;
-          pending = '';
-          keys(remaining);
+          const skip = discarded > 0;
+          consume(1);
+          if (!skip) keys('\x1b');
         }, 30);
         return;
       }
-      const sequence = /^\x1b\[[\x20-\x3f]{0,64}[\x40-\x7e]/.exec(pending)?.[0] ?? '\x1b';
-      pending = pending.slice(sequence.length);
-      if (sequence === START) pasted = '';
-      else if (sequence !== END && (!focusOrReport.test(sequence) || modifiedF3.test(sequence))) {
+      if (partialSequence.test(pending)) return;
+      const sequence = fullSequence.exec(pending)?.[0] ?? '\x1b';
+      const skip = discarded > 0;
+      consume(sequence.length);
+      if (sequence === START) {
+        pasted = '';
+        invalidated = skip;
+      } else if (!skip && sequence !== END && (!focusOrReport.test(sequence) || modifiedF3.test(sequence))) {
         const event = /^\x1b\[<(\d+);(\d+);(\d+)[Mm]$/.exec(sequence);
         if (event) mouse(sequence, Number(event[1]), Number(event[2]), Number(event[3]));
         else keys(sequence);
@@ -74,15 +91,17 @@ export function viewerInput({ keys, paste, mouse, warning }) {
   }
   function invalidate() {
     clearTimeout(escapeTimer);
-    if (pasted === null) pending = '';
-    else {
+    if (pasted !== null) {
       // Consume the rest as data. A late terminator must not turn an
       // interrupted private paste into ordinary keys or prefix commands.
       pasted = '';
       while (pending && !END.startsWith(pending)) pending = pending.slice(1);
       invalidated = true;
     }
+    // Retain enough framing to consume any delayed continuation of an
+    // interrupted control sequence, without sending its buffered bytes.
+    discarded = pending.length;
   }
 
-  return { write, invalidate, dispose() { clearTimeout(escapeTimer); pending = ''; pasted = null; } };
+  return { write, invalidate, dispose() { clearTimeout(escapeTimer); pending = ''; discarded = 0; pasted = null; } };
 }

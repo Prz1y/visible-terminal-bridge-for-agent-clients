@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
+import fs from 'node:fs/promises';
+import { setTimeout as delay } from 'node:timers/promises';
 import Ajv from 'ajv/dist/2020.js';
 import { cwd, exec, isolated } from './wire.js';
 
@@ -21,7 +23,8 @@ await isolated(async ({ cli, info, registration, peer, hello }) => {
   await c.denied('CAPABILITY_UNAVAILABLE', 'hello', { ...hello, requireCapabilities: ['missing'] });
   await c.denied('INVALID_PARAMS', 'hello', { ...hello, requireCapabilities: Array(65).fill('list') });
   await c.denied('AUTHENTICATION_FAILED', 'ping');
-  const params = { ...hello, minProtocol: 1, maxProtocol: 3, requireCapabilities: ['snapshot', 'list'] };
+  const params = { ...hello, minProtocol: 1, maxProtocol: 3, requireCapabilities:
+    ['snapshot', 'list', 'list.details', 'logs.details', 'input.handoff', 'create.once', 'wait.fresh'] };
   const guard = { brokerInstanceId: registration.brokerInstanceId };
   await c.denied('STALE_INSTANCE', 'hello', params, { brokerInstanceId: randomUUID() });
   conforms('request.hello', { id: 8, method: 'hello', params, ...guard });
@@ -34,7 +37,9 @@ await isolated(async ({ cli, info, registration, peer, hello }) => {
   await c.denied('ALREADY_AUTHENTICATED', 'hello', hello);
   const discovery = await c.request('info');
   conforms('success.info', discovery);
-  assert.deepEqual(discovery.result.capabilities.methods, reply.result.capabilities);
+  assert.deepEqual(discovery.result.capabilities.methods, reply.result.capabilities.filter(name => !name.includes('.')));
+  assert.equal(info.transport, 'local');
+  assert.deepEqual(info.capabilities.features, reply.result.capabilities.filter(name => name.includes('.')));
   const ping = await c.request('ping', {}, guard);
   conforms('success.ping', ping);
   assert.equal(ping.result.pid, registration.pid);
@@ -50,6 +55,11 @@ await isolated(async ({ cli, info, registration, peer, hello }) => {
   const list = await c.request('list');
   conforms('success.list', list);
   assert.equal(list.result[0].id, session);
+  assert.ok(!('captureOutput' in list.result[0]) && !('recoveryMs' in list.result[0]));
+  const details = await c.request('list', { details: true });
+  conforms('success.list', details);
+  assert.equal(details.result[0].captureOutput, false);
+  assert.equal(details.result[0].recoveryMs, 0);
   const screen = await c.request('snapshot', { session });
   conforms('success.snapshot', screen);
   assert.equal(screen.result.pid, pid);
@@ -133,3 +143,111 @@ await isolated(async ({ cli, info, registration, peer, hello }) => {
   }
   console.log('PASS guarded hello and ping, opt-in lifecycle order, instance and view identity');
 });
+
+await isolated(async ({ peer, hello, file }) => {
+  const admin = await peer();
+  await admin.call('hello', { ...hello, role: 'control' });
+  const credential = async principalId => JSON.parse(await fs.readFile(file('client-' + principalId + '.json'), 'utf8'));
+  const grant = async displayName => {
+    const { principalId } = await admin.call('grant', { displayName, role: 'agent',
+      permissions: ['create', 'read', 'forget'], sessions: [], views: [] });
+    return credential(principalId);
+  };
+  const login = async credentials => {
+    const client = await peer();
+    await client.call('hello', { ...hello, ...credentials });
+    return client;
+  };
+  // A ping behind create proves the broker received the submission even if
+  // the caller disconnects without using its creation result.
+  async function submitWithoutResult(client, request) {
+    client.socket.write(JSON.stringify({ id: 1001, method: 'create', params: request }) + '\n' +
+      JSON.stringify({ id: 1002, method: 'ping', params: {} }) + '\n');
+    let reply = await client.receive();
+    if (reply.id === 1001) {
+      assert.ok(reply.result, reply.error?.code);
+      reply = await client.receive();
+    }
+    assert.equal(reply.id, 1002);
+    assert.ok(reply.result.running);
+  }
+  async function findCreated(name) {
+    for (let i = 0; i < 200; ++i) {
+      const sessions = (await admin.call('list')).filter(session => session.name === name);
+      assert.ok(sessions.length <= 1);
+      if (sessions.length) return sessions[0];
+      await delay(25);
+    }
+    assert.fail('The submitted PTY was not registered.');
+  }
+  const credentials = await grant('creator');
+  const a = await login(credentials);
+  const a2 = await login(credentials);
+  const b = await login(await grant('other creator'));
+  const request = { program: process.execPath, args: ['test/tui-fixture.js'], operationId: 'a' + randomUUID().slice(1) };
+  const [first, duplicate] = await Promise.all([a.call('create', request),
+    a2.call('create', { operationId: request.operationId, args: request.args, program: request.program })]);
+  assert.equal(first.id, duplicate.id);
+  assert.equal(first.pid, duplicate.pid);
+  assert.equal((await a.call('create', { ...request, operationId: request.operationId.toUpperCase() })).id, first.id);
+  assert.equal((await admin.call('list', { status: 'active' })).length, 1);
+  await a.denied('OPERATION_CONFLICT', 'create', { ...request, cols: 99 });
+  await a.denied('SESSION_LIMIT', 'create', { ...request, operationId: randomUUID() });
+  await admin.call('close', { session: first.id });
+
+  // The same operation UUID under a different principal is independent.
+  const independent = await b.call('create', request);
+  assert.notEqual(independent.id, first.id);
+  assert.equal((await a.call('create', request)).id, first.id);
+  assert.deepEqual((await a.call('list')).map(session => session.id), [first.id]);
+  assert.deepEqual((await b.call('list')).map(session => session.id), [independent.id]);
+  await admin.call('close', { session: independent.id });
+  await a.denied('SESSION_NOT_FOUND', 'create', request); // Retention evicted it.
+  await b.call('forget', { session: independent.id });
+  await b.denied('SESSION_NOT_FOUND', 'create', request);
+  await b.denied('OPERATION_CONFLICT', 'create', { ...request, rows: 31 });
+  assert.deepEqual(await admin.call('list'), []);
+  console.log('PASS create deduplication, conflicting parameters, active capacity, principal scope and forgotten/evicted receipts');
+
+  const lost = { ...request, name: 'lost-create-reply', operationId: randomUUID() };
+  await a.denied('INVALID_NAME', 'create', { ...lost, name: randomUUID() });
+  await submitWithoutResult(a, lost);
+  a.socket.destroy();
+  const retry = await login(credentials);
+  const created = await retry.call('create', lost);
+  assert.equal(created.id, (await findCreated(lost.name)).id);
+  assert.deepEqual((await retry.call('list')).map(session => session.id), [created.id]);
+  await admin.call('rotate', { principalId: credentials.principalId });
+  const rotated = await login(await credential(credentials.principalId));
+  assert.equal((await rotated.call('create', lost)).id, created.id);
+  await admin.call('close', { session: created.id });
+  console.log('PASS lost create reply, corrected prevalidation, reconnect and rotated credential');
+
+  const racing = await grant('rotating creator');
+  const original = await login(racing);
+  const racingRequest = { ...request, name: 'rotating-create', operationId: randomUUID() };
+  await submitWithoutResult(original, racingRequest);
+  const scope = await admin.call('rotate', { principalId: racing.principalId });
+  const racingSession = await findCreated(racingRequest.name);
+  const fresh = await login(await credential(racing.principalId));
+  assert.deepEqual((await fresh.call('list')).map(session => session.id), scope.sessions);
+  if (scope.sessions.includes(racingSession.id)) {
+    assert.equal((await fresh.call('create', racingRequest)).id, racingSession.id);
+    console.log('PASS create completed before rotation, existing access preserved');
+  } else {
+    await fresh.denied('FORBIDDEN', 'create', racingRequest);
+    console.log('PASS rotation during create withheld new scoped access');
+  }
+  await admin.call('close', { session: racingSession.id });
+
+  const revoking = await grant('revoked creator');
+  const revoked = await login(revoking);
+  const revokedRequest = { ...request, name: 'revoked-create', operationId: randomUUID() };
+  await submitWithoutResult(revoked, revokedRequest);
+  await admin.call('revoke', { principalId: revoking.principalId });
+  const revokedSession = await findCreated(revokedRequest.name);
+  const invalid = await peer();
+  await invalid.denied('AUTHENTICATION_FAILED', 'hello', { ...hello, ...revoking });
+  await admin.call('close', { session: revokedSession.id });
+  console.log('PASS submitted create remains registered after credential revocation');
+}, { VTB_MAX_SESSIONS: '1', VTB_RETAIN_SESSIONS: '1' });

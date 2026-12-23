@@ -108,7 +108,8 @@ export function childEnvironment({ envRefs = {}, wsl = false, operationId }, pri
     names.add(key);
     const secret = lookup(ref);
     requireValue(secret?.state === 'available' && secret.principalId === principalId && !resolved.has(ref) &&
-      (!secret.name || secret.name === name) && (!secret.operationId || secret.operationId === operationId),
+      (!secret.name || secret.name === name) &&
+      (!secret.operationId || secret.operationId.toLowerCase() === operationId?.toLowerCase()),
     'INVALID_SECRET_REF', invalid);
     resolved.set(ref, secret);
     if (windows) {

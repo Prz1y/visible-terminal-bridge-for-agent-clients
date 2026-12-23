@@ -37,10 +37,14 @@ await isolated(async ({ peer, hello, info }) => {
   const { lease, control } = await first.call('acquire', owner);
   await second.denied('AGENT_CONTROL', 'acquire', owner);
   const generation = control.generation;
-  const operationId = randomUUID();
+  const operationId = 'a' + randomUUID().slice(1);
   const request = { session, lease, generation, operationId, text: 'A' };
   const receipts = await Promise.all([first.call('input', request), second.call('input', request)]);
   assert.deepEqual(receipts[0], receipts[1]);
+  const reformatted = { ...request, operationId: operationId.toUpperCase() };
+  assert.ok((await second.call('input', reformatted)).submitted);
+  assert.equal((await second.call('operation-status', { session, operationId: reformatted.operationId })).state, 'submitted');
+  await first.denied('OPERATION_CONFLICT', 'input', { ...reformatted, text: 'D' });
   await seen('COUNT_1_A');
   await first.denied('OPERATION_CONFLICT', 'input', { ...request, text: 'B' });
   await first.denied('STALE_INSTANCE', 'input', { ...request, operationId: randomUUID() }, { brokerInstanceId: randomUUID() });
@@ -57,11 +61,28 @@ await isolated(async ({ peer, hello, info }) => {
   }
   assert.equal(status.state, 'submitted');
   await fresh.call('input', dropped);
-  await fresh.call('input', { ...request, operationId: randomUUID(), text: 'C' });
+  const beforeC = await fresh.call('snapshot', { session });
+  const unrelated = await fresh.call('input', { ...request, operationId: randomUUID(), text: 'C',
+    observe: { text: 'COUNT_2_B', timeoutMs: 250 } });
+  assert.equal(unrelated.reason, 'timeout');
   await seen('COUNT_3_C');
+  assert.equal((await fresh.call('wait', { session, afterRevision: beforeC.revision,
+    text: 'COUNT_2_B', timeoutMs: 100 })).reason, 'timeout');
+  assert.ok((await fresh.call('wait', { session, afterRevision: beforeC.revision,
+    text: 'COUNT_3_C', timeoutMs: 100 })).matched);
   console.log('PASS concurrent retry, lost reply, conflicting content and stale instance, exactly A B C');
 
   const person = await login('human'), another = await login('human');
+  const opening = await login('human');
+  const pendingView = await opening.call('attach', { session, viewerPid: process.pid, cols: 100, rows: 30 });
+  const target = { viewId: pendingView.viewId };
+  for (const [action, params] of [['human-input', { text: 'X' }], ['human-takeover', {}],
+    ['human-private', { active: true }], ['human-grant', {}], ['resize', { cols: 44, rows: 14 }]]) {
+    await opening.denied('VIEW_NOT_READY', action, { ...target, ...params });
+  }
+  assert.equal((await fresh.call('snapshot', { session })).control.generation, generation);
+  await opening.call('detach', target);
+  console.log('PASS an unfinished viewer handshake cannot revoke a lease or submit input');
   const view = async client => {
     const { viewId } = await client.call('attach', { session, cols: 100, rows: 30 });
     return { viewId };
@@ -147,6 +168,14 @@ await isolated(async ({ peer, hello, info }) => {
   await reconnected.call('input', pending);
   const current = await seen('COUNT_10_J');
   assert.ok(!JSON.stringify([current, contenders[1 - winner], acquired.control]).includes(mine.conversationId));
+  await reconnected.call('release', proof);
+  const successor = await second.call('acquire', { ...owner, ...other });
+  const cmd = { ...other, lease: successor.lease, text: 'K' };
+  await reconnected.call('snapshot', mine);
+  await second.denied('SCREEN_REQUIRED', 'input', cmd);
+  await second.call('snapshot', other);
+  await second.call('input', cmd);
+  await seen('COUNT_11_K');
   await guarded.call('human-takeover', key);
   await reconnected.denied('LEASE_REVOKED', 'input', pending);
   console.log('PASS one winner per grant, reconnect, scoped handoff reads and close, human priority');

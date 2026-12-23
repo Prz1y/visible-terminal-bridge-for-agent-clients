@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { requireValue } from './errors.js';
+import { BridgeError, requireValue } from './errors.js';
 import { allowed, visibleView } from './access.js';
 import { validateSize } from './session.js';
 import { autoTakeover } from './viewer-input.js';
@@ -57,6 +57,8 @@ function openResult(view) {
 
 function settle(view) {
   clearTimeout(view.timer);
+  delete view.awaitingReady;
+  delete view.identifying;
   view.resolve?.(openResult(view));
   delete view.resolve;
   delete view.opening;
@@ -109,6 +111,7 @@ function disconnect(view, reason) {
     if (reason) context.notify(view, 'detach');
     for (const [event, listener] of Object.entries(listeners)) session.off(event, listener);
     connected.delete(view);
+    view.cancelAttach?.();
     delete view.context;
     delete view.listeners;
   }
@@ -181,27 +184,39 @@ export async function attachViewer(context, session, { viewId, viewerPid, cols, 
   context.viewer = view;
   connected.add(view);
   try {
-    session.authorizeViewer(context, view.viewId);
-    if (primary(session) === view && session.status === 'running') await session.resize(cols, rows);
+    const disclose = session.authorizeViewer(context, view.viewId);
+    const canceled = new Promise((_, reject) => {
+      view.cancelAttach = () => reject(new BridgeError('DISCONNECTED', 'The viewer disconnected during attachment.'));
+    });
+    async function initialFrame() {
+      if (primary(session) === view && session.status === 'running') await session.resize(cols, rows);
+      requireValue(context.viewer === view, 'DISCONNECTED', 'The viewer disconnected.');
+      return session.currentFrame();
+    }
+    // Closing or timing out a view releases the attach request immediately.
+    // Work already serialized on the session may still complete afterward.
+    const initial = await Promise.race([initialFrame(), canceled]);
     requireValue(context.viewer === view, 'DISCONNECTED', 'The viewer disconnected.');
+    const frame = disclose(initial);
     for (const [event, listener] of Object.entries(listeners)) session.on(event, listener);
-    const frame = await session.currentFrame();
-    requireValue(context.viewer === view, 'DISCONNECTED', 'The viewer disconnected.');
-    session.requireDisclosure(context, view.viewId);
+    view.awaitingReady = true;
     // Older manual attach clients have no rendering acknowledgement.
     if (viewerPid === undefined && !viewId) attached(view);
     return { frame, primary: primary(session) === view, viewId: view.viewId,
       ...(!view.autoTakeover && { autoTakeover: false }) };
   } catch (error) {
-    if (context.viewer === view) detachViewer(context);
+    if (context.viewer === view) disconnect(view, error instanceof BridgeError ? error.code : 'ATTACH_FAILED');
     throw error;
+  } finally {
+    delete view.cancelAttach;
   }
 }
 
 export async function viewerReady(view) {
   requireValue(view.state === 'opening', 'ALREADY_ATTACHED', 'This view is already attached.');
+  requireValue(view.awaitingReady, 'VIEW_NOT_READY', 'The initial frame is still being prepared.');
   if (view.windowId) {
-    const identity = await windowOperation(view);
+    const identity = await (view.identifying ??= windowOperation(view));
     if (view.state !== 'opening') return describe(view);
     if (identity.hwnd) view.identity = identity;
     if (identity.hwnd && view.expectedHandle && identity.hwnd !== view.expectedHandle) {

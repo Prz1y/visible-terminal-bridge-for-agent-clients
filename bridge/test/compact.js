@@ -84,11 +84,13 @@ function sameScreen(full, small, base) {
 const terminal = new TerminalSession({ name: 'compact', program: 'fixture', cols: 30, rows: 8 });
 try {
   terminal.enqueueOutput('\x1b[?25l\x1b[?2004h\x1b[1;4;38;2;10;20;30;48;5;44m界Ae\u0301\x1b[0m' +
-    '\x1b[14G  z  \r\n\x1b[7m   \x1b[0m\r\n' + 'ab'.repeat(19));
+    '\x1b[14G  z  \r\n\x1b[7m   \x1b[0m\r\n' + 'ab'.repeat(19) + '\x1b[5;3H\u0301\x1b[6;1H\u0301X');
   const first = await terminal.snapshot({ structured: true });
   const small = compactResult('snapshot', first);
   sameScreen(first, small);
   assert.ok(first.grid.some(row => row.wrapped));
+  assert.equal(first.lines[4], '  \u0301');
+  assert.equal(first.lines[5], '\u0301X');
   assert.ok(first.grid[0].runs.some(run => run.cells.includes('e\u0301')));
   terminal.enqueueOutput('\x1b[H\x1b[31m界\x1b[0m');
   const next = await terminal.snapshot({ structured: true, since: first.revision });

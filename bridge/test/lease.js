@@ -12,6 +12,25 @@ function gate() {
   return { release, waiting };
 }
 
+test('exit before PID acknowledgement still drains the last frame and emits one end', async t => {
+  for (const exit of [null, { exitCode: 23 }]) {
+    const session = new TerminalSession({ program: 'short-lived' });
+    t.after(() => session.dispose());
+    let ends = 0;
+    session.on('end', () => ends++);
+    await session.start({}, (_, data, finish) => {
+      data('last frame');
+      finish(exit);
+      return { started: Promise.resolve(101) };
+    });
+    const snapshot = await session.snapshot();
+    assert.equal(snapshot.status, exit ? 'exited' : 'lost');
+    assert.deepEqual(snapshot.exit, exit);
+    assert.equal(snapshot.lines[0], 'last frame');
+    assert.equal(ends, 1);
+  }
+});
+
 function fixture(t) {
   const principal = randomUUID(), person = randomUUID(), view = randomUUID();
   const session = new TerminalSession({ program: 'test' });
@@ -54,6 +73,7 @@ test('one grant can serve independent conversations without sharing leases or re
   const held = conversationId => session.acquire('agent', principal, undefined, conversationId);
   session.release(action.lease, principal);
   const { lease, control } = held(first);
+  session.observed(principal, (await session.snapshot()).control, first);
   const request = { lease, generation: control.generation, conversationId: first, operationId, text: 'one' };
   for (const conversationId of [undefined, first, second]) {
     assert.throws(() => held(conversationId), { code: 'AGENT_CONTROL' });
@@ -76,12 +96,34 @@ test('one grant can serve independent conversations without sharing leases or re
   const next = held(second);
   assert.notEqual(next.lease, lease);
   const otherId = randomUUID();
+  const inherited = { lease: next.lease, generation: next.control.generation, conversationId: second, text: 'blind' };
+  await assert.rejects(agent(inherited), { code: 'SCREEN_REQUIRED' });
+  session.observed(principal, next.control, first);
+  await assert.rejects(agent(inherited), { code: 'SCREEN_REQUIRED' });
+  session.observed(principal, (await session.snapshot()).control, second);
   await agent({ lease: next.lease, generation: next.control.generation, conversationId: second, operationId: otherId, text: 'two' });
   assert.equal(session.input.status(principal, otherId, first).state, 'unknown');
   assert.deepEqual(await agent(request), receipt);
   assert.deepEqual(received, ['one', 'two']);
   const published = JSON.stringify([decisions, session.info(), receipt]);
   for (const value of [first, second, lease, next.lease]) assert.ok(!published.includes(value));
+});
+
+test('release, expiry and revocation cannot pass unfinished input to a blind writer', async t => {
+  for (const reason of ['release', 'expire', 'revoke']) {
+    const { session, principal, action, agent, received } = fixture(t);
+    await agent({ text: 'unfinished' });
+    if (reason === 'release') session.release(action.lease, principal);
+    if (reason === 'expire') { session.deadline = 0; session.expire(); }
+    if (reason === 'revoke') session.revoke(principal, 'ROTATED');
+    const next = session.acquire('agent', principal);
+    const request = { lease: next.lease, generation: next.control.generation, keys: ['enter'], text: undefined };
+    await assert.rejects(agent(request), { code: 'SCREEN_REQUIRED' });
+    assert.deepEqual(received, ['unfinished']);
+    session.observed(principal, (await session.snapshot()).control);
+    await agent({ ...request, keys: ['left'] });
+    assert.deepEqual(received, ['unfinished', '\x1b[D']);
+  }
 });
 
 test('stalled output releases its writer on takeover, cancellation or expiry', async t => {
@@ -102,6 +144,22 @@ test('stalled output releases its writer on takeover, cancellation or expiry', a
     assert.deepEqual(received, change === 'takeover' ? ['h'] : []);
     assert.equal(session.input.status(principal, operationId).state, change === 'disconnect' ? 'cancelled' : 'rejected');
   }
+});
+
+test('a read ahead of a previous backend acknowledgement cannot authorize another writer', async t => {
+  const { session, agent, principal, action, received } = fixture(t);
+  const started = gate(), ack = gate();
+  session.pty.write = async data => { started.release(); await ack.waiting; received.push(data); };
+  const late = agent({ text: 'part' });
+  await started.waiting;
+  session.release(action.lease, principal);
+  const { lease, control } = session.acquire('other', principal);
+  const next = { lease, generation: control.generation, text: 'next' };
+  session.observed(principal, (await session.snapshot()).control);
+  ack.release();
+  await late;
+  await assert.rejects(agent(next), { code: 'SCREEN_REQUIRED' });
+  assert.deepEqual(received, ['part']);
 });
 
 test('check current authorization and screen immediately before submission', async t => {
@@ -196,4 +254,38 @@ test('post-submit observation leaves the queue free and cannot write again', asy
   session.enqueueOutput('done');
   assert.equal((await waiting).reason, 'matched');
   assert.deepEqual(received, ['x', 'y']);
+});
+
+test('text observation ignores old matches, including unrelated output and scroll', async t => {
+  const { session, agent } = fixture(t);
+  const print = async data => { session.enqueueOutput(data); await session.pending; };
+  await print('\r\nDONE');
+  const base = await session.snapshot();
+  session.pty.write = () => print('\r\nunrelated');
+  const observe = { text: 'DONE', timeoutMs: 40 };
+  const stale = await agent({ observe });
+  assert.equal(stale.reason, 'timeout');
+  assert.equal((await session.waitFor({ ...observe, afterRevision: base.revision })).reason, 'timeout');
+  assert.equal((await session.waitFor(observe)).reason, 'matched');
+  session.pty.write = () => print('\r\nDONE');
+  const retry = { observe, operationId: randomUUID() };
+  assert.equal((await agent(retry)).reason, 'matched');
+  assert.equal((await agent(retry)).reason, 'matched');
+  assert.equal((await session.waitFor({ ...observe, afterRevision: base.revision })).reason, 'matched');
+  const previous = await session.snapshot();
+  await print('\r\n'.repeat(27));
+  assert.equal((await session.waitFor({ ...observe, afterRevision: previous.revision })).reason, 'timeout');
+});
+
+test('a marker that disappears and returns is fresh; an evicted base cannot prove a match', async t => {
+  const { session } = fixture(t);
+  session.enqueueOutput('READY');
+  const { revision } = await session.snapshot();
+  const waiting = session.waitFor({ text: 'READY', afterRevision: revision, timeoutMs: 1000 });
+  session.enqueueOutput('\r\x1b[2Kbusy');
+  await session.pending;
+  session.enqueueOutput('\r\x1b[2KREADY');
+  assert.equal((await waiting).matched, true);
+  session.display.clear();
+  assert.equal((await session.waitFor({ text: 'READY', afterRevision: revision, timeoutMs: 40 })).reason, 'timeout');
 });

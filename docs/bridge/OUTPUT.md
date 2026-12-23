@@ -45,7 +45,11 @@ vt-bridge output SESSION_UUID --save /path/to/new-capture.vt --follow
 ```
 
 The CLI opens the local path exclusively, follows the same broker until PTY
-exit or loss, then prints a small receipt. Without `--follow` it saves through
+exit or loss, then prints a small receipt. If the PTY is lost, `--follow`
+keeps the captured prefix, prints the receipt with `status: "lost"` on
+stdout, reports `SESSION_LOST` on stderr and exits nonzero. Check both the
+receipt and process status before accepting a complete log.
+Without `--follow` it saves through
 the first page's end. Supply `--after` to resume into a new file. Stop a
 collector with Ctrl+C in its own console. The PTY stays alive. An interrupted
 export can leave a partial file. A slow consumer can still fall behind.

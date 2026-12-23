@@ -6,7 +6,9 @@ const capacity = 4096;
 
 // The session owns the map. UUID components cannot contain a slash.
 function operationKey(principalId, operationId, conversationId) {
-  return conversationId ? principalId + '/' + conversationId + '/' + operationId : principalId + '/' + operationId;
+  // UUID text is case-insensitive. A client reformatting the same ID must
+  // never cause another native write. Lease tokens remain exact.
+  return (conversationId ? principalId + '/' + conversationId : principalId) + '/' + operationId.toLowerCase();
 }
 
 // Store a digest of the fixed field order, never the request, input, lease or screen.
@@ -52,7 +54,7 @@ export class SessionInput {
     const digest = params.operationId && fingerprint(params);
     const generation = session.control.generation;
     const decision = (outcome, reason = null) =>
-      session.decision(action, principalId, outcome, reason, viewId, operationId, generation);
+      session.decision(action, principalId, outcome, { reason, viewId, operationId, generation, conversationId: params.conversationId });
     if (params.operationId) {
       const old = this.records.get(key);
       if (old && !(old.expires <= Date.now())) {
@@ -62,7 +64,7 @@ export class SessionInput {
         }
         decision('duplicate');
         if (old.pending) return old.pending;
-        if (old.status.state === 'submitted') return this.receipt(old.status, operationId);
+        if (old.status.state === 'submitted') return this.receipt(old, operationId);
         throw new BridgeError(old.status.reason, 'The previous input was not confirmed. Check operation status.');
       }
       if (this.records.size >= capacity) {
@@ -107,12 +109,22 @@ export class SessionInput {
           const data = encode();
           validate();
           status.revision = session.revision;
-          const ack = session.pty.write(data);
-          mark('sent');
-          await ack;
-          if (!viewId && generation === session.control.generation) session.handoff = false;
+          // Output can arrive before the native write acknowledgement. Save
+          // only a count on the operation, never the marker or screen text.
+          if (params.observe?.text) record.beforeMatches = session.display.matchCount(status.revision, params.observe.text);
+          else if (!viewId && !params.observe) session.display.read(status.revision, false);
+          // A new holder cannot acknowledge a handoff while the preceding
+          // writer's bytes are still in transit to the backend.
+          this.writing = true;
+          try {
+            const ack = session.pty.write(data);
+            mark('sent');
+            await ack;
+          } finally {
+            this.writing = false;
+          }
           mark('submitted');
-          return this.receipt(status, params.operationId);
+          return this.receipt(record, params.operationId);
         });
       } catch (error) {
         if (status.state === 'sent') {
@@ -132,7 +144,7 @@ export class SessionInput {
     return pending;
   }
 
-  receipt({ session, revision }, operationId) {
-    return { submitted: true, session, revision, ...(operationId && { operationId }) };
+  receipt({ status: { session, revision }, beforeMatches }, operationId) {
+    return { submitted: true, session, revision, beforeMatches, ...(operationId && { operationId }) };
   }
 }

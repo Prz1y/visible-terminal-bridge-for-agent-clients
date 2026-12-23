@@ -15,10 +15,12 @@ function color(cell, fg) {
 function readRow(line, cols, scratch) {
   const runs = [];
   let last, lastFlags;
-  for (let col = 0; col < cols; col++) {
+  for (let col = 0; col < cols;) {
     const cell = line.getCell(col, scratch);
-    const width = cell.getWidth();
-    if (!width) continue; // Already covered by a double-width glyph.
+    // Skip only columns covered by a wide glyph. Headless can also store an
+    // isolated combining mark with width zero in its own terminal column.
+    const width = cell.getWidth() || 1;
+    col += width;
     let fg, bg, flags = 0;
     if (!cell.isAttributeDefault()) {
       fg = color(cell, true);
@@ -36,6 +38,16 @@ function readRow(line, cols, scratch) {
     last.cells.push(cell.getChars());
   }
   return { wrapped: line.isWrapped, runs };
+}
+
+// Use the same column traversal and trailing-empty rule as plainLine. Xterm's
+// trimRight can omit a trailing standalone combining mark with width zero.
+export function textLine(line, scratch) {
+  for (let col = line.length - 1; col >= 0; col--) {
+    const cell = line.getCell(col, scratch);
+    if (cell.getChars()) return line.translateToString(false, 0, col + (cell.getWidth() || 1));
+  }
+  return '';
 }
 
 function colorCode(value, prefix) {
@@ -109,14 +121,18 @@ export class ScreenState {
     this.matchText = undefined;
   }
 
-  matches(revision, text) {
+  matchCount(revision, text, cachedOnly = false) {
     // Share one transient string among waiters without evicting a client
     // snapshot for each chunk of PTY output.
     if (this.matchText?.revision !== revision) {
-      const screen = this.read(revision, false, false);
+      const screen = this.cache.get(revision) ?? (!cachedOnly && this.read(revision, false, false));
+      if (!screen) return undefined;
       this.matchText = { revision, value: screen.lines.join('\n') };
     }
-    return this.matchText.value.includes(text);
+    const { value } = this.matchText;
+    let count = 0;
+    for (let at = value.indexOf(text); at !== -1; at = value.indexOf(text, at + text.length)) count++;
+    return count;
   }
 
   read(revision, structured, retain = true) {
@@ -145,7 +161,7 @@ export class ScreenState {
         screen.grid.push(parsed);
         screen.lines.push(plainLine(parsed));
       } else {
-        screen.lines.push(line.translateToString(true));
+        screen.lines.push(textLine(line, scratch));
       }
     }
     if (!retain) return screen;
@@ -195,8 +211,9 @@ export class ScreenState {
     if (history) {
       const { active } = this.terminal.buffer;
       const first = Math.max(0, active.baseY - history);
+      const scratch = active.getNullCell();
       full.history = Array.from({ length: active.baseY - first }, (_, i) =>
-        active.getLine(first + i).translateToString(true));
+        textLine(active.getLine(first + i), scratch));
     }
     return full;
   }

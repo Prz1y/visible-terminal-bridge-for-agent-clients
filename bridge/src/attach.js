@@ -38,7 +38,10 @@ class TerminalView {
     this.viewId = viewId;
     this.access = access;
     this.automatic = automatic;
-    this.invalidateInput = invalidateInput;
+    this.invalidateInput = () => {
+      this.prefix = false;
+      invalidateInput();
+    };
     this.interactive = access.permissions.includes('human-input');
     this.rows = [];
     this.revision = -1;
@@ -55,7 +58,7 @@ class TerminalView {
 
   get mouseMode() {
     const modes = this.frame?.modes;
-    return this.interactive && !this.copy && !this.masked && modes?.sgrMouse && MOUSE[modes.mouseTracking];
+    return this.attached && this.interactive && !this.copy && !this.masked && modes?.sgrMouse && MOUSE[modes.mouseTracking];
   }
 
   setControl(control) {
@@ -63,10 +66,9 @@ class TerminalView {
     if (prior && control.generation < prior.generation) return;
     if (prior && control.generation === prior.generation && control.expiresAt === prior.expiresAt &&
         control.private === prior.private && control.viewId === prior.viewId) return;
-    const wasGuarded = this.needsTakeover;
     this.control = control;
-    if (prior && wasGuarded !== this.needsTakeover) {
-      // Drop partial escape sequences and any paste spanning a handoff.
+    if (prior && control.generation !== prior.generation) {
+      // Do not submit a partial key sequence or paste under a new owner.
       this.invalidateInput();
     }
     this.message = '';
@@ -76,7 +78,6 @@ class TerminalView {
       // Invalidate the frozen screen and any pending history result before
       // drawing a disclosure boundary. Only a new broker frame may restore it.
       this.copy = null;
-      this.prefix = false;
       this.invalidateInput();
       this.frame = null;
       this.rows = [];
@@ -95,7 +96,7 @@ class TerminalView {
   status() {
     if (this.output.rows < 2) return '';
     const { owner, agent, viewId, disconnected } = this.control;
-    const mine = owner === 'human' && viewId === this.viewId && !disconnected;
+    const mine = this.attached && owner === 'human' && viewId === this.viewId && !disconnected;
     const hidden = this.masked;
     const restricted = this.control.private || this.frame?.private;
     const width = this.output.columns;
@@ -253,12 +254,11 @@ export async function attachTerminal(client, session, viewId, { input = process.
   }; });
 
   function handleEvent(message) {
-    if (finished) return;
+    if (finished || message.sessionId !== session || viewId !== undefined && message.viewId !== viewId) return;
     if (!view) {
       queued.push(message);
       return;
     }
-    if (message.sessionId !== session || message.viewId !== viewId) return;
     if (message.event === 'detach') finish(view.ended || 'Detached by the bridge.');
     else if (message.event === 'frame') view.render(message.frame);
     else if (message.event === 'control') {
@@ -288,7 +288,7 @@ export async function attachTerminal(client, session, viewId, { input = process.
   }
 
   function request(method, params = {}) {
-    if (finished || !view.interactive || view.masked || switchingPrivate) return;
+    if (finished || !view.attached || !view.interactive || view.masked || switchingPrivate) return;
     switchingPrivate = method === 'human-private';
     client.request(method, { ...params, viewId }).then(result => {
       if (finished || method === 'resize') return;
@@ -307,7 +307,9 @@ export async function attachTerminal(client, session, viewId, { input = process.
   }
 
   function send(text) {
-    if (!text || finished || view.copy) return;
+    if (!text || finished) return;
+    if (view.ended) return finish(view.ended);
+    if (!view.attached || view.copy) return;
     if (!view.interactive) return view.show('Read only. Nothing sent.');
     if (view.needsTakeover) return view.show(TAKEOVER_HINT);
     if (switchingPrivate) return view.show('Wait for private mode confirmation. Nothing sent.');
@@ -337,6 +339,7 @@ export async function attachTerminal(client, session, viewId, { input = process.
       view.prefix = false;
       view.show('');
       if (character === 'd') return finish('Detached. The shared session remains available.');
+      if (!view.attached) return;
       if ('cujl'.includes(character)) view.scroll(client, session, character).catch(reportError);
       else if (view.needsTakeover && character !== 't') return view.show(TAKEOVER_HINT);
       else if (character === 'g' && view.control.private) view.show('End private mode before handoff.');
@@ -374,6 +377,7 @@ export async function attachTerminal(client, session, viewId, { input = process.
     warning: message => view.show(message),
   });
   const handleResize = () => {
+    if (finished) return;
     view.draw();
     if (access.permissions.includes('resize')) request('resize', viewportSize(output));
   };
@@ -383,23 +387,43 @@ export async function attachTerminal(client, session, viewId, { input = process.
 
   client.on('event', handleEvent);
   client.once('closed', handleClose);
+  input.once('end', handleSignal);
+  input.once('close', handleSignal);
+  process.on('SIGINT', handleSignal);
+  process.on('SIGTERM', handleSignal);
+  const interrupted = done.then(() => null);
   try {
     const guard = viewId === undefined && access.permissions.includes('human-input') && !autoTakeover();
-    const { frame, viewId: registered, autoTakeover: automatic = true } = await client.request('attach',
-      { session, viewId, viewerPid: process.pid, ...viewportSize(output), ...(guard && { autoTakeover: false }) });
+    const initialSize = viewportSize(output);
+    const attachment = await Promise.race([client.request('attach',
+      { session, viewId, viewerPid: process.pid, ...initialSize, ...(guard && { autoTakeover: false }) }), interrupted]);
+    if (finished) {
+      failure = await done;
+      return;
+    }
+    const { frame, viewId: registered, autoTakeover: automatic = true } = attachment;
     requireValue(!guard || !automatic, 'TAKEOVER_UNCONFIRMED', 'The broker did not confirm explicit takeover.');
     viewId = registered;
-    if (finished) return;
+    view = new TerminalView(output, session, viewId, access, parser.invalidate, automatic);
     input.setRawMode(true);
     input.setEncoding('utf8');
     output.write(START_VIEW);
-    view = new TerminalView(output, session, viewId, access, parser.invalidate, automatic);
-    view.render(frame);
-    if (frame.status === 'lost' || frame.status === 'exited') {
-      handleEvent({ event: frame.status === 'lost' ? 'lost' : 'exit', info: frame, sessionId: session, viewId });
+    view.setControl(frame.control);
+    // A privacy notification may have overtaken the initial frame.
+    // Establish the newest known control before painting buffered screens.
+    for (const message of queued) {
+      if (message.viewId !== viewId) continue;
+      if (message.event === 'control') view.setControl(message.control);
+      else if (message.event === 'frame') view.setControl(message.frame.control);
     }
     for (const message of queued) handleEvent(message);
     queued.length = 0;
+    if (!finished) {
+      view.render(frame);
+      if (!view.ended && (frame.status === 'lost' || frame.status === 'exited')) {
+        handleEvent({ event: frame.status === 'lost' ? 'lost' : 'exit', info: frame, sessionId: session, viewId });
+      }
+    }
     if (finished) {
       failure = await done;
       return;
@@ -408,25 +432,36 @@ export async function attachTerminal(client, session, viewId, { input = process.
     input.on('data', parser.write);
     input.resume();
     output.on('resize', handleResize);
-    process.on('SIGINT', handleSignal);
-    process.on('SIGTERM', handleSignal);
-    const ready = await client.request('view-ready', { viewId });
-    if (ready.state !== 'attached') finish(`Viewer ${ready.state}: ${ready.reason}`);
+    const ready = await Promise.race([client.request('view-ready', { viewId }), interrupted]);
+    if (ready && ready.state !== 'attached') finish(`Viewer ${ready.state}: ${ready.reason}`);
     else if (!finished) {
+      view.invalidateInput();
       view.attached = true;
       view.draw();
+      // The terminal may resize while the broker is preparing the first
+      // frame or acknowledging rendering. Apply the current size on ready.
+      const size = viewportSize(output);
+      if (access.permissions.includes('resize') && (size.cols !== initialSize.cols || size.rows !== initialSize.rows)) {
+        request('resize', size);
+      }
     }
     failure = await done;
   } catch (error) {
+    if (finished) {
+      failure = await done;
+      return;
+    }
     failure = error instanceof BridgeError ? error.code : 'The visible viewer failed.';
     throw error;
   } finally {
     finished = true;
     parser.dispose();
     input.off('data', parser.write);
-    input.pause();
+    input.off('end', handleSignal);
+    input.off('close', handleSignal);
     if (view) {
       view.copy = null;
+      input.pause();
       input.setRawMode(originalRawMode);
       output.write(RESET_VIEW);
     }
@@ -435,6 +470,6 @@ export async function attachTerminal(client, session, viewId, { input = process.
     process.off('SIGTERM', handleSignal);
     client.off('event', handleEvent);
     client.off('closed', handleClose);
-    if (failure && view) output.write(`${failure}\n`);
+    if (failure && view) output.write(`${safeText(failure)}\n`);
   }
 }

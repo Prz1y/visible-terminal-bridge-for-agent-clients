@@ -4,6 +4,12 @@
 
 先分清三个概念。**会话**里跑着 Shell 或 SSH，**视图**是你看见的窗口，**租约**决定当前哪个 Agent 能输入。Broker 负责管理它们。运行命令用会话 ID，切换或关闭某个窗口用视图 ID。
 
+使用开发分支时，先通过 `info` 查看[已协商的能力](PROTOCOL.md#protocol-2-feature-discovery)，让 Broker、查看器和适配器保持同版本。下方的稳定版下载指向 0.3.0。测试当前源码时请单独选用运行目录。
+
+- 每次取得租约后都要读屏，检查上一位操作人是否留下半条命令。Agent 不能关闭人类正在控制的窗口。
+- 每次创建会话或发送输入前分别保存新的操作 UUID。收不到回执时，先核对[对应的去重规则](INPUT.md)和实际结果。
+- 支持时，`list` 会显示是否已开启输出捕获及恢复等待时间（毫秒）。如果 PTY 丢失，`--follow` 会保留已写入的内容并以非零状态退出。
+
 ## 启动与安装
 
 第一次使用，先跑一遍[首页的 Windows 演示](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/blob/main/README.zh-CN.md#在-windows-11-上试一次)。下文沿用最初的 PowerShell 窗口和其中的 `$cli`、`$session`、`$view`。

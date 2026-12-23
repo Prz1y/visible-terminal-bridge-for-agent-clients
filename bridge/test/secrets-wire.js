@@ -75,6 +75,28 @@ await isolated(async ({ peer, hello, info, file, env }) => {
   evidence.push(created, await observer.call('list'), await observer.call('info'), observer.events);
   console.log('PASS stdin, real environment delivery and deliberate application print restricted to its recipient');
 
+  const onceId = 'b' + randomUUID().slice(1), onceValue = marker(), secondValue = marker(), argvMarker = marker();
+  const bound = await admin.call('secret', { operationId: onceId, name: 'TEST_VALUE', value: onceValue });
+  const extra = await admin.call('secret', { operationId: onceId, name: 'SECOND', value: secondValue });
+  const onceRequest = { cwd, program: process.execPath, args: ['-e', envProgram, digest(onceValue), argvMarker],
+    operationId: onceId.toUpperCase(), envRefs: { TEST_VALUE: bound.ref, SECOND: extra.ref } };
+  const agent2 = await login('agent');
+  const [once, duplicate] = await Promise.all([agent.call('create', onceRequest),
+    agent2.call('create', { ...onceRequest, envRefs: { SECOND: extra.ref, TEST_VALUE: bound.ref } })]);
+  assert.equal(once.id, duplicate.id);
+  assert.equal(once.pid, duplicate.pid);
+  assert.ok((await narrowed.call('wait', { session: once.id, text: 'ENV_READY', timeoutMs: 5000 })).matched);
+  assert.equal((await agent.call('create', { ...onceRequest, operationId: onceId })).id, once.id);
+  assert.equal((await admin.call('secret-status', { ref: bound.ref })).state, 'consumed');
+  assert.equal((await admin.call('secret-status', { ref: extra.ref })).state, 'consumed');
+  const alternative = await admin.call('secret', { operationId: onceId, name: 'TEST_VALUE', value: marker() });
+  await agent.denied('OPERATION_CONFLICT', 'create', { ...onceRequest,
+    envRefs: { ...onceRequest.envRefs, TEST_VALUE: alternative.ref } });
+  assert.equal((await admin.call('secret-status', { ref: alternative.ref })).state, 'available');
+  await admin.call('revoke-secret', { ref: alternative.ref });
+  evidence.push(once, duplicate);
+  console.log('PASS concurrent and repeated private create consumes each reference once, conflict leaves other reference available');
+
   const operationId = randomUUID();
   const binding = { value: marker(), name: 'SCOPED', operationId, purpose: 'create-env' };
   await admin.denied('INVALID_PARAMS', 'secret', { ...binding, purpose: 'input' });
@@ -151,7 +173,8 @@ await isolated(async ({ peer, hello, info, file, env }) => {
   evidence.push(fresh, await reconnect.call('snapshot', { session, history: 1000 }), await admin.call('list'),
     observer.events, narrowed.events, reconnect.events, await fs.readFile(file('broker.json'), 'utf8'),
     await fs.readFile(file('broker.log'), 'utf8'));
-  for (const secret of [injected, entered, binding.value, hello.token, delegated.token, lease, ref, scoped.ref, revoked.ref, expiry.ref]) {
+  for (const secret of [injected, entered, binding.value, onceValue, secondValue, argvMarker, hello.token, delegated.token,
+    lease, ref, bound.ref, extra.ref, alternative.ref, scoped.ref, revoked.ref, expiry.ref]) {
     assert.ok(!JSON.stringify(evidence).includes(secret), 'Sensitive value in public output or diagnostics');
   }
   console.log('PASS private non-echo entry, malicious echo, live and reconnected observers, residue, fresh history and diagnostics');

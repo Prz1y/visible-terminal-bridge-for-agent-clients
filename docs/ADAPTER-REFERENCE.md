@@ -2,7 +2,7 @@
 
 **English** · [简体中文](ADAPTER-REFERENCE.zh-CN.md) · [Integration guide](AGENT-INTEGRATION.md) · [How it works](HOW-IT-WORKS.md) · [All guides](README.md)
 
-Use this when adding VTB to an agent framework, desktop app or tool runner. It covers **0.3.0, protocol 2**. Start with a disposable shell and the [client grant](AGENT-INTEGRATION.md#prepare-one-test-session). The public [protocol](bridge/PROTOCOL.md) and [schema source](../bridge/src/protocol.js) define the exact fields.
+Use this when adding VTB to an agent framework, desktop app or tool runner. This guide covers **protocol 2**. Check `capabilities.features` on the connected broker before relying on optional behavior. Start with a disposable shell and the [client grant](AGENT-INTEGRATION.md#prepare-one-test-session). The public [protocol](bridge/PROTOCOL.md) and [schema source](../bridge/src/protocol.js) define the exact fields.
 
 ## Pick the boundary
 
@@ -107,10 +107,12 @@ A lease lasts five minutes by default. The allowed range is 1,000 to 3,600,000 m
 | `viewId` | One window, tab or manual attachment. `open.requestId` coalesces matching opens. |
 | `control.generation` | Control transition. Use with the current lease. |
 | `revision` / `baseRevision` | Screen version and the exact base for applying a patch. |
-| `id` / `operationId` | One transport request versus one logical input. A new request ID does not guarantee unique execution. |
+| `id` / `operationId` | One transport request versus one logical input or creation. A new request ID does not guarantee unique execution. |
 | `sequence` / `subscriptionId` | Event order across a connection versus one subscription on that connection. |
 
-**Lost reply.** Query `operation-status` using the same principal, instance, session and operation UUID. `queued` and `sent` can still be in progress. `submitted` means the backend accepted bytes. `cancelled` and `rejected` mean they were not submitted. `unknown` requires independent evidence. Never automatically repeat a command. The cache holds up to 4,096 explicit operations per session for five minutes after settlement. An exact duplicate can reuse the submission receipt. A changed action with the same UUID can return `OPERATION_CONFLICT`. These semantics apply to input. A creation UUID can bind a secret but does not make creation idempotent.
+For a lost **input** reply, query `operation-status` under the original instance, principal, conversation, session and operation UUID. `queued` and `sent` can still be in progress. `submitted` means the backend accepted bytes. `cancelled` and `rejected` mean they were not submitted. `unknown` requires independent evidence. Never automatically repeat a command. Up to 4,096 explicit operations per session are retained for five minutes after settlement.
+
+For **creation**, check [negotiated capabilities](bridge/PROTOCOL.md#protocol-2-feature-discovery). Save a fresh `operationId` before launching. With `create.once`, the same principal on the same broker can retrieve the same session using the identical request. Changed parameters cause `OPERATION_CONFLICT`. Inspect inventory when the outcome is uncertain. See [retention and limits](bridge/INPUT.md#once-per-terminal-creation).
 
 ## Protocol client example
 

@@ -2,7 +2,11 @@
 
 VTB 0.3.0 uses protocol 2. Download the [release files](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/releases/tag/v0.3.0) and check the archive against `SHA256SUMS.txt` before installation. The npm tarball contains the runtime and bridge guides. The source ZIP also includes both client skills and the tests.
 
-Use matching broker, adapter and viewer builds. Earlier protocol 2 clients may reject new fields. Check the version, capabilities and instance with `info` before enabling writes. Install into a new prefix and use a fresh private runtime for trials.
+The source on `dev` builds **0.3.1-dev.0**. The release link above remains
+the stable package. Use matching broker, adapter and viewer builds. Check
+[protocol features](PROTOCOL.md#protocol-2-feature-discovery), version and
+instance with `info` before enabling writes. Install into a new prefix and
+use a fresh private runtime for trials.
 
 ## Build and install as a user
 
@@ -11,7 +15,7 @@ node-pty installation. From the source `bridge/` directory:
 
 ```sh
 npm ci
-npm run package -- ../release-0.3.0
+npm run package -- ../release-0.3.1-dev.0
 ```
 
 Choose a new output directory on each run. It contains the prepared source
@@ -28,8 +32,8 @@ To install the tarball in a fresh user-owned prefix, replace the paths and
 version in this PowerShell example. Use a dedicated directory per version.
 
 ```powershell
-$prefix = Join-Path $env:LOCALAPPDATA 'VTB/install/0.3.0'
-npm install --prefix $prefix --no-audit --no-fund ../release-0.3.0/visible-terminal-bridge-0.3.0.tgz
+$prefix = Join-Path $env:LOCALAPPDATA 'VTB/install/0.3.1-dev.0'
+npm install --prefix $prefix --no-audit --no-fund ../release-0.3.1-dev.0/visible-terminal-bridge-0.3.1-dev.0.tgz
 $vtb = Join-Path $prefix 'node_modules/.bin/vt-bridge.cmd'
 & $vtb --help
 ```

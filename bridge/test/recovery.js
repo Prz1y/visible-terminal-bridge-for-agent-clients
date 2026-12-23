@@ -2,13 +2,13 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdtemp, readFile, readdir, rmdir, unlink } from 'node:fs/promises';
+import { mkdtemp, readFile, readdir, unlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { stripVTControlCharacters } from 'node:util';
 import { startPty } from '../src/pty.js';
-import { cliPath, cwd, exec, isolatedEnvironment, waitForExit } from './wire.js';
+import { cliPath, cwd, exec, isolatedEnvironment, removeEmptyRuntime, waitForExit } from './wire.js';
 
 async function until(check, stage = 'isolated recovery fixture') {
   const deadline = Date.now() + 20000;
@@ -111,7 +111,7 @@ async function main() {
     await delay(Math.max(0, deadline - Date.now()));
     await waitForExit(idle.pid);
     await until(async () => !(await readdir(unclaimed.runtimeDirectory)).length, 'unclaimed broker shutdown');
-    await rmdir(unclaimed.runtimeDirectory);
+    await removeEmptyRuntime(unclaimed.runtimeDirectory);
     const [remaining] = await run(childEnv, 'list');
     assert.equal(remaining.pid, old.pid);
     assert.equal(remaining.status, 'running');
@@ -125,7 +125,7 @@ async function main() {
     if (childEnv) {
       await run(childEnv, 'close', kept.session);
       await until(async () => !(await readdir(kept.runtimeDirectory)).length);
-      await rmdir(kept.runtimeDirectory);
+      await removeEmptyRuntime(kept.runtimeDirectory);
     }
     // Reclaim the dead original owner's registration via the stock operator path.
     if (broker.exitCode === null && broker.signalCode === null) {
@@ -136,7 +136,7 @@ async function main() {
     await waitForExit(replacement.pid);
     await until(async () => (await readdir(root)).every(name => name === 'broker.log'));
     await unlink(join(root, 'broker.log'));
-    await rmdir(root);
+    await removeEmptyRuntime(root);
   }
 }
 

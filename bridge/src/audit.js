@@ -53,8 +53,9 @@ export class Audit {
   watch(session) {
     if (!this.status.metadata && !this.status.recording) return;
     if (this.status.metadata) {
-      session.on('decision', ({ at, action, principalId, viewId, generation, operationId, reason, outcome }) => {
-        this.record(session, 'decision', { at, action, principalId, viewId, generation, operationId, reason, outcome });
+      session.on('decision', ({ at, action, principalId, viewId, generation, operationId, reason, outcome, conversationTag }) => {
+        this.record(session, 'decision', { at, action, principalId, viewId, generation, operationId, reason, outcome,
+          ...(conversationTag && { conversationTag }) });
       });
     }
     session.on('control', ({ owner, principalId, viewId, generation, disconnected, expiresAt }) => {
@@ -182,7 +183,7 @@ export class Audit {
     }
   }
 
-  query({ session, after = 0, limit = 50, recording = false }, access) {
+  query({ session, after = 0, limit = 50, recording = false, details = false }, access) {
     const entries = [];
     const result = { status: { ...this.status }, entries, next: after, more: false, gap: false };
     if (!(recording ? this.status.recording : this.status.metadata)) return result;
@@ -198,7 +199,12 @@ export class Audit {
         used += bytes;
         const hideView = entry.viewId && access.views !== '*' && !access.views.includes(entry.viewId) &&
           entry.principalId !== access.principalId;
-        entries.push(hideView ? { ...entry, viewId: null } : entry);
+        let visible = hideView ? { ...entry, viewId: null } : entry;
+        if (!details && entry.conversationTag) {
+          visible = { ...visible };
+          delete visible.conversationTag;
+        }
+        entries.push(visible);
         result.next = entry.sequence;
       }
     }

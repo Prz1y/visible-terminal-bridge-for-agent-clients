@@ -4,6 +4,12 @@
 
 A **session** holds a running shell or other program. A **view** shows its screen. A **lease** lets one agent write to it. The broker manages all three. Use a session ID to send input and a view ID to focus or detach one window.
 
+On the development branch, check `info` for [negotiated features](PROTOCOL.md#protocol-2-feature-discovery). Use a matching broker, viewer and adapter. The stable download below is 0.3.0. To test this checkout, use the source build in its own runtime.
+
+- After each acquisition, read the screen and inspect any unfinished input. An agent cannot close the human writer's view.
+- Save a fresh operation UUID before each creation or input. For a missing reply, check the [operation rules](INPUT.md) before trying again.
+- `list` reports `captureOutput` and the recovery grace period in milliseconds when supported. A lost PTY ends `--follow` with a nonzero exit and preserves the captured prefix.
+
 ## Start here
 
 For a first run, follow the [Windows demo](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients#try-it-on-windows-11). The examples below use the same operator PowerShell and its `$cli`, `$session` and `$view` variables.

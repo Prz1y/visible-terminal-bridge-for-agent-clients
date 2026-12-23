@@ -51,7 +51,9 @@ Use --lease-stdin instead of --lease for piped leases. Input accepts
 Set --conversation-id UUID or VTB_CONVERSATION_ID for one conversation.
 Use that same ID for acquire, read, wait, line/text/key, operation-status,
 renew, release and agent close. Never share a conversation ID across chats.
-new also accepts --operation-id UUID and --env-refs-stdin (one JSON map).
+Use new --operation-id UUID to deduplicate creation. Reuse it only for the
+same request. --env-refs-stdin takes one JSON map of references.
+Read after each acquisition and check unfinished edits before writing.
 line, text and key optionally observe output after submission:
   [--observe | --until TEXT | --quiet MS | --until-exit] [--timeout MS]
 Observation is not proof of success. Never resend on timeout without checking.
@@ -227,7 +229,8 @@ async function main() {
           'INVALID_ENV', 'Specify each --env-ref NAME=REF once.');
         envRefs[key] = ref;
       }
-      await call('create', { name: values.name, cwd: values.cwd || (process.env.VTB_SSH_HOST ? undefined : process.cwd()), envRefs, wsl: values.wsl,
+      await call('create', { name: values.name, cwd: values.cwd || (process.env.VTB_SSH_HOST ? undefined : process.cwd()),
+        envRefs: Object.keys(envRefs).length ? envRefs : undefined, wsl: values.wsl,
         operationId: values['operation-id'], program: values.program, args: positionals, captureOutput: values['capture-output'],
         cols: integer(values.cols, 'cols'), rows: integer(values.rows, 'rows') },
       { autoStart: true });
@@ -267,7 +270,11 @@ async function main() {
       if (values.save !== undefined) {
         requireValue(values.save && values.limit === undefined, 'INVALID_ARGUMENTS', 'Use --save FILE without --limit.');
         const { saveOutput } = await import('./adapter.js');
-        console.log(JSON.stringify(await saveOutput(session, values.save, after, values.follow, values['line-endings'])));
+        const receipt = await saveOutput(session, values.save, after, values.follow, values['line-endings']);
+        console.log(JSON.stringify(receipt));
+        if (values.follow && receipt.status === 'lost') {
+          throw new BridgeError('SESSION_LOST', 'The PTY was lost. The saved prefix is not proof of a complete log.');
+        }
       } else {
         requireValue(!values.follow, 'INVALID_ARGUMENTS', 'Use --follow with --save FILE.');
         requireValue(values['line-endings'] === undefined, 'INVALID_ARGUMENTS', 'Use --line-endings crlf with --save FILE.');

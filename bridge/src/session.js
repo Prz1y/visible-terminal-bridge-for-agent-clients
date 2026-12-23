@@ -1,6 +1,6 @@
-import { ScreenState, styledLine } from './screen.js';
+import { ScreenState, styledLine, textLine } from './screen.js';
 import { EventEmitter } from 'node:events';
-import { randomUUID } from 'node:crypto';
+import { createHmac, randomBytes, randomUUID } from 'node:crypto';
 import { startPty } from './pty.js';
 import { SessionInput } from './input.js';
 import { OutputBuffer } from './output.js';
@@ -10,6 +10,7 @@ import { BridgeError, requireValue } from './errors.js';
 const { Terminal } = xterm;
 const MAX_PENDING_OUTPUT = 1024 * 1024;
 const defaultLeaseMs = 300000;
+const auditKey = randomBytes(32);
 
 function validateObservation(options) {
   requireValue(options && typeof options === 'object' && !Array.isArray(options) &&
@@ -74,7 +75,7 @@ export class TerminalSession extends EventEmitter {
       if (view && ['detached', 'view-failed'].includes(transition) && this.control.viewId === view.viewId) {
         const { principalId, viewId } = this.control;
         this.setControl('human', { principalId, viewId, disconnected: true });
-        this.decision('disconnect', principalId, 'accepted', 'DISCONNECTED', viewId);
+        this.decision('disconnect', principalId, 'accepted', { reason: 'DISCONNECTED', viewId });
       }
     });
     this.revision = 0;
@@ -92,8 +93,13 @@ export class TerminalSession extends EventEmitter {
   }
 
   async start(options, backend = startPty) {
-    this.pty = backend({ program: this.program, ...options }, data => this.enqueueOutput(data), exit => {
-      if (!this.pid) return;
+    this.recoveryMs = options.recovery?.milliseconds ?? 0;
+    let earlyExit;
+    const finish = exit => {
+      if (this.ended || this.disposed) return;
+      // A short-lived program can finish before the PID promise settles.
+      // A null exit is a real loss notification, not a missing notification.
+      if (!this.pid) { earlyExit = exit; return; }
       this.ended = true;
       if (exit) this.exitedAt = new Date().toISOString();
       else this.lostAt = new Date().toISOString();
@@ -111,8 +117,10 @@ export class TerminalSession extends EventEmitter {
         this.emit(exit ? 'exit' : 'lost', this.info());
         this.emit('end');
       });
-    });
+    };
+    this.pty = backend({ program: this.program, ...options }, data => this.enqueueOutput(data), finish);
     this.pid = await this.pty.started;
+    if (earlyExit !== undefined) finish(earlyExit);
   }
 
   // The running program may still contain unfinished input. A fresh local
@@ -203,13 +211,32 @@ export class TerminalSession extends EventEmitter {
 
   authorizeViewer(context, viewId) {
     const { principalId, permissions, role } = context.access;
-    if (this.privateView && this.control.disconnected && permissions.includes('private-input') &&
-        (this.privateView.principalId === principalId || role === 'control')) {
-      Object.assign(this.privateView, { principalId, viewId });
-      this.setControl('human', { principalId, viewId });
-      this.decision('takeover', principalId, 'accepted', 'RECOVERED', viewId);
-    }
-    this.requireDisclosure(context, viewId);
+    const epoch = this.privacyEpoch;
+    const privateView = this.privateView;
+    const previousControl = this.control;
+    const recovering = privateView && previousControl.disconnected && permissions.includes('private-input') &&
+      (privateView.principalId === principalId || role === 'control');
+    if (!recovering) this.requireDisclosure(context, viewId);
+
+    // Checking eligibility must not transfer ownership before the initial
+    // frame is ready. Commit the claim only when disclosing that frame.
+    return frame => {
+      requireValue(this.privacyEpoch === epoch, 'PRIVATE_SESSION', 'Privacy changed while attaching.');
+      if (recovering) {
+        requireValue(this.privateView === privateView && this.control === previousControl,
+          'PRIVATE_SESSION', 'The private viewer changed while attaching.');
+      }
+      // Output or exit may arrive while the prepared frame is still awaiting
+      // disclosure. Listeners are not bound until this check succeeds.
+      if (frame.revision !== this.revision || frame.status !== this.status) frame = this.frame();
+      if (recovering) {
+        Object.assign(privateView, { principalId, viewId });
+        this.setControl('human', { principalId, viewId });
+        this.decision('takeover', principalId, 'accepted', { reason: 'RECOVERED', viewId });
+      }
+      this.requireDisclosure(context, viewId);
+      return { ...frame, control: { ...this.control } };
+    };
   }
 
   async privacy(context, viewId, active, validate) {
@@ -220,20 +247,25 @@ export class TerminalSession extends EventEmitter {
       if (this.privateView) return { ...this.control };
       this.takeover(principalId, viewId, false);
       this.privateView = { principalId, viewId, freshOutput: false };
-    } else {
-      requireValue(this.privateView, 'PRIVATE_SESSION', 'Private input is not active.');
-      const { generation } = this.control;
+      return this.privacyChanged(principalId, viewId);
+    }
+    requireValue(this.privateView, 'PRIVATE_SESSION', 'Private input is not active.');
+    const { generation } = this.control;
+    // Keep the transition in the same queue as writes. A later private
+    // keystroke must not pass validation during the final screen check.
+    return this.input.serialize(async () => {
       // Acknowledging old keystrokes cannot prove the program has finished
       // printing. Require explicit operator confirmation and a fresh, empty
       // normal screen with no recoverable rows on either xterm buffer.
-      await this.input.tail;
       await this.pending;
       validate();
       this.checkHuman(principalId, viewId, generation);
       const { active: visible, normal, alternate } = this.terminal.buffer;
       const empty = buffer => {
+        const scratch = buffer.getNullCell();
         for (let i = 0; i < buffer.length; i++) {
-          if (buffer.getLine(i)?.translateToString(true)) return false;
+          const line = buffer.getLine(i);
+          if (line && textLine(line, scratch)) return false;
         }
         return true;
       };
@@ -241,29 +273,41 @@ export class TerminalSession extends EventEmitter {
         visible.type === 'normal' && empty(normal) && empty(alternate),
       'PRIVATE_RESIDUE', 'Keep private mode until the trusted program has cleared both screens and history.');
       this.privateView = null;
-    }
+      return this.privacyChanged(principalId, viewId);
+    });
+  }
+
+  privacyChanged(principalId, viewId) {
     this.privacyEpoch++;
     this.output?.clear();
     this.display.clear();
     this.setControl('human', { principalId, viewId });
     this.emit('privacy', { active: this.isPrivate(), principalId, viewId });
-    this.decision('private', principalId, 'accepted', active ? 'START' : 'END', viewId);
+    this.decision('private', principalId, 'accepted', { reason: this.privateView ? 'START' : 'END', viewId });
     this.scheduleFrame();
     return { ...this.control };
   }
 
-  decision(action, principalId, outcome, reason = null, viewId = null, operationId = null,
-    generation = this.control.generation) {
-    this.emit('decision', { at: new Date().toISOString(), sessionId: this.id, action, principalId,
-      viewId, generation, operationId, reason, outcome });
+  decision(action, principalId, outcome, { reason = null, viewId = null, operationId = null,
+    generation = this.control.generation, conversationId } = {}) {
+    if (!this.listenerCount('decision')) return;
+    const entry = { at: new Date().toISOString(), sessionId: this.id, action, principalId,
+      viewId, generation, operationId, reason, outcome };
+    // Allow correlation only within this broker, principal and session.
+    // A conversation UUID is a client binding and must never reach logs.
+    if (conversationId) entry.conversationTag = createHmac('sha256', auditKey)
+      .update(this.id + '/' + principalId + '/' + conversationId).digest('hex').slice(0, 16);
+    this.emit('decision', entry);
   }
 
   setControl(owner, { agent = null, principalId = null, viewId = null, disconnected = false, ttlMs, conversationId } = {}) {
     clearTimeout(this.leaseTimer);
     this.control = { owner, agent, principalId, viewId, disconnected, expiresAt: null, private: Boolean(this.privateView),
       generation: this.control.generation + 1 };
-    // Keep both values out of public control state, events and audit records.
-    this.lease = owner === 'agent' ? { token: randomUUID(), conversationId } : null;
+    // A PTY can retain an unfinished edit across *any* change of owner.
+    // Only the very first writer has no previous input context to inspect.
+    this.lease = owner === 'agent'
+      ? { token: randomUUID(), conversationId, observed: this.control.generation === 1 } : null;
     if (this.lease) this.setDeadline(ttlMs);
     this.emit('control', { ...this.control });
   }
@@ -278,14 +322,14 @@ export class TerminalSession extends EventEmitter {
   expire() {
     if (!this.lease || Date.now() < this.deadline) return;
     const { principalId } = this.control;
+    this.decision('expire', principalId, 'accepted', { reason: 'EXPIRED', conversationId: this.lease.conversationId });
     this.setControl('available');
-    this.decision('expire', principalId, 'accepted', 'EXPIRED');
   }
 
   revoke(principalId, reason) {
     if (this.control.owner !== 'agent' || this.control.principalId !== principalId) return;
+    this.decision('revoke', principalId, 'accepted', { reason, conversationId: this.lease.conversationId });
     this.setControl('available');
-    this.decision('revoke', principalId, 'accepted', reason);
   }
 
   acquire(agent, principalId, ttlMs, conversationId) {
@@ -301,7 +345,7 @@ export class TerminalSession extends EventEmitter {
     requireValue(this.control.owner === 'available', 'AGENT_CONTROL',
       'Input is leased. Renew with the original lease or wait for a handoff or expiry.');
     this.setControl('agent', { agent, principalId, ttlMs, conversationId });
-    this.decision('acquire', principalId, 'accepted');
+    this.decision('acquire', principalId, 'accepted', { conversationId });
     return { session: this.id, lease: this.lease.token, control: { ...this.control } };
   }
 
@@ -319,14 +363,14 @@ export class TerminalSession extends EventEmitter {
     this.checkLease(lease, principalId, generation, conversationId);
     this.setDeadline(ttlMs);
     this.emit('control', { ...this.control });
-    this.decision('renew', principalId, 'accepted');
+    this.decision('renew', principalId, 'accepted', { conversationId });
     return { ...this.control };
   }
 
   release(lease, principalId, conversationId) {
     this.checkLease(lease, principalId, undefined, conversationId);
+    this.decision('release', principalId, 'accepted', { conversationId });
     this.setControl('available');
-    this.decision('release', principalId, 'accepted');
     return { ...this.control };
   }
 
@@ -340,9 +384,10 @@ export class TerminalSession extends EventEmitter {
       return { ...this.control };
     }
     requireValue(explicit || owner !== 'human', 'HUMAN_CONTROL', 'Another human view holds control. Use explicit takeover.');
+    if (owner === 'agent') this.decision('revoke', previous, 'accepted',
+      { reason: 'HUMAN_CONTROL', conversationId: this.lease.conversationId });
     this.setControl('human', { principalId, viewId });
-    if (owner === 'agent') this.decision('revoke', previous, 'accepted', 'HUMAN_CONTROL');
-    this.decision('takeover', principalId, 'accepted', null, viewId);
+    this.decision('takeover', principalId, 'accepted', { viewId });
     return { ...this.control };
   }
 
@@ -361,17 +406,17 @@ export class TerminalSession extends EventEmitter {
     return this.input.serialize(() => {
       validate();
       this.checkHuman(principalId, viewId, generation);
-      this.handoff = true;
       this.setControl('available');
-      this.decision('grant', principalId, 'accepted', null, viewId);
+      this.decision('grant', principalId, 'accepted', { viewId });
       return { ...this.control };
     });
   }
 
   observed(principalId, control, conversationId) {
     if (control.owner === 'agent' && control.principalId === principalId &&
-        control.generation === this.control.generation && this.lease.conversationId === conversationId) {
-      this.observedGeneration = control.generation;
+        control.generation === this.control.generation && this.lease.conversationId === conversationId &&
+        !this.input.writing) {
+      this.lease.observed = true;
     }
   }
 
@@ -381,7 +426,7 @@ export class TerminalSession extends EventEmitter {
       requireValue(privateInput === Boolean(this.privateView), 'PRIVATE_SESSION', 'Private input state changed. Confirm the viewer state.');
       this.takeover(principalId, viewId, false);
     } catch (error) {
-      this.decision('human-input', principalId, 'rejected', error.code, viewId);
+      this.decision('human-input', principalId, 'rejected', { reason: error.code, viewId });
       throw error;
     }
     return this.input.submit({}, principalId, viewId, generation => {
@@ -398,8 +443,8 @@ export class TerminalSession extends EventEmitter {
     const check = generation => {
       validate();
       this.checkLease(lease, principalId, params.generation ?? generation, params.conversationId);
-      requireValue(!this.handoff || this.observedGeneration === this.control.generation,
-        'SCREEN_REQUIRED', 'Read the current screen after acquiring a human handoff before sending input.');
+      requireValue(this.lease.observed, 'SCREEN_REQUIRED',
+        'Read the current screen under this lease and check for unfinished input before writing.');
       requireValue(expectRevision === undefined || expectRevision === this.revision,
         'SCREEN_CHANGED', 'The screen changed. Read it again before sending input.');
     };
@@ -418,12 +463,12 @@ export class TerminalSession extends EventEmitter {
       requireValue(typeof text === 'string', 'INVALID_INPUT', 'Text input must be a string.');
       return text;
     };
-    const receipt = await this.input.submit(params, principalId, null, check, encode, signal);
+    const { beforeMatches, ...receipt } = await this.input.submit(params, principalId, null, check, encode, signal);
     if (observe === undefined) return receipt;
     // From here on the operation is read-only, even if ownership changes.
     const beforeRevision = receipt.revision;
     const result = await this.observeScreen(observe, beforeRevision, signal,
-      params.preferDelta && expectRevision === beforeRevision);
+      params.preferDelta && expectRevision === beforeRevision, beforeMatches);
     return { ...receipt, beforeRevision, ...result };
   }
 
@@ -473,8 +518,15 @@ export class TerminalSession extends EventEmitter {
     return { matched: reason === 'matched', reason: reason.replace('session-', ''), snapshot };
   }
 
-  observeScreen({ text, timeoutMs = 10000, quietMs, exit }, afterRevision, signal, preferDelta = false) {
+  observeScreen({ text, timeoutMs = 10000, quietMs, exit }, afterRevision, signal, preferDelta = false, beforeMatches) {
     requireValue(!this.privateView, 'PRIVATE_SESSION', 'Private interaction cannot be observed.');
+    // A later revision can be a cursor blink or an unrelated redraw. Count
+    // visible occurrences so scrolling a previous result cannot match it again.
+    // When the base was evicted, require a new appearance from here onward.
+    if (text !== undefined && afterRevision !== undefined) {
+      beforeMatches ??= this.display.matchCount(afterRevision, text, true) ??
+        this.display.matchCount(this.revision, text);
+    }
     return new Promise((resolve, reject) => {
       let timer, quietTimer;
       const cleanup = () => {
@@ -491,9 +543,12 @@ export class TerminalSession extends EventEmitter {
       const check = () => {
         clearTimeout(quietTimer);
         const changed = afterRevision === undefined || this.revision > afterRevision;
-        if (changed && text !== undefined && this.display.matches(this.revision, text)) {
-          finish('matched');
-        } else if (this.status === 'exited') {
+        if (text !== undefined) {
+          const count = this.display.matchCount(this.revision, text);
+          if (changed && count > (beforeMatches ?? 0)) return finish('matched');
+          beforeMatches = count;
+        }
+        if (this.status === 'exited') {
           finish('session-exited');
         } else if (this.status === 'lost') {
           finish('session-lost');

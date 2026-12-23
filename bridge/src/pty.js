@@ -34,27 +34,82 @@ export function startPty({ program, args, cwd, env, cols, rows, recovery }, onDa
     });
     stream = child.stdout.setEncoding('utf8');
     let exit = null;
-    const pending = [];
+    let startup = 'pending';
+    let controlFailed = false;
+    let nextId = 0;
+    const pending = new Map();
+    let resolveStart, rejectStart;
     started = new Promise((resolve, reject) => {
-      child.on('error', () => { failed = true; });
-      child.on('message', message => {
-        if (message.pid) resolve(message.pid);
-        else if (message.fault) failed = true;
-        else if ('ok' in message) pending.shift()(message.ok);
-        else if (Number.isInteger(message.exitCode)) exit = message;
-      });
-      // 'exit' alone can precede the final stdout data and IPC messages.
-      child.once('close', () => {
-        reject(new Error('ConPTY startup failed'));
-        onEnd(exit);
-        for (const done of pending) done(false);
-      });
-      child.send({ program, args, options, recovery });
+      resolveStart = resolve;
+      rejectStart = reject;
     });
+    function failStartup(knownFailure) {
+      if (startup !== 'pending') return;
+      startup = 'failed';
+      rejectStart(knownFailure ?
+        new BridgeError('SPAWN_FAILED', 'Could not start the requested terminal program.') :
+        new BridgeError('STATE_UNKNOWN', 'Terminal startup could not be confirmed. Inspect the bridge before retrying.'));
+    }
+    function loseControl() {
+      controlFailed = true;
+      for (const done of pending.values()) done(false);
+      pending.clear();
+      failStartup(!child.pid);
+    }
+    function breakControl() {
+      loseControl();
+      if (child.connected) child.disconnect();
+    }
+    function send(message) {
+      if (!child.connected) return loseControl();
+      try {
+        child.send(message, error => { if (error) breakControl(); });
+      } catch {
+        breakControl();
+      }
+    }
+    const exited = new Promise(resolve => {
+      child.once('exit', resolve);
+      child.on('error', () => {
+        if (!child.pid) {
+          failStartup(true);
+          resolve();
+        }
+        breakControl();
+      });
+    });
+    child.on('message', message => {
+      if (Number.isSafeInteger(message.pid) && message.pid > 0) {
+        if (startup === 'pending') {
+          startup = 'started';
+          resolveStart(message.pid);
+        }
+      } else if (message.spawnFailed === true) failStartup(true);
+      else if (message.fault) failed = true;
+      else if ('ok' in message) {
+        const done = pending.get(message.id);
+        pending.delete(message.id);
+        done?.(message.ok === true);
+      } else if (Number.isInteger(message.exitCode)) exit = message;
+    });
+    const disconnected = new Promise(resolve => child.once('disconnect', () => {
+      loseControl();
+      resolve();
+    }));
+    const drained = new Promise(resolve => stream.once('close', resolve));
+    // Process exit can precede IPC and final output. Conversely, an
+    // explicit disconnect need not produce ChildProcess 'close'.
+    Promise.all([exited, disconnected, drained]).then(() => {
+      if (startup === 'started') onEnd(exit);
+    });
+    stream.once('error', breakControl);
+    stream.on('data', data => { if (startup !== 'failed') onData(data); });
+    send({ program, args, options, recovery });
     submit = (op, params) => new Promise(resolve => {
-      if (!child.connected) return resolve(false);
-      pending.push(resolve);
-      child.send({ op, ...params });
+      if (controlFailed || !child.connected) return resolve(false);
+      const id = ++nextId;
+      pending.set(id, resolve);
+      send({ id, op, ...params });
     });
   } else {
     const require = createRequire(import.meta.url);
@@ -70,6 +125,7 @@ export function startPty({ program, args, cwd, env, cols, rows, recovery }, onDa
     stream = terminal;
     started = Promise.resolve(terminal.pid);
     terminal.onExit(onEnd);
+    terminal.on('data', onData);
     submit = (op, { data, cols, rows }) => {
       if (op === 'write') terminal.write(data);
       if (op === 'resize') terminal.resize(cols, rows);
@@ -80,7 +136,6 @@ export function startPty({ program, args, cwd, env, cols, rows, recovery }, onDa
   stream.on('error', error => {
     if (windows || !['EIO', 'EAGAIN'].includes(error.code)) failed = true;
   });
-  stream.on('data', onData);
   async function perform(op, params = {}) {
     try {
       if ((!failed || op === 'close') && await submit(op, params)) return;

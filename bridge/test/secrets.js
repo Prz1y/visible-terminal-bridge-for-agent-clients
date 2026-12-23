@@ -87,6 +87,30 @@ function context(role = 'human', principalId = randomUUID()) {
 
 const attach = (session, user) => attachViewer(user, session, { cols: 52, rows: 3 });
 
+test('private exit and later keystrokes cannot overtake each other during screen drain', async t => {
+  const session = terminal(t), user = context();
+  const { viewId } = await attach(session, user);
+  const validate = () => {};
+  await session.privacy(user, viewId, true, validate);
+  session.enqueueOutput('\x1b[2J\x1b[3J');
+  await session.pending;
+  let resume;
+  session.pending = new Promise(resolve => { resume = resolve; });
+  let writes = 0;
+  session.pty.write = async () => { writes++; };
+  const end = session.privacy(user, viewId, false, validate);
+  await Promise.resolve();
+  const input = session.humanInput('private', user.access.principalId, viewId, undefined, validate, true);
+  const results = Promise.allSettled([end, input]);
+  await new Promise(resolve => setImmediate(resolve));
+  resume();
+  const [transition, late] = await results;
+  assert.equal(writes, 0);
+  assert.equal(transition.status, 'fulfilled');
+  assert.equal(late.reason?.code, 'HUMAN_CONTROL');
+  assert.equal(session.isPrivate(), false);
+});
+
 test('environment sessions never disclose to recorders or unrelated observers', async t => {
   const recipient = randomUUID(), observer = context('observer'), owner = context('observer', recipient);
   const session = terminal(t, recipient);

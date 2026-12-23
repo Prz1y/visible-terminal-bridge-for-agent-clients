@@ -1,7 +1,7 @@
 // Only the Windows helper that already owns the live ConPTY handle can
 // promote it. Never reopen a shell from a PID, command line or disk record.
 import { spawn } from 'node:child_process';
-import { lstat, mkdir, readdir } from 'node:fs/promises';
+import { lstat, mkdir, readdir, rmdir } from 'node:fs/promises';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { BridgeError, requireValue } from './errors.js';
@@ -18,25 +18,31 @@ export function recoveryWindow(value = process.env.VTB_RECOVERY_MS) {
   return Number(value);
 }
 
-export async function keepTerminal(terminal, policy, ended) {
+export async function keepTerminal(terminal, policy, ended, terminate, ownerLostAt) {
   const { root, session, brokerInstanceId, ownerPid, milliseconds } = policy;
   requireValue(process.platform === 'win32' && path.isAbsolute(root) && uuid.safeParse(session).success &&
     uuid.safeParse(brokerInstanceId).success && Number.isSafeInteger(ownerPid) && ownerPid > 0 &&
     recoveryWindow(String(milliseconds)) > 0, 'INVALID_RECOVERY', 'Invalid owner-loss policy.');
-  const claimBy = Date.now() + milliseconds;
+  const claimBy = ownerLostAt + milliseconds;
+  const available = () => !ended() && Date.now() < claimBy;
   // A broken stdout pipe is insufficient evidence of a broker crash.
   for (let i = 0; i < 20; i++) {
-    if (ended()) throw new Error('The PTY already ended.');
+    if (!available()) throw new Error('The recovery window ended.');
     try { process.kill(ownerPid, 0); }
     catch (error) {
       if (error.code === 'ESRCH') {
         requireValue((await lstat(root)).isDirectory(), 'UNSAFE_RUNTIME', 'The runtime directory changed.');
         const runtime = path.join(root, prefix + session);
         // No existing directory, grant, binding or registration may be adopted.
+        if (!available()) throw new Error('The recovery window ended.');
         await mkdir(runtime, { mode: 0o700 });
+        if (!available()) {
+          await rmdir(runtime);
+          throw new Error('The recovery window ended.');
+        }
         // Resolve the new endpoint before importing IPC, access or ownership.
         process.env.VTB_RUNTIME_DIR = runtime;
-        retained = { terminal, ended, claimBy, sourceSession: session, sourceInstance: brokerInstanceId };
+        retained = { terminal, ended, terminate, claimBy, sourceSession: session, sourceInstance: brokerInstanceId };
         await import('./broker.js');
         return;
       }

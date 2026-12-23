@@ -14,6 +14,9 @@ import { promisify } from 'node:util';
 export const exec = promisify(execFile);
 export const cwd = fileURLToPath(new URL('../', import.meta.url));
 export const cliPath = path.join(cwd, 'src', 'cli.js');
+// Detached startup can legitimately perform two Windows runtime checks,
+// each with cold PowerShell initialization, then seal and authenticate.
+export const startupTimeout = process.platform === 'win32' ? 120000 : 20000;
 
 export async function connect(endpoint) {
   const socket = net.createConnection(endpoint);
@@ -67,6 +70,19 @@ export async function waitForExit(pid) {
   assert.fail('The isolated broker did not exit');
 }
 
+// Windows can briefly report ENOTEMPTY after the last file was unlinked.
+// Retry only the empty directory itself. Unexpected files must fail the test.
+export async function removeEmptyRuntime(directory) {
+  for (let attempt = 0; ; attempt++) {
+    try { return await fs.rmdir(directory); }
+    catch (error) {
+      if (process.platform !== 'win32' || error.code !== 'ENOTEMPTY' || attempt >= 20 ||
+          (await fs.readdir(directory)).length) throw error;
+      await delay(50);
+    }
+  }
+}
+
 export async function isolated(test, settings = {}) {
   const runtime = await fs.mkdtemp(path.join(os.tmpdir(), 'vtb-wire-'));
   const env = { ...isolatedEnvironment(runtime), ...settings };
@@ -74,8 +90,7 @@ export async function isolated(test, settings = {}) {
   let started = false;
   const file = name => path.join(runtime, name);
   async function cli(...args) {
-    // Allow the initial PowerShell process to start before the ACL deadline.
-    const timeout = process.platform === 'win32' && args[0] === 'start' ? 50000 : 20000;
+    const timeout = args[0] === 'start' ? startupTimeout : 20000;
     const { stdout } = await exec(process.execPath, [cliPath, ...args], { cwd, env, windowsHide: true, timeout });
     return JSON.parse(stdout);
   }
@@ -115,6 +130,6 @@ export async function isolated(test, settings = {}) {
     const files = await fs.readdir(runtime);
     if (started || files.length) assert.deepEqual(files, ['broker.log']);
     await fs.rm(file('broker.log'), { force: true, maxRetries: 5 });
-    await fs.rmdir(runtime);
+    await removeEmptyRuntime(runtime);
   }
 }

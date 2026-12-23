@@ -200,6 +200,7 @@ def run(root, listener):
         info = cli(env, "info")
         assert info["access"]["principalId"] == grant["principalId"]
         assert info["sshHost"] == "test-relay" and info["brokerInstanceId"] == remote["VTB_BROKER_INSTANCE_ID"]
+        assert info["transport"] == "ssh" and "list.details" in info["capabilities"]["features"]
         print("PASS OpenSSH loopback, strict host verification, delegated grant and stale endpoint rejection")
         assert cli(env, "read", "same")["pid"] == target["pid"]
         assert cli(local, "read", "same")["pid"] == targets[0]["pid"]

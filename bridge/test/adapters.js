@@ -32,6 +32,29 @@ await isolated(async ({ cli, info, env }) => {
     assert.ok(['renew', 'events', 'operation_status', 'logs', 'replay', 'secret_status']
       .every(name => names.includes('terminal_' + name)));
     const online = await tool('info');
+    assert.equal(online.transport, 'local');
+    assert.ok(online.capabilities.features.includes('acquire.conversationId'));
+    const [item] = await tool('list');
+    assert.equal(item.captureOutput, false);
+    assert.equal(item.recoveryMs, 0);
+    const creationId = randomUUID();
+    const created = await tool('create', { name: 'retry', operationId: creationId, program: process.execPath,
+      args: ['test/tui-fixture.js'], captureOutput: true });
+    const repeated = await cli('new', '--name', 'retry', '--operation-id', creationId, '--capture-output',
+      '--program', process.execPath, '--', 'test/tui-fixture.js');
+    assert.equal(repeated.id, created.id);
+    assert.equal(repeated.pid, created.pid);
+    assert.equal((await tool('list')).find(i => i.id === repeated.id).captureOutput, true);
+    await cli('close', repeated.id);
+    await cli('forget', repeated.id);
+    const defaultId = randomUUID();
+    const bare = await tool('create', { operationId: defaultId, program: process.execPath });
+    const same = await cli('new', '--operation-id', defaultId, '--program', process.execPath,
+      '--cols', '100', '--rows', '30');
+    assert.equal(same.id, bare.id);
+    await cli('close', same.id);
+    await cli('forget', same.id);
+    console.log('PASS shared creation receipt across MCP and CLI and negotiated capture status');
     assert.equal(online.brokerInstanceId, info.brokerInstanceId);
     const { lease, control } = await tool('acquire', { session, ttlMs: 60000 });
     const { generation } = control;
@@ -78,6 +101,8 @@ await isolated(async ({ cli, info, env }) => {
     await pipe(['renew', session, '--lease-stdin', '--generation', String(bound.control.generation), ...flag],
       bound.lease, { ...env, VTB_CONVERSATION_ID: other });
     const actionId = randomUUID();
+    await tool('input', { session, conversationId, lease: bound.lease, keys: ['tab'] }, 'SCREEN_REQUIRED');
+    await tool('snapshot', { session, conversationId });
     await pipe(['key', session, '--lease-stdin', '--operation-id', actionId, 'tab'], bound.lease,
       { ...env, VTB_CONVERSATION_ID: conversationId });
     const query = ['operation-status', session, '--operation-id', actionId];
@@ -87,6 +112,9 @@ await isolated(async ({ cli, info, env }) => {
     const status = await tool('operation_status', { session, conversationId, operationId: actionId });
     assert.equal(status.state, 'submitted');
     await pipe(['release', session, '--lease-stdin', ...flag], bound.lease);
+    const log = await tool('logs', { session, limit: 100 });
+    assert.ok(log.entries.some(e => e.operationId === actionId && e.conversationTag));
+    assert.ok(!JSON.stringify(log).includes(conversationId));
     console.log('PASS conversation-bound MCP and CLI reconnects, explicit flag precedence and scoped receipts');
   } finally {
     await client.close();

@@ -15,8 +15,13 @@ therefore hosts each Windows PTY. This costs one Node process per live PTY.
 Normally only inherited pipes reach it. Its control channel carries start
 parameters and ordered operations. A lost broker channel closes the ConPTY
 by handle unless bounded [Windows recovery](RECOVERY.md) was explicitly
-enabled and owner death is confirmed. Process teardown
-reclaims resources even on failed starts and normal exits.
+enabled and owner death is confirmed. The helper resumes draining
+when its owner is gone and waits for native exit after requesting closure.
+This gives node-pty time to execute a close deferred until first terminal
+output. The helper bounds the exit-notification wait to six seconds.
+A synchronous native hang can still prevent that wait from completing.
+Owner-loss cleanup without exit evidence leaves the process outcome unknown. Process teardown reclaims resources even on failed
+starts and normal exits.
 
 Unix uses node-pty directly and requests its default SIGHUP on close.
 A program can ignore the signal. A failed exec after fork can produce an
@@ -28,9 +33,15 @@ the per-session xterm queue. Pipe drain and high/low watermarks (1 MiB and
 256 KiB of pending UTF-8, plus in-flight chunks) throttle producers. Drain
 continues during close. A resize updates xterm only after native acceptance.
 Writes confirm acceptance by node-pty. Native or application buffering may
-still delay or lose data. A local exit records the code and optional signal
-reported by node-pty after draining delivered output. An abnormal helper
-end without exit evidence leaves a lost session. Killing a process or losing
+still delay or lose data. On Windows the broker correlates each helper
+acknowledgement with its operation. Loss of the helper's control channel
+settles outstanding operations with an unconfirmed result. Final output
+continues to drain. An explicit startup failure returns SPAWN_FAILED.
+Control loss before the program PID is acknowledged returns STATE_UNKNOWN.
+
+A local exit records the code and optional signal reported by node-pty
+after draining delivered output. An abnormal helper end without exit
+evidence leaves a lost session. Killing a process or losing
 the owner can truncate output upstream. No local result proves SSH state,
 remote task success or safe replay.
 

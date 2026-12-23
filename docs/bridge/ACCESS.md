@@ -89,6 +89,8 @@ the PTY ends its views. Closing one viewer has no such effect.
   desktop viewer binds the pending view. The opener owns its view record but
   cannot send human input through that launch. Both the host view and its
   session must be visible for a tab. `close-others` requires `close-view`.
+  Neither permission lets an agent close the view currently held by a
+  human. Wait for that person to detach or hand off explicitly.
 - `secret-use` requires `create`. Register a one-use value for a specific
   recipient by specifying a principal ID and either a variable name or a
   create operation UUID. Without `--for` only the

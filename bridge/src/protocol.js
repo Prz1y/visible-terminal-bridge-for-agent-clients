@@ -130,6 +130,7 @@ export const auditEntry = z.discriminatedUnion('event', [
     disconnected: flag, expiresAt: timestamp.nullable() }),
   auditBase.extend({ event: z.literal('privacy'), action: z.enum(['pause', 'resume']), ...actor }),
   auditBase.extend({ event: z.literal('decision'), ...actor, operationId: uuid.nullable(), reason,
+    conversationTag: string.regex(/^[0-9a-f]{16}$/).optional(),
     action: z.enum(['acquire', 'renew', 'release', 'expire', 'revoke', 'takeover', 'grant', 'disconnect',
       'input', 'human-input', 'close', 'private', 'secret-use']),
     outcome: z.enum(['accepted', 'rejected', 'cancelled', 'queued', 'sent', 'submitted', 'unknown', 'duplicate']) }),
@@ -187,8 +188,9 @@ export const contract = {
   revoke: method(principal, principal.extend({ revoked: z.literal(true) })),
   ping: method(empty, object({ running: z.literal(true), pid: count, sessions: count, ...instance, health })),
   info: method(empty, info),
-  list: method(object({ status: status.optional() }),
-    z.array(sessionInfo.extend({ viewerCount: count, views: z.array(view) }))),
+  list: method(object({ status: status.optional(), details: z.literal(true).optional() }),
+    z.array(sessionInfo.extend({ viewerCount: count, views: z.array(view),
+      captureOutput: flag.optional(), recoveryMs: count.optional() }))),
   secret: method(object({ value: label.max(8192), principalId: uuid.optional(),
     purpose: z.literal('create-env').optional(), name: label.optional(), operationId: uuid.optional(),
     ttlMs: z.int().min(1000).max(300000).optional() }), object({ ref: uuid, expiresAt: timestamp })),
@@ -208,7 +210,8 @@ export const contract = {
     structured: flag.optional(), preferDelta }), snapshot),
   subscribe: method(target.extend({ since: count.optional(), preferDelta }), object({ subscriptionId: uuid, snapshot: richSnapshot })),
   unsubscribe: method(object({ subscriptionId: uuid }), object({ unsubscribed: z.literal(true) })),
-  logs: method(target.extend({ after: count.optional(), limit: z.int().min(1).max(100).optional(), recording: flag.optional() }),
+  logs: method(target.extend({ after: count.optional(), limit: z.int().min(1).max(100).optional(), recording: flag.optional(),
+    details: z.literal(true).optional() }),
     object({ status: auditStatus, entries: z.array(auditEntry), next: count, more: flag, gap: flag })),
   wait: method(target.extend({ conversationId, text: label, timeoutMs, afterRevision: count.optional(), preferDelta }),
     object({ matched: flag, reason: z.enum(['matched', 'timeout', 'exited', 'lost']), snapshot: observationScreen })),
@@ -238,7 +241,11 @@ export const contract = {
   forget: method(target, object({ session: uuid, forgotten: z.literal(true) })),
   stop: method(empty, object({ stopping: z.literal(true) })),
 };
-export const capabilities = Object.keys(contract).filter(name => name !== 'hello');
+export const methodNames = Object.keys(contract).filter(name => name !== 'hello');
+// Existing v2 peers accept an array of capability strings. Dotted names
+// describe behavior or optional fields, never new RPC methods.
+export const capabilities = [...methodNames, 'list.details', 'logs.details', 'grant.managed',
+  'acquire.conversationId', 'input.handoff', 'create.once', 'wait.fresh', 'close-view.human'];
 
 export function validateRequest(message, brokerInstanceId) {
   requireValue(envelope.safeParse(message).success, 'INVALID_REQUEST', 'Invalid request envelope.');
@@ -257,10 +264,10 @@ export function validateRequest(message, brokerInstanceId) {
   return params;
 }
 
-export function negotiate({ minProtocol, maxProtocol, requireCapabilities = [] }) {
+export function negotiate({ minProtocol, maxProtocol, requireCapabilities = [] }, available = capabilities) {
   requireValue(minProtocol <= maxProtocol, 'INVALID_PARAMS', 'Invalid protocol range.');
   requireValue(minProtocol <= protocol && maxProtocol >= protocol,
     'UNSUPPORTED_VERSION', 'No compatible bridge protocol version.');
-  requireValue(requireCapabilities.every(name => capabilities.includes(name)),
+  requireValue(requireCapabilities.every(name => available.includes(name)),
     'CAPABILITY_UNAVAILABLE', 'A required protocol capability is unavailable.');
 }

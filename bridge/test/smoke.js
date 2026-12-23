@@ -10,7 +10,7 @@ import * as pty from 'node-pty';
 import xterm from '@xterm/headless';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
-import { connect, isolatedEnvironment } from './wire.js';
+import { connect, isolatedEnvironment, removeEmptyRuntime, startupTimeout, waitForExit } from './wire.js';
 
 const exec = promisify(execFile);
 const directory = fileURLToPath(new URL('../', import.meta.url));
@@ -28,7 +28,7 @@ let passed = false;
 
 async function cli(...args) {
   const { stdout } = await exec(process.execPath, [cliPath, ...args], {
-    cwd: directory, env, windowsHide: true, timeout: 20000, maxBuffer: 8 * 1024 * 1024,
+    cwd: directory, env, windowsHide: true, timeout: args[0] === 'new' ? startupTimeout : 20000, maxBuffer: 8 * 1024 * 1024,
   });
   return JSON.parse(stdout);
 }
@@ -310,7 +310,10 @@ try {
   assert.equal(offline.brokerInstanceId, null);
   assert.equal(offline.health.status, 'offline');
   assert.equal(online.health.status, 'ready');
-  assert.deepEqual(online, { ...offline, brokerRunning: true, writeEnabled: true, access: online.access,
+  const features = online.capabilities.features;
+  assert.ok(features.includes('input.handoff') && features.includes('create.once'));
+  assert.deepEqual(online, { ...offline, transport: 'local', capabilities: { ...offline.capabilities, features },
+    brokerRunning: true, writeEnabled: true, access: online.access,
     brokerInstanceId: online.brokerInstanceId, health: online.health });
   const registration = JSON.parse(await fs.readFile(path.join(runtime, 'broker.json'), 'utf8'));
   assert.equal(online.brokerInstanceId, registration.brokerInstanceId);
@@ -555,6 +558,7 @@ try {
   if (views) await eventually(() => gone(views.tab.viewerPid), 'WT tab viewer exit');
   console.log(`PASS independent ${windows ? 'Windows CMD' : 'Unix shell'} lease and immediate nonzero exit observation`);
   await cli('stop');
+  await waitForExit(registration.pid);
   await eventually(async () => (await fs.readdir(runtime)).every(name => name === 'broker.log'), 'broker registration removal');
   console.log('PASS viewer detach preserves the PTY and explicit shutdown removes the broker registration');
   if (desktop) await testFailedLaunch();
@@ -579,7 +583,7 @@ try {
   } catch { /* The broker may already have stopped. */ }
   if (passed) {
     for (const name of ['broker.log', 'broker.json']) await fs.rm(path.join(runtime, name), { force: true });
-    await fs.rmdir(runtime).catch(() => {});
+    await removeEmptyRuntime(runtime);
   }
   // node-pty on Windows can keep native worker handles after a PTY exits.
   process.exit(passed ? 0 : 1);

@@ -13,6 +13,15 @@ their original settings. Do not restart an occupied runtime to change logging.
 | `VTB_AUDIT_BYTES` | Maximum segment size in bytes, default 4194304. |
 | `VTB_AUDIT_FILES` | Number of sealed and current segments to retain, default 4. |
 
+When several conversations share a credential, decision records for calls
+with a conversation UUID carry a `conversationTag`. The broker derives
+this opaque tag with an in-memory key scoped to this instance and the
+session and principal IDs. It does not record the conversation UUID.
+Tags distinguish cooperating conversations within that scope only. Use
+separate credentials for independent access and revocation. Online CLI and
+MCP readers negotiate `logs.details`. Raw clients must request
+`details: true` for tags. Older requests receive the original fields.
+
 Inspect `ping.health.audit` or online `info.health.audit` for `metadata`,
 `recording`, `pending`, `dropped`, `evicted` and `error`. Pending counts
 in-flight records. A PTY never waits for the journal. One asynchronous writer

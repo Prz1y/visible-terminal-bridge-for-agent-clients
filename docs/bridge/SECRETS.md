@@ -21,13 +21,19 @@ command line, ordinary terminal input or MCP tool arguments.
   `ttlMs` ranges from 1,000 to 300,000 and defaults to 300,000.
 * Use structured `create` parameters with `program`, `args` and
   `envRefs: { NAME: reference }`. Supply the matching `operationId` when
-  bound. It restricts reference use and does not deduplicate creation.
+  bound. It restricts reference use. On a broker advertising `create.once`,
+  this ID also [deduplicates creation](INPUT.md#once-per-terminal-creation).
+  Operation UUID case is immaterial. Keep the exact one-use reference.
   Windows `wsl: true` forwards the selected names with `/u` in `WSLENV`.
 * All references must match before any are consumed. Using one reference
   twice in a map fails. The broker consumes them immediately before the
   launch attempt, including when native startup fails. A client timeout
   or disconnect cannot undo consumption or prove whether startup succeeded.
-  Inspect session inventory and status. Never automatically repeat a launch.
+  A repeat of the same accepted create with its original operation ID and
+  unchanged parameters retrieves the existing session while that session
+  is retained, without consuming the references again. After an
+  unsuccessful or uncertain launch, inspect session inventory and reference
+  status before initiating a new operation.
 * `revoke-secret {ref}` invalidates an unused reference. Rotation and
   revocation of a recipient invalidate its pending references. A recipient
   or local control connection can query `secret-status {ref}` for

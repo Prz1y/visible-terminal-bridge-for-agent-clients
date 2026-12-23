@@ -11,7 +11,7 @@ import { promisify } from 'node:util';
 import { isBindingFile, validateBinding } from './bindings.js';
 import { BridgeError, requireValue } from './errors.js';
 import { ptyBackend } from './pty.js';
-import { protocol, capabilities, maxFrameBytes, uuid, contract, event, failure } from './protocol.js';
+import { protocol, methodNames, maxFrameBytes, uuid, contract, event, failure, requestId } from './protocol.js';
 
 const windows = process.platform === 'win32';
 
@@ -34,7 +34,7 @@ export function bridgeInfo(brokerInstanceId = null, health = { status: 'offline'
     ...implementation, protocol, brokerInstanceId, platform: process.platform, nodePath: process.execPath, cliPath,
     runtimeId: instance, runtimeDirectory, brokerRunning: health.status === 'ready', health,
     capabilities: {
-      methods: capabilities,
+      methods: methodNames,
       manualAttach: true, viewerHost: windows ? 'windows-terminal' : null,
       views: windows ? ['window', 'tab'] : [], closeView: true, focus: windows,
       ptyBackend, close: true, listStatus: ['all', 'active', 'exited', 'lost'], forget: true,
@@ -54,6 +54,14 @@ const helper = fileURLToPath(new URL('./windows-ipc.ps1', import.meta.url));
 const exec = promisify(execFile);
 const delegated = process.env.VTB_CREDENTIAL_FILE !== undefined;
 const managed = delegated && isBindingFile(process.env.VTB_CREDENTIAL_FILE);
+const powershellStartupMs = 30000;
+const windowsSecurityMs = 6000;
+const localConnectMs = 1000;
+const localHelloMs = 2000;
+// After the launcher's private log preparation, the broker itself still
+// prepares the runtime and seals the pipe before it can publish registration.
+const brokerPublishWaitMs = 8000 + (windows ? powershellStartupMs + 2 * windowsSecurityMs : 0);
+const prepareMarker = 'VTB_PREPARE';
 
 export function requireLocalOperator() {
   checkPermissionProfile();
@@ -71,25 +79,31 @@ async function windowsSecurity(mode, credential) {
   const controller = new AbortController();
   const expire = () => controller.abort();
   let phase = preparing ? 'PowerShell startup' : mode;
-  let timer = setTimeout(expire, preparing ? 30000 : 6000);
+  let timer = setTimeout(expire, preparing ? powershellStartupMs : windowsSecurityMs);
   try {
     const command = exec(powershell, args, { windowsHide: true, signal: controller.signal });
-    // Reset the deadline once, at the first byte. Only the completed
-    // helper with a valid marker can authorize runtime preparation.
-    if (preparing) command.child.stdout?.once('data', () => {
-      if (controller.signal.aborted) return;
+    // The marker is one complete line, possibly split across stream chunks.
+    // Only successful completion of the helper authorizes preparation.
+    let line = '';
+    let markerSeen = false;
+    if (preparing) command.child.stdout?.on('data', function onMarker(data) {
+      line += data;
+      if (!line.includes('\n') && line.length <= prepareMarker.length + 1) return;
+      command.child.stdout.off('data', onMarker);
+      if (controller.signal.aborted || (line !== prepareMarker + '\r\n' && line !== prepareMarker + '\n')) return;
+      markerSeen = true;
       clearTimeout(timer);
       phase = mode;
-      timer = setTimeout(expire, 6000);
+      timer = setTimeout(expire, windowsSecurityMs);
     });
     const { stdout } = await command;
     controller.signal.throwIfAborted();
-    if (preparing && stdout.trim() !== 'VTB_PREPARE') throw new Error('Missing preparation marker');
+    if (preparing && (!markerSeen || stdout.trim() !== prepareMarker)) throw new Error('Missing preparation marker');
   } catch (error) {
     if (controller.signal.aborted) {
       throw new BridgeError('UNSAFE_RUNTIME', `Windows ${phase} timed out. Access denied.`);
     }
-    if (error.code === 2) throw new BridgeError('BROKER_UNAVAILABLE', 'The local bridge is not running.');
+    if (mode === 'Check' && error.code === 2) throw new BridgeError('BROKER_UNAVAILABLE', 'The local bridge is not running.');
     throw new BridgeError('UNSAFE_RUNTIME', `Windows ${mode} could not verify private runtime or named pipe access.`);
   } finally {
     clearTimeout(timer);
@@ -243,13 +257,18 @@ export class JsonPeer extends EventEmitter {
   }
 
   send(message) {
-    if (this.closed || this.socket.destroyed) return false;
+    if (this.closed || this.socket.destroyed || this.socket.writableEnded || !this.socket.writable) return false;
     const line = JSON.stringify(message) + '\n';
     if (this.socket.writableLength + Buffer.byteLength(line) > maxFrameBytes) {
       this.socket.destroy();
       return false;
     }
-    this.socket.write(line);
+    try { this.socket.write(line); }
+    catch (error) {
+      // Once handed to the stream, delivery may be unknown. Closing the
+      // peer rejects outstanding requests with that distinction intact.
+      this.socket.destroy(error);
+    }
     return true;
   }
 
@@ -276,23 +295,33 @@ export class BridgeClient extends EventEmitter {
         this.emit('event', message);
         return;
       }
-      const pending = this.requests.get(message?.id);
+      if (!requestId.safeParse(message?.id).success || message.id >= this.nextId) return peer.socket.destroy();
+      const pending = this.requests.get(message.id);
+      // A locally timed-out request may still have a reply in flight.
       if (!pending) return;
       this.requests.delete(message.id);
       clearTimeout(pending.timer);
-      if (pending.method === 'hello' && message.result && message.result.protocol !== protocol) {
-        pending.reject(new BridgeError('UNSUPPORTED_VERSION', 'Upgrade the broker to protocol 2.'));
-      } else if (message.result && ['hello', 'info', 'ping'].includes(pending.method) &&
-        !(pending.method === 'hello' && !this.registration) &&
-        (!current(message.result) || (pending.method === 'hello' ? message.result.pid : message.result.health?.pid) !== this.registration.pid)) {
-        pending.reject(new BridgeError('STALE_INSTANCE', 'The broker does not match its registration.'));
-        peer.socket.destroy();
-      } else if (message.error ? !failure.safeParse(message).success :
-        !Object.hasOwn(contract, pending.method) || !contract[pending.method].result.safeParse(message.result).success) {
+      const failed = Object.hasOwn(message, 'error');
+      const validEnvelope = failed ? failure.safeParse(message).success :
+        Object.hasOwn(message, 'result') && Object.keys(message).length === 2;
+      if (!validEnvelope) {
         pending.reject(new BridgeError('STATE_UNKNOWN', 'Invalid broker response. Check the session before retrying.'));
         peer.socket.destroy();
-      } else if (message.error) pending.reject(new BridgeError(message.error.code, message.error.message));
-      else {
+      } else if (failed) {
+        pending.reject(new BridgeError(message.error.code, message.error.message));
+      } else if (pending.method === 'hello' && message.result && message.result.protocol !== protocol) {
+        pending.reject(new BridgeError('UNSUPPORTED_VERSION', 'Upgrade the broker to protocol 2.'));
+        peer.socket.destroy();
+      } else if (message.result && ['hello', 'info', 'ping'].includes(pending.method) &&
+        !(pending.method === 'hello' && !this.registration) &&
+        (!current(message.result) || (pending.method === 'hello' ? message.result.pid : message.result.health?.pid) !== this.registration.pid ||
+          pending.method === 'ping' && message.result.pid !== this.registration.pid)) {
+        pending.reject(new BridgeError('STALE_INSTANCE', 'The broker does not match its registration.'));
+        peer.socket.destroy();
+      } else if (!Object.hasOwn(contract, pending.method) || !contract[pending.method].result.safeParse(message.result).success) {
+        pending.reject(new BridgeError('STATE_UNKNOWN', 'Invalid broker response. Check the session before retrying.'));
+        peer.socket.destroy();
+      } else {
         if (pending.method === 'hello' && !this.registration) {
           const { runtimeId, brokerInstanceId, pid } = message.result;
           this.registration = { runtimeId, brokerInstanceId, pid };
@@ -318,10 +347,14 @@ export class BridgeClient extends EventEmitter {
         reject(new BridgeError('REQUEST_TIMEOUT', 'The bridge did not respond in time. Read the session before retrying input.'));
       }, timeoutMs);
       this.requests.set(id, { method, resolve, reject, timer });
-      if (!this.peer.send({ id, method, params, brokerInstanceId: this.registration?.brokerInstanceId })) {
+      try {
+        if (!this.peer.send({ id, method, params, brokerInstanceId: this.registration?.brokerInstanceId })) {
+          throw new BridgeError('DISCONNECTED', 'The bridge could not accept the request.');
+        }
+      } catch (error) {
         clearTimeout(timer);
         this.requests.delete(id);
-        reject(new BridgeError('DISCONNECTED', 'The bridge could not accept the request.'));
+        reject(error);
       }
     });
   }
@@ -334,20 +367,30 @@ export class BridgeClient extends EventEmitter {
 async function connectExisting(role, lifecycleEvents = false) {
   const { credential, registration, binding } = await readCredentials();
   const socket = net.createConnection(endpoint);
+  const client = new BridgeClient(new JsonPeer(socket), registration);
   try {
     await new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
-        socket.destroy();
-        reject(new BridgeError('BROKER_UNAVAILABLE', 'The local broker connection timed out.'));
-      }, 1000);
-      socket.once('connect', () => { clearTimeout(timer); resolve(); });
-      socket.once('error', () => { clearTimeout(timer); reject(new BridgeError('BROKER_UNAVAILABLE', 'The local terminal bridge is not running.')); });
+        finish(new BridgeError('BROKER_UNAVAILABLE', 'The local broker connection timed out.'));
+      }, localConnectMs);
+      function finish(error) {
+        clearTimeout(timer);
+        socket.off('connect', connected);
+        socket.off('error', unavailable);
+        socket.off('close', unavailable);
+        if (error) reject(error);
+        else resolve();
+      }
+      const connected = () => finish();
+      const unavailable = () => finish(new BridgeError('BROKER_UNAVAILABLE', 'The local terminal bridge is not running.'));
+      socket.once('connect', connected);
+      socket.once('error', unavailable);
+      socket.once('close', unavailable);
     });
-    const client = new BridgeClient(new JsonPeer(socket), registration);
     client.hello = await client.request('hello', {
       minProtocol: protocol, maxProtocol: protocol,
       ...credential, role, lifecycleEvents, permissionProfile: process.env.CODEX_PERMISSION_PROFILE ?? null,
-    }, 2000);
+    }, localHelloMs);
     requireValue(client.hello.access.principalId === credential.principalId && client.hello.runtimeId === instance, 'STALE_INSTANCE', 'Unexpected bridge runtime.');
     requireValue(!binding || client.hello.access.role !== 'control' &&
       client.hello.access.role === (role ?? binding.policy.role) && client.hello.access.displayName === binding.policy.displayName,
@@ -355,6 +398,9 @@ async function connectExisting(role, lifecycleEvents = false) {
     return client;
   } catch (error) {
     socket.destroy();
+    if (['STATE_UNKNOWN', 'DISCONNECTED', 'REQUEST_TIMEOUT'].includes(error.code) && processGone(registration.pid)) {
+      throw new BridgeError('BROKER_UNAVAILABLE', 'The registered broker exited during connection.');
+    }
     throw error;
   }
 }
@@ -377,13 +423,16 @@ async function startBroker(role, lifecycleEvents) {
     closeSync(log);
   }
 
-  const deadline = Date.now() + 8000;
-  while (!failed && Date.now() < deadline) {
+  const deadline = performance.now() + brokerPublishWaitMs;
+  while (performance.now() < deadline) {
+    // Even if our contender has failed, another authorized starter may have
+    // published the winning broker. Probe before honoring that failure.
     try {
       return await connectExisting(role, lifecycleEvents);
     } catch (error) {
       if (error.code !== 'BROKER_UNAVAILABLE') throw error;
-      await new Promise(resolve => setTimeout(resolve, 100));
+      if (failed) break;
+      await new Promise(resolve => setTimeout(resolve, Math.min(100, Math.max(0, deadline - performance.now()))));
     }
   }
   throw new BridgeError('BROKER_START_FAILED', 'No healthy broker. Check the private broker.log and run start --foreground in an approved persistent operator terminal.');
@@ -424,7 +473,12 @@ export async function discoverBridge(role) {
   try {
     client = await connectBridge({ role });
     const info = await client.request('info');
-    return client.sshHost ? { ...info, sshHost: client.sshHost } : info;
+    info.capabilities.features = client.hello.capabilities.filter(name => name.includes('.'));
+    // This is the verified path to the broker, independent of any shell or
+    // SSH process running inside one of the PTYs.
+    info.transport = client.sshHost ? 'ssh' : 'local';
+    if (client.sshHost) info.sshHost = client.sshHost;
+    return info;
   } catch (error) {
     if (error.code === 'BROKER_UNAVAILABLE' && process.env.VTB_SSH_HOST === undefined) {
       const registration = await readRegistration();

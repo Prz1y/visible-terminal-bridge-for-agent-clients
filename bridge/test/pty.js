@@ -1,12 +1,15 @@
 import assert from 'node:assert/strict';
 import { constants, existsSync } from 'node:fs';
 import { chmod, copyFile, link, realpath, stat, symlink, unlink, writeFile } from 'node:fs/promises';
-import { createRequire } from 'node:module';
+import { randomUUID } from 'node:crypto';
+import { createRequire, syncBuiltinESMExports } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { ensureDarwinHelper } from '../src/darwin-pty.js';
-import { cwd, exec, isolated } from './wire.js';
+import { startPty } from '../src/pty.js';
+import { userEnvironment } from '../src/secrets.js';
+import { cwd, exec, isolated, waitForExit } from './wire.js';
 
 const windows = process.platform === 'win32';
 console.log(process.platform, os.release(), process.version, 'node-pty', createRequire(import.meta.url)('node-pty/package.json').version);
@@ -52,6 +55,89 @@ async function checkDarwinHelper(file) {
   }
 }
 
+// Observe the real private helper through the usual startPty entry point.
+// Only this fixture process temporarily intercepts the built-in fork call.
+function observedPty(options, onData, onEnd, configure) {
+  const childProcess = createRequire(import.meta.url)('node:child_process');
+  const fork = childProcess.fork;
+  let helper;
+  childProcess.fork = (...args) => {
+    helper = fork(...args);
+    configure?.(helper);
+    return helper;
+  };
+  syncBuiltinESMExports();
+  try {
+    const pty = startPty(options, onData, onEnd);
+    return { pty, helper };
+  } finally {
+    childProcess.fork = fork;
+    syncBuiltinESMExports();
+  }
+}
+
+async function checkHelperLoss(root, env) {
+  const options = { program: process.execPath, args: ['-e', 'setTimeout(() => {}, 15000)'],
+    cwd: root, env: userEnvironment(env), cols: 80, rows: 24 };
+  const failedStart = observedPty(options, () => {}, () => assert.fail('Unconfirmed startup became a session'), helper => {
+    // Lose the startup acknowledgement with a live helper process.
+    helper.send = (_message, reply) => {
+      queueMicrotask(() => reply(new Error('synthetic IPC failure')));
+      return false;
+    };
+  });
+  try {
+    await Promise.race([
+      assert.rejects(failedStart.pty.started, { code: 'STATE_UNKNOWN' }),
+      delay(3000, undefined, { ref: false }).then(() => assert.fail('Startup failure did not settle')),
+    ]);
+    await waitForExit(failedStart.helper.pid);
+  } finally {
+    if (failedStart.helper.connected) failedStart.helper.disconnect();
+    if (failedStart.helper.exitCode === null && failedStart.helper.signalCode === null) failedStart.helper.kill('SIGKILL');
+  }
+
+  let outcome;
+  const recovery = { root, session: randomUUID(), brokerInstanceId: randomUUID(),
+    ownerPid: process.pid, milliseconds: 30000 };
+  const { pty, helper } = observedPty({ ...options, recovery }, () => {}, exit => { outcome = { exit }; });
+  let pid;
+  try {
+    pid = await pty.started;
+    // Drop a control send while the helper and owner are still running.
+    // Recovery must refuse promotion and complete native handle closure.
+    const operations = [];
+    helper.send = (message, reply) => {
+      operations.push(message.id);
+      if (operations.length === 1) queueMicrotask(() => reply(new Error('synthetic IPC failure')));
+      return true;
+    };
+    await Promise.race([
+      Promise.all([
+        assert.rejects(pty.write('fixture'), { code: 'PTY_WRITE_FAILED' }),
+        assert.rejects(pty.resize(90, 30), { code: 'PTY_RESIZE_FAILED' }),
+      ]),
+      delay(3000, undefined, { ref: false }).then(() => assert.fail('Pending operations did not settle')),
+    ]);
+    assert.equal(helper.exitCode, null, 'Pending operations waited for process exit');
+    assert.equal(operations.length, 2);
+    helper.emit('message', { id: operations[1], ok: true }); // A late acknowledgement cannot settle another call.
+    await assert.rejects(pty.resize(90, 30), { code: 'PTY_RESIZE_FAILED' });
+    assert.equal(operations.length, 2);
+    await waitForExit(helper.pid);
+    await waitForExit(pid);
+    const deadline = Date.now() + 3000;
+    while (!outcome && Date.now() < deadline) await delay(20);
+    assert.deepEqual(outcome, { exit: null });
+    assert.ok(!existsSync(path.join(root, 'recovery-' + recovery.session)));
+  } finally {
+    if (helper.connected) helper.disconnect();
+    helper.stdout.resume();
+    if (helper.exitCode === null && helper.signalCode === null) helper.kill('SIGKILL');
+  }
+  console.log('PASS uncertain startup and IPC send failure, pending operations settle, helper and PTY exit, owner remains live');
+}
+
 await isolated(async ({ info, registration, peer, hello, env, file }) => {
   if (process.platform === 'darwin') await checkDarwinHelper(file);
   const manager = await peer();
@@ -63,6 +149,7 @@ await isolated(async ({ info, registration, peer, hello, env, file }) => {
   console.log('broker', broker, info.runtimeId, info.brokerInstanceId);
   // PowerShell expands short Windows temp paths (RUNNER~1) in Get-Location.
   const runtime = windows ? await realpath(env.VTB_RUNTIME_DIR) : env.VTB_RUNTIME_DIR;
+  if (windows) await checkHelperLoss(runtime, env);
   async function wait(session, text) {
     const { matched, snapshot } = await call('wait', { session, text, timeoutMs: 8000 });
     assert.ok(matched, 'Missing ' + text + ' in ' + snapshot.lines.join('\n'));

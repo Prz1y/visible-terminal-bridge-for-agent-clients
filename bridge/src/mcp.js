@@ -67,8 +67,8 @@ export async function runMcp(args = []) {
     inputSchema: {}, annotations: readOnly,
   }, () => call('info'));
   register('terminal_list', {
-    description: 'List shared sessions, owners and views. Prefer active for selection. Defaults to all, including retained exits.',
-    inputSchema: contract.list.params.shape, annotations: readOnly,
+    description: 'List sessions, owners, views, capture and recovery settings. Prefer active. Defaults to all.',
+    inputSchema: contract.list.params.omit({ details: true }).shape, annotations: readOnly,
   }, params => call('list', params));
   register('terminal_snapshot', {
     description: 'Read the actual rendered terminal screen and cursor. Supply a previous revision for changed rows.',
@@ -80,7 +80,7 @@ export async function runMcp(args = []) {
     inputSchema: contract.output.params.shape, annotations: readOnly,
   }, params => call('output', params, { exact: true }));
   register('terminal_wait', {
-    description: 'Wait for literal text on the active terminal screen without sending input.',
+    description: 'Wait for visible text. Use afterRevision for a new occurrence. Echo is not command success.',
     inputSchema: named('wait'), annotations: readOnly,
   }, (params, extra) => call('wait', params, { timeoutMs: (params.timeoutMs ?? 10000) + 3000, signal: extra.signal }));
   register('terminal_events', {
@@ -100,7 +100,7 @@ export async function runMcp(args = []) {
     register(recording ? 'terminal_replay' : 'terminal_logs', {
       description: recording ? 'Read one authorized recording page for offline replay. No terminal input.' :
         'Read an authorized page of audit metadata. Use next as the following after cursor. Inspect gap.',
-      inputSchema: contract.logs.params.omit({ recording: true }).shape, annotations: readOnly,
+      inputSchema: contract.logs.params.omit({ recording: true, details: true }).shape, annotations: readOnly,
     }, params => call('logs', { ...params, recording }));
   }
 
@@ -108,7 +108,7 @@ export async function runMcp(args = []) {
   // Client permissions and per-session human priority still apply.
   if (values['allow-write']) {
     register('terminal_create', {
-      description: 'Create a PTY. Optional captureOutput retains 16 MiB in memory for nonsecret logs only. For secrets use envRefs from local secret --stdin, never values.',
+      description: 'Create a PTY. Save an operationId UUID for retries. captureOutput retains 16 MiB of nonsecret logs. Use local secret --stdin references in envRefs, never values.',
       inputSchema: contract.create.params.shape,
     }, params => call('create', { ...params, cwd: params.cwd || (process.env.VTB_SSH_HOST ? undefined : process.cwd()) }, { autoStart: true }));
     register('terminal_attach', {
@@ -120,11 +120,11 @@ export async function runMcp(args = []) {
       inputSchema: contract.focus.params.shape,
     }, params => call('focus', params));
     register('terminal_close_view', {
-      description: 'Detach only this authorized view. Preserve its underlying session, input owner and other views.',
+      description: 'Detach one authorized view. A human-controlled view must be handed off first. The PTY remains live.',
       inputSchema: contract['close-view'].params.shape,
     }, params => call('close-view', params));
     register('terminal_acquire', {
-      description: 'Acquire once when available. Keep the lease. Use one fresh conversationId UUID per chat and repeat it on reads, writes, status, renewal, release and close. Wait for explicit human handoff.',
+      description: 'Acquire once when available. Keep the lease and read before writing. Use one conversationId UUID per chat on reads, writes, status, renewal, release and close.',
       inputSchema: { session, ...contract.acquire.params.omit({ session: true, agent: true }).shape },
     }, params => call('acquire', { ...params, agent }));
     register('terminal_renew', {

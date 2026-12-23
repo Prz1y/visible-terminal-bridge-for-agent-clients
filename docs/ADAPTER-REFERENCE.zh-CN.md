@@ -2,7 +2,7 @@
 
 [English](ADAPTER-REFERENCE.md) · **简体中文** · [接入指南](AGENT-INTEGRATION.zh-CN.md) · [工作原理](HOW-IT-WORKS.zh-CN.md) · [文档中心](README.zh-CN.md)
 
-本文面向开发 Agent 框架、桌面应用或工具执行器的读者，对应 **0.3.0，协议 2**。先新建一个可以随时结束的测试终端，按[接入指南](AGENT-INTEGRATION.zh-CN.md#准备一个测试会话)分配独立凭据。具体字段以[公开协议](bridge/PROTOCOL.md)和[协议定义源码](../bridge/src/protocol.js)为准。
+本文面向开发 Agent 框架、桌面应用或工具执行器的读者，适用于 **协议 2**。使用扩展行为前，请检查已连接 Broker 返回的 `capabilities.features`。先新建一个可以随时结束的测试终端，按[接入指南](AGENT-INTEGRATION.zh-CN.md#准备一个测试会话)分配独立凭据。具体字段以[公开协议](bridge/PROTOCOL.md)和[协议定义源码](../bridge/src/protocol.js)为准。
 
 ## 选择调用接口
 
@@ -107,12 +107,12 @@ try {
 | `viewId` | 一个窗口、标签页或手动连接的视图。`open.requestId` 用来合并相同的打开请求。 |
 | `control.generation` | 控制权的代次，与当前租约一起使用。 |
 | `revision` / `baseRevision` | 屏幕当前版本和应用增量所需的准确旧版本。 |
-| `id` / `operationId` | 一次通信请求和一次逻辑输入。仅更换请求编号并不能保证命令只执行一次。 |
+| `id` / `operationId` | 一次通信请求和一次逻辑操作。创建会话和输入命令时分别保存操作编号。 |
 | `sequence` / `subscriptionId` | 整条连接的事件顺序和该连接上的一次订阅。 |
 
-**回执丢了怎么办？** 用提交时的身份、实例、会话和操作 UUID 查询 `operation-status`。`queued` 和 `sent` 可能仍在处理中。`submitted` 表示后端已接收输入。`cancelled` 和 `rejected` 表示未提交。`unknown` 需要另查证据。任何情况下都不要自动重发。
+**输入回执丢失时**，用提交时的身份、对话、实例、会话和操作 UUID 查询 `operation-status`。`queued` 和 `sent` 可能仍在处理中。`submitted` 表示后端已接收输入。`cancelled` 和 `rejected` 表示未提交。`unknown` 需要另查证据。不要自动重发。每个会话最多保留 4,096 条显式输入记录，操作结束后保留 5 分钟。
 
-每个会话最多保留 4,096 条显式操作记录，操作结束后保留 5 分钟。完全相同的重复请求可以复用提交回执。修改了动作却沿用原 UUID，可能返回 `OPERATION_CONFLICT`。这些去重规则针对输入。新建会话时，操作 UUID 可以绑定秘密引用，但不保证创建操作只执行一次。
+**创建会话前**，检查[协议能力](bridge/PROTOCOL.md#protocol-2-feature-discovery)，生成并保存新的 `operationId`。支持 `create.once` 时，同一身份在同一 Broker 实例上按原参数重试会返回原会话，修改参数会收到 `OPERATION_CONFLICT`。会话被清除或淘汰后的 5 分钟内，同一操作也不会再次启动进程。实例改变、记录过期或结果不明时，先检查会话列表和实际任务。[创建去重的边界](bridge/INPUT.md#once-per-terminal-creation)
 
 ## 从公开协议接入
 

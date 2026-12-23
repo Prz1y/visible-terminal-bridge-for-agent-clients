@@ -1,9 +1,9 @@
 # Input ownership and submission
 
-Use matching protocol 2 builds. Discover `renew` and `operation-status` in
-hello. The method list alone does not identify brokers that support
-`conversationId`. Older strict brokers reject this field with `INVALID_PARAMS`.
-Upgrade the broker before using it. Never retry a rejected call without the ID.
+Use matching protocol 2 builds. In `hello.capabilities`, look for `renew`,
+`operation-status`, `acquire.conversationId` and `input.handoff`. An older
+broker may lack a safeguard even if it accepts the same parameters.
+Never retry a rejected call without its conversation or operation ID.
 
 ## Who can write
 
@@ -33,10 +33,15 @@ Upgrade the broker before using it. Never retry a rejected call without the ID.
   editing. It runs after the view's preceding writes. No newline, interrupt
   or editing key is added. A generic PTY cannot report all application edit
   buffers. Keep control if the context is unsuitable for handoff.
-  The new holder must acquire, then obtain a snapshot or wait result under
-  that generation and conversation with input permission before the first
-  write. Passive reads by observers do not satisfy this step. Otherwise input fails with
-  `SCREEN_REQUIRED`. An optional `expectRevision` further pins the screen.
+
+After **each** acquisition, read the screen with `snapshot` or `wait` under
+the new generation and conversation. Check for an unfinished command or
+prompt before typing. The broker enforces this after a previous owner,
+including agent release, expiry and revocation. A read by an observer,
+another bound conversation, or while the last writer's submission is still
+pending cannot satisfy this check. On `SCREEN_REQUIRED` read again.
+Pass `expectRevision` to reject a change between that read and submission.
+The bridge never inserts a newline or clears application input on handoff.
 
 ## Sharing a client across conversations
 
@@ -74,7 +79,8 @@ and use `renew` for extensions. Bind the next acquisition to a conversation.
 
 Send `input {session, lease, conversationId?, generation?, operationId?, expectRevision?, ...}`
 with one of `text`, `line` or `keys`. Keep the business UUID separately from
-the wire request ID. Legacy callers omitting it receive the original receipt
+the wire request ID. Reformatting an operation UUID in upper or lower case
+does not create a new action. Legacy callers omitting it receive the original receipt
 without deduplication. A supplied ID appears in the receipt.
 
 The broker retains up to 4,096 explicit operations per session in memory for
@@ -107,8 +113,47 @@ guarantee. An observation timeout says nothing about command completion.
 Only submission waits on preceding backend acknowledgements. Read-only
 observation can continue across handoff without gaining further write access.
 
+### Waiting for text
+
+Plain `wait` searches the visible screen. With `afterRevision` or an input's
+`observe.text`, a later revision alone is insufficient. A visible occurrence
+must appear or the count must increase. This ignores an old success marker
+carried forward by a redraw or scroll. An evicted baseline starts the check
+at the current screen. A marker that scrolls away between frames, or is
+replaced with identical text, can be missed. Use a fresh marker for each
+action and build it in the program so the typed command cannot echo it.
+Validate the exit status or expected output separately.
+
 The session emits internal `decision` events at transitions and submissions
 with UTC time, action, principal, session, view, generation, operation ID,
 outcome and reason code. These events omit input, labels, leases and credentials.
 Run `npm run test:lease` for deterministic blocking cases and a real PTY
 counter through the public protocol.
+
+## Once per terminal creation
+
+Discover `create.once` in hello. Generate and save a new `operationId` UUID
+before each logical `create`, including ordinary launches without secret
+references. A caller omitting the ID makes an independent launch request.
+The broker scopes the ID to the authenticated principal in this instance.
+The first accepted launch binds its parameters. A repeat with the same
+effective parameters joins the pending startup or returns current information
+about its existing PTY. Defaults are applied before comparison, so an omitted
+argument list matches an empty list. Argument order must match. Operation UUID casing and
+JSON object member order are immaterial. A changed request fails with
+`OPERATION_CONFLICT`. Normal create permissions and session visibility
+still apply, including after credential replacement. An ordinary client
+disconnect does not undo a submitted launch.
+
+The broker retains up to 4,096 creation records, including pending and
+successful operations. Successful records last for the lifetime of the
+retained session and five minutes after it is forgotten or evicted. An
+exact repeat after removal fails with `SESSION_NOT_FOUND` during that
+five-minute period. If the broker cannot establish startup, it reports
+`STATE_UNKNOWN` and retains that outcome for five minutes. Exhaustion
+refuses new IDs with `OPERATION_LIMIT`. Definite validation or startup
+failures can be corrected, but any reference already consumed remains
+consumed. The in-memory operation record contains identifiers, a keyed
+parameter digest and pending, outcome and expiry metadata. Once a record
+expires, or after broker restart, that ID has no deduplication guarantee.
+Inspect session inventory before launching a new operation.

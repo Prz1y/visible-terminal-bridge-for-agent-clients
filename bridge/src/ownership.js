@@ -40,16 +40,24 @@ async function claim() {
   const entries = await fs.readdir(directory);
   requireValue(entries.length === 1, 'INVALID_REGISTRATION', invalid);
   const [pid, id] = entries[0].split('.');
-  requireValue(/^[1-9][0-9]*$/.test(pid) && Number.isSafeInteger(Number(pid)) && uuid.safeParse(id).success,
+  requireValue(/^[1-9][0-9]*$/.test(pid) && Number.isSafeInteger(Number(pid)) && uuid.safeParse(id).success &&
+    entries[0] === pid + '.' + id,
     'INVALID_REGISTRATION', invalid);
   if (!processGone(Number(pid))) throw occupied();
   const file = path.join(directory, entries[0]);
   if (!await verifyPath(file, 'file', true)) throw occupied();
   const old = await readJSON(file, true);
   if (old === undefined) throw occupied();
-  requireValue(old?.brokerInstanceId === id && old.pid === Number(pid) && key(old) === entries[0] &&
-    old.runtimeId === identity.runtimeId && old.endpoint === endpoint && old.protocol === protocol,
+  requireValue(uuid.safeParse(old?.brokerInstanceId).success && Number.isSafeInteger(old.pid) && old.pid > 0 &&
+    old.runtimeId === identity.runtimeId && old.endpoint === endpoint && old.protocol === protocol &&
+    old.credentials && typeof old.credentials === 'object' && !Array.isArray(old.credentials),
     'INVALID_REGISTRATION', invalid);
+  // Reclamation first renames the marker to the new claimant's token, then
+  // cleans the old owner's files. If that claimant also crashes, the marker
+  // still contains the previous record. Both recorded PIDs must be absent.
+  const previousOwner = old.pid === Number(pid);
+  requireValue(previousOwner === (old.brokerInstanceId === id), 'INVALID_REGISTRATION', invalid);
+  if (!previousOwner && !processGone(old.pid)) throw occupied();
   try { await fs.rename(file, marker); }
   catch (error) {
     if (error.code === 'ENOENT') throw occupied();
@@ -132,11 +140,13 @@ export async function claimRuntime() {
   }
 }
 
+export function recordEndpoint() {
+  if (process.platform === 'win32') return;
+  owned.socketId = socketId();
+  publishPrivate(marker, owned);
+}
+
 export function publishRegistration(recovery) {
-  if (process.platform !== 'win32') {
-    owned.socketId = socketId();
-    publishPrivate(marker, owned);
-  }
   publishPrivate(registrationPath, recovery ? { ...registration, recovery } : registration);
 }
 

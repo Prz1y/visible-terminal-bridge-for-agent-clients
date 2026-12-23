@@ -5,13 +5,15 @@ import { once } from 'node:events';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { Duplex } from 'node:stream';
 import { setTimeout as delay } from 'node:timers/promises';
+import { pathToFileURL } from 'node:url';
 import xterm from '@xterm/headless';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { startPty } from '../src/pty.js';
 import { TerminalSession } from '../src/session.js';
-import { cliPath, connect, cwd, exec, isolatedEnvironment } from './wire.js';
+import { cliPath, connect, cwd, exec, isolatedEnvironment, removeEmptyRuntime, startupTimeout } from './wire.js';
 
 const windows = process.platform === 'win32';
 const runtime = await fs.mkdtemp(path.join(os.tmpdir(), 'vtb-lifecycle-'));
@@ -25,7 +27,8 @@ const sockets = new Set();
 let viewer, mcp, foreground;
 
 function run(args, extra) {
-  return exec(process.execPath, [cliPath, ...args], { cwd, env: { ...env, ...extra }, windowsHide: true, timeout: 22000 });
+  return exec(process.execPath, [cliPath, ...args], { cwd, env: { ...env, ...extra }, windowsHide: true,
+    timeout: args[0] === 'start' ? startupTimeout : 22000 });
 }
 async function cli(...args) {
   return JSON.parse((await run(args)).stdout);
@@ -37,8 +40,8 @@ function gone(pid) {
   try { process.kill(pid, 0); return false; }
   catch (error) { if (error.code === 'ESRCH') return true; throw error; }
 }
-async function until(check, description) {
-  const deadline = Date.now() + 10000;
+async function until(check, description, timeout = 10000) {
+  const deadline = Date.now() + timeout;
   while (Date.now() < deadline) {
     const value = await check();
     if (value) return value;
@@ -113,6 +116,122 @@ async function stop(pid) {
   }
 }
 
+async function clientTransport(ping) {
+  process.env.VTB_RUNTIME_DIR = runtime;
+  const { BridgeClient, JsonPeer, runtimeDirectory } = await import('../src/ipc.js');
+  assert.equal(runtimeDirectory, runtime);
+  const { runtimeId, brokerInstanceId, pid } = ping;
+  const registration = { runtimeId, brokerInstanceId, pid };
+  function channel(write) {
+    const sent = [];
+    const stream = new Duplex({ read() {}, write: write ?? ((chunk, encoding, done) => {
+      sent.push(JSON.parse(chunk.toString()));
+      done();
+    }) });
+    const client = new BridgeClient(new JsonPeer(stream), registration);
+    const reply = message => stream.push(Buffer.from(JSON.stringify(message) + '\n'));
+    return { client, stream, sent, reply };
+  }
+  const { client, stream, sent, reply } = channel();
+  try {
+    const circular = {};
+    circular.self = circular;
+    await assert.rejects(client.request('stop', circular), TypeError);
+    assert.equal(client.requests.size, 0);
+    await assert.rejects(client.request('stop', {}, 10), { code: 'REQUEST_TIMEOUT' });
+    const staleId = sent.at(-1).id;
+    const failure = assert.rejects(client.request('stop'), { code: 'SESSIONS_RUNNING' });
+    reply({ id: staleId, result: { stopping: true } });
+    reply({ id: sent.at(-1).id, error: { code: 'SESSIONS_RUNNING', message: 'Fixture' } });
+    await failure;
+    const current = client.request('stop');
+    reply({ id: sent.at(-1).id, result: { stopping: true } });
+    assert.deepEqual(await current, { stopping: true });
+    const count = sent.length;
+    client.close();
+    await assert.rejects(client.request('stop'), { code: 'DISCONNECTED' });
+    assert.equal(sent.length, count);
+  } finally { stream.destroy(); }
+
+  for (const invalid of [
+    { id: 1, result: { stopping: true }, extra: true },
+    { id: 1, result: { stopping: true }, error: null },
+    { id: 1, result: { stopping: true }, error: { code: 'FIXTURE', message: 'Fixture' } },
+    { id: 2, result: { stopping: true } },
+    { id: false, result: { stopping: true } },
+  ]) {
+    const broken = channel();
+    const closed = once(broken.client, 'closed');
+    const failure = assert.rejects(broken.client.request('stop'), { code: 'STATE_UNKNOWN' });
+    broken.reply(invalid);
+    await Promise.all([failure, closed]);
+  }
+  const wrong = channel();
+  const stale = assert.rejects(wrong.client.request('ping'), { code: 'STALE_INSTANCE' });
+  wrong.reply({ id: 1, result: { ...ping, pid: ping.pid + 1 } });
+  await stale;
+  const fault = channel(() => { throw Error('Fixture write failure'); });
+  await assert.rejects(fault.client.request('stop'), { code: 'STATE_UNKNOWN' });
+  console.log('PASS response envelopes, late reply, PID mismatch, write fault, send after close and serialization cleanup');
+}
+
+async function delayedStart() {
+  if (!windows) return;
+  // Test the real detached start path with a broker that takes longer than
+  // the old 8 s publication deadline. No delay setting is exposed in VTB.
+  const preload = file('delayed-start.mjs');
+  const pidFile = file('delayed-start.pid');
+  await fs.writeFile(preload, `import { writeFileSync } from 'node:fs';
+import { setTimeout as delay } from 'node:timers/promises';
+if (process.argv[2] === '--auto') {
+  writeFileSync(new URL('./delayed-start.pid', import.meta.url), String(process.pid), { flag: 'wx', mode: 0o600 });
+  await delay(9000);
+}
+`, { mode: 0o600 });
+  const started = performance.now();
+  try {
+    const result = JSON.parse((await run(['start'], { NODE_OPTIONS: '--import=' + pathToFileURL(preload).href })).stdout);
+    assert.ok(performance.now() - started >= 9000);
+    assert.equal(result.pid, Number(await fs.readFile(pidFile, 'utf8')));
+    assert.equal((await cli('info')).brokerInstanceId, result.brokerInstanceId);
+  } finally {
+    // Also wait for the fixture child if a regressed launcher reports failure
+    // before the delayed broker can publish. Never race its late startup.
+    const pid = Number(await fs.readFile(pidFile, 'utf8').catch(error => {
+      if (error.code === 'ENOENT') return '';
+      throw error;
+    }));
+    if (pid) {
+      await until(async () => gone(pid) || (await json('broker.json').catch(error => {
+        if (error.code === 'ENOENT') return null;
+        throw error;
+      }))?.pid === pid, 'delayed broker resolution', startupTimeout);
+      if (!gone(pid)) await stop(pid);
+    }
+    await fs.rm(preload, { force: true });
+    await fs.rm(pidFile, { force: true });
+  }
+  console.log('PASS real delayed detached startup beyond 8 s, authenticated and stopped');
+}
+
+async function interruptedClaim(old) {
+  const marker = file('broker.owner', old.pid + '.' + old.brokerInstanceId);
+  const live = file('broker.owner', process.pid + '.' + randomUUID());
+  await fs.rename(marker, live);
+  try {
+    await assert.rejects(run(['start', '--foreground']), error => error.code === 2 && /BROKER_RUNNING/.test(error.stderr));
+    assert.equal((await json('broker.json')).pid, old.pid);
+  } finally { await fs.rename(live, marker); }
+  // A crash in the exact atomic rename-to-cleanup interval leaves the old
+  // record under the failed claimant's distinct token. Use a dead fixture PID.
+  const fixture = exec(process.execPath, ['-e', ''], { cwd, env, windowsHide: true });
+  const claimantPid = fixture.child.pid;
+  await fixture;
+  await until(() => gone(claimantPid), 'claimant fixture exit');
+  assert.notEqual(claimantPid, old.pid);
+  await fs.rename(marker, file('broker.owner', claimantPid + '.' + randomUUID()));
+}
+
 async function delayedClose() {
   // Hold a real local PTY's close submission across the response deadline.
   // This exercises the session state machine separately from the wire tests.
@@ -173,6 +292,13 @@ async function loseConpty(client, reg, session) {
   assert.equal(snapshot.remoteTask, 'unknown');
   await client.denied('SESSION_LOST', 'acquire', { ...target, agent: 'test' });
   assert.deepEqual((await client.call('list', { status: 'lost' })).map(s => s.id), [session.id]);
+  const saved = file('lost.vt');
+  await assert.rejects(run(['output', session.id, '--save', saved, '--follow']), error => {
+    assert.equal(JSON.parse(error.stderr).error.code, 'SESSION_LOST');
+    assert.equal(JSON.parse(error.stdout).status, 'lost');
+    return true;
+  });
+  assert.match(await fs.readFile(saved, 'utf8'), /VTB_LOSS_FIXTURE/);
   await until(() => gone(session.pid), 'orphan fixture exit');
   console.log('PASS verified helper failure, broker still live, PTY', session.pid, 'lost without fabricated exit');
 }
@@ -194,6 +320,7 @@ try {
   }
   console.log('PASS stale registration instance and live unrelated PID rejected before stop');
   const admin = await peer('operator.json', true);
+  await clientTransport(await admin.call('ping'));
   const a = await create(admin, 'first', true);
   const b = await create(admin, 'second');
   assert.ok(!gone(a.pid) && !gone(b.pid) && a.pid !== b.pid);
@@ -275,11 +402,12 @@ try {
   assert.deepEqual(owner.events.filter(e => e.sessionId === a.id).map(e => e.transition), ['closing', 'exited', 'forgotten']);
   console.log('PASS targeted close and repeat', closed.exit, 'peer survived, retained final screen, eviction and explicit forget');
   await stop(reg.pid);
+  await delayedStart();
 
   foreground = spawn(process.execPath, [cliPath, 'start', '--foreground'], { cwd, env, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
   let ready = '';
   foreground.stdout.on('data', data => { ready += data; });
-  await until(() => ready.trimEnd().endsWith('}'), 'foreground ping');
+  await until(() => ready.trimEnd().endsWith('}'), 'foreground ping', startupTimeout);
   const old = JSON.parse(ready);
   assert.equal(old.pid, foreground.pid);
   assert.equal(old.health.launch, 'foreground');
@@ -309,6 +437,7 @@ try {
   await rejected('STALE_INSTANCE', ['start'], { VTB_BROKER_INSTANCE_ID: old.brokerInstanceId });
   assert.equal((await json('broker.json')).brokerInstanceId, old.brokerInstanceId);
   console.log('PASS foreground crash', old.pid, old.brokerInstanceId, 'PTY gone', child.pid, unavailable.health.reason);
+  await interruptedClaim(old);
   const replacement = await race();
   assert.notEqual(replacement.brokerInstanceId, old.brokerInstanceId);
   assert.equal((await cli('info')).health.lostBrokerInstanceId, old.brokerInstanceId);
@@ -321,7 +450,7 @@ try {
   sockets.add(other.socket);
   await other.denied('AUTHENTICATION_FAILED', 'hello', { minProtocol: 2, maxProtocol: 2, ...revoked });
   assert.deepEqual(await fresh.call('list'), []);
-  const reused = await fresh.call('create', { name: child.name, program: process.execPath,
+  const reused = await fresh.call('create', { name: child.name, program: process.execPath, captureOutput: true,
     args: ['-e', "console.log('VTB_LOSS_FIXTURE');setTimeout(()=>{},7000)"] });
   assert.notEqual(reused.id, child.id);
   await fresh.denied('SESSION_NOT_FOUND', 'close', { session: child.id });
@@ -330,7 +459,7 @@ try {
   if (windows) await loseConpty(fresh, replacement, reused);
   else assert.equal((await fresh.call('close', { session: reused.id })).status, 'exited');
   await stop(replacement.pid);
-  console.log('PASS stale owner recovery, old guard, credentials and session rejected, unrelated file preserved');
+  console.log('PASS interrupted owner claim recovered by one starter, live claimant refused, old guard, credentials and session rejected, unrelated file preserved');
   await rejected('BROKER_START_FAILED', ['start'], { VTB_MAX_SESSIONS: 'bad' });
   assert.match(await fs.readFile(file('broker.log'), 'utf8'), /INVALID_LIMIT/);
   assert.equal((await cli('info')).health.status, 'offline');
@@ -345,9 +474,9 @@ try {
     for (const item of await cli('list', '--status', 'active')) await cli('close', item.id);
     await stop(info.health.pid);
   }
-  for (const name of ['broker.log', 'first/continue', 'first/done', foreign]) await fs.rm(file(name), { force: true });
+  for (const name of ['broker.log', 'first/continue', 'first/done', 'lost.vt', foreign]) await fs.rm(file(name), { force: true });
   for (const name of ['first', 'second', 'crash']) {
     if ((await fs.readdir(runtime)).includes(name)) await fs.rmdir(file(name));
   }
-  await fs.rmdir(runtime);
+  await removeEmptyRuntime(runtime);
 }

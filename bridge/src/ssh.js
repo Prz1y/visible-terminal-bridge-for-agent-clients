@@ -3,7 +3,7 @@ import { Duplex } from 'node:stream';
 import path from 'node:path';
 import { BridgeError, requireValue } from './errors.js';
 import { BridgeClient, JsonPeer, checkPermissionProfile } from './ipc.js';
-import { contract, envelope, maxPending, negotiate, protocol, requestId, validateRequest } from './protocol.js';
+import { capabilities, contract, envelope, maxPending, negotiate, protocol, requestId, validateRequest } from './protocol.js';
 
 // SSH authenticates the host and the caller. Only the remote forced command
 // selects a broker grant. A transport hello deliberately carries no VTB token.
@@ -114,12 +114,16 @@ export function serveRelay(input, output, connectLocal) {
       }
       requireValue(!message.brokerInstanceId || message.brokerInstanceId === local.hello.brokerInstanceId,
         'STALE_INSTANCE', 'Remote instance changed.');
+      // A relay and its broker may be upgraded separately. Both must
+      // support every requested feature before accepting any operation.
+      const common = local.hello.capabilities.filter(name => capabilities.includes(name));
+      negotiate(message.params, common);
       if (stream.destroyed) return;
       client = local;
       clearTimeout(handshake);
       client.on('event', event => peer.send(event));
       client.once('closed', () => stream.destroy());
-      return client.hello;
+      return { ...client.hello, capabilities: common };
     } finally {
       if (local !== client) local?.close();
       negotiating = false;

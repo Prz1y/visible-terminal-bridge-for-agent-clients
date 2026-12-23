@@ -46,9 +46,11 @@ node src/cli.js close-view $watch.viewId
   clipped at cell boundaries or padded. A clipped or hidden cursor stays
   hidden. An observer cannot set the shared size even if it is the only view.
 - `opening` lasts through the render handshake. `attached` means the viewer
-  acknowledged rendering. Check `reason` on `failed` or `disconnected`.
-  A lost connection leaves the outcome unknown. Check the broker instance
-  and session ID, then attach again if the session is alive. No input is
+  acknowledged rendering. While opening, input and takeover requests are
+  unavailable. Ctrl+] d still detaches, and a resize during opening is
+  applied after acknowledgement. Check `reason` on `failed` or
+  `disconnected`. A lost connection leaves the outcome unknown. Check the
+  broker instance and session ID, then attach again if the session is alive. No input is
   replayed. Explicit process exit and loss of PTY ownership are distinct.
 
 ## Windows focus
@@ -149,11 +151,16 @@ the operator's control.
 - Tab, Enter, Escape, Ctrl+C and arrows follow the current application's
   input modes. Host shortcuts can intercept key combinations. Focus reports
   and device replies do not take control. Only the broker answers application
-  terminal queries.
+  terminal queries. A lone Escape is sent after 30 ms. A continuation
+  arriving later cannot be distinguished from new typing. Partial CSI and
+  SS3 sequences wait for completion, including isolated Alt+[ or Alt+O
+  when the host encodes them as those prefixes.
 - A host supporting bracketed paste encloses each paste. The viewer preserves
   the markers only when requested by the application. Embedded prefix bytes
-  remain data. Pastes over 1,048,576 UTF-16 code units are rejected. A host
-  that sends plain keystrokes cannot distinguish a paste from typing.
+  remain data. A paste spanning an ownership change is discarded, including
+  when its opening marker was split across reads. Pastes over 1,048,576
+  UTF-16 code units are rejected. A host that sends plain keystrokes cannot
+  distinguish a paste from typing.
 - Supported mouse reports use SGR cell coordinates in VT200, drag or any-event
   tracking. The viewer ignores idle pointer motion and the status row.
   Legacy byte mouse encoding, pixel reporting, image protocols, graphics

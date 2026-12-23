@@ -21,16 +21,20 @@ PTYs. Neither option authorizes automatic input replay.
 1. Read `info` or `terminal_info`. Verify the intended local or [SSH endpoint](REMOTE.md),
    `runtimeId`, `health.status`, `brokerInstanceId`, effective `access` and
    advertised methods. Pin the verified UUID with `VTB_BROKER_INSTANCE_ID`.
-   An SSH endpoint returns paths on its host. Only use local paths for local tools.
+   Online `transport` is `local` or `ssh` for this authenticated call. An SSH
+   endpoint returns `sshHost` and paths on its host. This confirms a relay
+   connection only. A shell may run its own SSH client and the broker has
+   no reliable signal about that login or remote tasks. Check each target
+   independently. Only use local paths for local tools.
 2. Use `list --status active` and snapshot the exact UUID. Check machine
    identity, occupancy, prompt or TUI and control before sending input. An
    attached read-only view is for observation. `attach` runs in the current
    interactive terminal. `open` / `terminal_attach` requests a desktop view.
 3. Obtain a lease for the intended principal, read the screen again after
-   handoff and pass the current generation. Renew before expiry while
+   every acquisition and pass the current generation. Renew before expiry while
    authorized. A successful submission describes the local input, not a
    remote exit code. On human takeover stop writing. Wait for explicit
-   grant before obtaining a new lease. Leave unfinished human input intact.
+   grant before obtaining a new lease. Leave unfinished input intact.
 
 Example in PowerShell for an authorized, idle local PowerShell session.
 Set `$id` to a verified session UUID. Keep lease values in memory.

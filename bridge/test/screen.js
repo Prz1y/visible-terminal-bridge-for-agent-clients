@@ -88,6 +88,24 @@ try {
   assert.equal((await read({ since: first.revision, history: 1 })).incremental, false);
   console.log('PASS style-only and text deltas reproduce full models, stale order rejected, missing base resynchronized');
 
+  await write('\x1b[2J\x1b[H\u0301X\x1b[2;3H\u0301');
+  const plain = await session.snapshot();
+  const isolatedMarks = await read();
+  assert.deepEqual(plain.lines, isolatedMarks.lines);
+  assert.deepEqual(isolatedMarks.lines.slice(0, 2), ['\u0301X', '  \u0301']);
+  assert.deepEqual(isolatedMarks.grid[0].runs[0].cells.slice(0, 2), ['\u0301', 'X']);
+  assert.equal(isolatedMarks.grid[1].runs[0].cells[2], '\u0301');
+  await write('\x1b[1;2HY');
+  const markDelta = await read({ since: isolatedMarks.revision });
+  assert.deepEqual(apply(isolatedMarks, markDelta), await read());
+  const textDelta = await session.snapshot({ since: plain.revision });
+  const textLines = [...plain.lines];
+  for (const { row, text } of textDelta.changes) textLines[row] = text;
+  assert.deepEqual(textLines, (await read()).lines);
+  await write('\x1b[3J\x1b[2J\x1b[H\u0301\r\n1\r\n2\r\n3\r\n4');
+  assert.deepEqual((await read({ history: 1 })).history, ['\u0301']);
+  console.log('PASS standalone combining marks retain their terminal columns in text, grid, history and deltas');
+
   // Shell echo can arrive as many small chunks during one observed input.
   // Internal matching must not consume the caller's bounded snapshot history.
   const base = await read();
@@ -158,6 +176,12 @@ try {
   session.emit('paint');
   assert.equal(fast.events.at(-1).snapshot, undefined);
   await assert.rejects(subscribe(reader(), session), { code: 'PRIVATE_SESSION' });
+  await assert.rejects(session.privacy(human, viewId, false, () => {}), { code: 'PRIVATE_RESIDUE' });
+  await write('\x1b[3J\x1b[2J\x1b[H\u0301');
+  await assert.rejects(session.privacy(human, viewId, false, () => {}), { code: 'PRIVATE_RESIDUE' });
+  await write('\r\n\r\n\r\n\r\n\x1b[2J\x1b[H');
+  await assert.rejects(session.privacy(human, viewId, false, () => {}), { code: 'PRIVATE_RESIDUE' });
+  await write('\x1b[3J\x1b[2J\x1b[H ');
   await assert.rejects(session.privacy(human, viewId, false, () => {}), { code: 'PRIVATE_RESIDUE' });
   await write('\x1b[3J\x1b[2J\x1b[H');
   await session.privacy(human, viewId, false, () => {});

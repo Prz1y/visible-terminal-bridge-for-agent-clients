@@ -59,7 +59,12 @@ export function authorize(context, method, params, findView) {
   if (id) {
     const view = findView(id);
     if (!visibleView(context, view)) deny();
-    if (method === 'close-view' && view.ownerId !== context.access.principalId && !allowed(context, 'close-others')) deny();
+    if (method === 'close-view') {
+      if (view.ownerId !== context.access.principalId && !allowed(context, 'close-others')) deny();
+      const { control } = view.session;
+      requireValue(context.access.role === 'control' || control.owner !== 'human' || control.viewId !== id || control.disconnected,
+        'HUMAN_CONTROL', 'The human is using this view. Wait for handoff or detach.');
+    }
   }
 }
 
@@ -75,7 +80,7 @@ function publish(access, bindingId) {
   const token = randomBytes(32).toString('hex');
   const { principalId } = access;
   publishCredential(credentialPath(principalId), { principalId, token, bindingId });
-  principals.set(principalId, { access, token, bindingId, connections: new Set() });
+  principals.set(principalId, { access, token, bindingId, epoch: Symbol(), connections: new Set() });
   return access;
 }
 
@@ -130,9 +135,17 @@ export function authenticate(context, { principalId, token, role, lifecycleEvent
   const permissions = access.permissions.filter(p => rolePermissions[role].includes(p));
   if (lifecycleEvents && !permissions.includes('read')) deny();
   context.access = { ...access, role, permissions };
+  context.grantEpoch = record.epoch;
   connections.add(context);
   context.peer.once('closed', () => connections.delete(context));
   return context.access;
+}
+
+// A disconnected client may already have submitted a create. Its grant
+// can still receive the session unless the credential itself was invalidated.
+export function currentGrant(context) {
+  const record = principals.get(context.access.principalId);
+  return Boolean(record && record.epoch === context.grantEpoch);
 }
 
 export function secretRecipient(context, id = context.access.principalId) {

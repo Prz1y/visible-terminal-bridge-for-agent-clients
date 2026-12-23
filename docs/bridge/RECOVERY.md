@@ -50,9 +50,11 @@ vt-bridge recover $old
    become a single-session broker in a fresh private directory below the old
    runtime. It uses the standard local pipe and authorization path. It never
    launches a replacement program, restores keys or accepts a new session.
-3. The first local operator must attach before `claimBy` (UTC). Expect
-   `PRIVATE YOU`. This is a new screen model. Previously parsed text,
-   terminal modes, unsaved capture bytes, subscriptions, old grants, input
+3. The first local operator must attach before `claimBy` (UTC).
+   The grace period begins at loss of the original helper control channel
+   and includes private broker initialization. Expect `PRIVATE YOU`. This
+   is a new screen model. Previously parsed text, terminal modes, unsaved
+   capture bytes, subscriptions, old grants, input
    receipts and leases are unavailable. Output around the failure may be
    lost or temporarily blocked. An unfinished line can **still** be in the
    program. Inspect the current application and request a safe redraw if
@@ -64,7 +66,10 @@ vt-bridge recover $old
    private mode only when the application has cleared both buffers and
    history. Explicitly hand off with Ctrl+] then g.
 5. The recovery broker ends when its PTY exits. If nobody claims it, the
-   helper requests closure at the deadline. For an intentional close use
+   helper requests closure at the deadline. Failed recovery initialization
+   also requests closure of the original native handle and waits for its
+   exit notification. A closure without native exit evidence leaves the
+   process outcome unknown. For an intentional close use
    the correct recovery endpoint and exact new session ID. Do not treat a
    lost connection as proof that a remote job has ended.
 

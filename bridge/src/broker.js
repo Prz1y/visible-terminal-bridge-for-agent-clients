@@ -1,5 +1,6 @@
 import net from 'node:net';
 import path from 'node:path';
+import { createHmac, randomBytes } from 'node:crypto';
 import { BridgeError, requireValue } from './errors.js';
 import { TerminalSession, validateSize } from './session.js';
 import { subscribe, unsubscribe } from './subscriptions.js';
@@ -12,11 +13,11 @@ import {
 import {
   JsonPeer, secureEndpoint, bridgeInfo, checkPermissionProfile, endpoint, prepareRuntimeDirectory, runtimeDirectory,
 } from './ipc.js';
-import { claimRuntime, identity, publishRegistration, releaseRuntime } from './ownership.js';
+import { claimRuntime, identity, publishRegistration, recordEndpoint, releaseRuntime } from './ownership.js';
 import { retained as survivor, recoveryWindow } from './recovery.js';
 import { capabilities, maxPending, negotiate, protocol, requestId, validateRequest } from './protocol.js';
 import {
-  agentLabel, allowed, authenticate, authorize, bootstrap, forgetScope, grant, invalidate, secretRecipient, visibleSession, visibleView,
+  agentLabel, allowed, authenticate, authorize, bootstrap, currentGrant, forgetScope, grant, invalidate, secretRecipient, visibleSession, visibleView,
 } from './access.js';
 
 let ready = false;
@@ -30,6 +31,10 @@ const health = {
 const sessions = new Map();
 const starting = new Set();
 const retained = new Set();
+const creations = new Map();
+const creationKey = randomBytes(32);
+const creationCapacity = 4096;
+const creationRetentionMs = 5 * 60 * 1000;
 const watchers = new Set();
 const active = session => ['running', 'closing'].includes(session.status);
 const busy = () => starting.size > 0 || [...sessions.values()].some(active);
@@ -56,6 +61,7 @@ function forget(session, principalId) {
   endViews(session, { forget: true });
   retained.delete(session);
   sessions.delete(session.id);
+  if (session.creation) session.creation.expires = Date.now() + creationRetentionMs;
   lifecycle(session, 'forgotten', null, principalId);
   forgetScope(session.id);
   session.dispose();
@@ -67,13 +73,56 @@ function sessionFor(identifier) {
   return session;
 }
 
-async function newSession(context, params) {
+// Match the effective launch regardless of JSON member order. Keep only
+// a broker-keyed digest of the launch parameters, including reference IDs.
+function creationFingerprint(params) {
+  const canonical = JSON.stringify(params, (_, value) => {
+    if (value && typeof value === 'object' && !Array.isArray(value)) {
+      return Object.fromEntries(Object.keys(value).sort().map(key => [key, value[key]]));
+    }
+    return value;
+  });
+  return createHmac('sha256', creationKey).update(canonical).digest('hex');
+}
+
+function creationResult(context, id) {
+  requireValue(currentGrant(context), 'FORBIDDEN', 'This credential is no longer authorized.');
+  const session = sessionFor(id);
+  requireValue(visibleSession(context, id), 'FORBIDDEN', 'This session is outside the grant.');
+  audit.connected(context, session);
+  return session.info();
+}
+
+async function newSession(context, request) {
+  requireValue(currentGrant(context), 'FORBIDDEN', 'This credential is no longer authorized.');
   requireValue(!survivor, 'RECOVERY_ONLY', 'Create new sessions in the original runtime.');
+  const { principalId } = context.access;
+  // CLI, MCP and raw callers may spell defaults differently. Fingerprint
+  // exactly the options that will reach the backend, before consuming refs.
+  const params = {
+    program: process.platform === 'win32' ? 'powershell.exe' : process.env.SHELL || '/bin/sh',
+    args: [], cols: 100, rows: 30, envRefs: {}, wsl: false, captureOutput: false, ...request,
+    cwd: path.resolve(request.cwd || process.cwd()), operationId: request.operationId?.toLowerCase(),
+  };
+  const key = params.operationId && principalId + '/' + params.operationId;
+  let digest;
+  if (key) {
+    digest = creationFingerprint(params);
+    const old = creations.get(key);
+    if (old && !(old.expires <= Date.now())) {
+      requireValue(old.digest === digest, 'OPERATION_CONFLICT', 'This create operation ID was already used with different parameters.');
+      requireValue(!old.unknown, 'STATE_UNKNOWN', 'Terminal startup could not be confirmed. Inspect session inventory.');
+      return creationResult(context, old.pending ? await old.pending : old.sessionId);
+    }
+    if (old) creations.delete(key);
+    if (creations.size >= creationCapacity) {
+      for (const [id, record] of creations) if (record.expires <= Date.now()) creations.delete(id);
+      requireValue(creations.size < creationCapacity, 'OPERATION_LIMIT', 'Create operation capacity reached. Wait for older records to expire.');
+    }
+  }
   requireValue(starting.size + sessions.size - retained.size < health.limits.activeSessions,
     'SESSION_LIMIT', 'Active session capacity reached. Inspect active sessions.');
-  const { name, args = [], cols = 100, rows = 30, captureOutput } = params;
-  const program = params.program || (process.platform === 'win32' ? 'powershell.exe' : process.env.SHELL || '/bin/sh');
-  const cwd = path.resolve(params.cwd || process.cwd());
+  const { name, args, cols, rows, captureOutput, program, cwd } = params;
   requireValue(typeof program === 'string' && program.length > 0 && Array.isArray(args) &&
     args.every(argument => typeof argument === 'string'), 'INVALID_PROGRAM', 'Specify a program and string arguments.');
   requireValue(name === undefined || typeof name === 'string' && name.trim().length > 0 &&
@@ -82,19 +131,43 @@ async function newSession(context, params) {
   requireValue(!name || ![...sessions.values(), ...starting].some(session => session.name === name),
     'NAME_EXISTS', 'A session with that name already exists.');
   validateSize(cols, rows);
-  const { principalId } = context.access;
-  requireValue(!captureOutput || !Object.keys(params.envRefs ?? {}).length,
+  const envRecipient = Object.keys(params.envRefs).length ? principalId : null;
+  requireValue(!captureOutput || !envRecipient,
     'PRIVATE_SESSION', 'Output capture cannot be combined with private environment references.');
   const env = childEnvironment(params, principalId);
-  const envRecipient = Object.keys(params.envRefs ?? {}).length ? principalId : null;
   const session = new TerminalSession({ name, program, cols, rows, envRecipient, captureOutput });
   starting.add(session);
+  const record = key ? { digest } : null;
+  const pending = startSession(context, session, { args, cwd, env, cols, rows }, params.operationId, record);
+  if (record) {
+    record.pending = pending;
+    creations.set(key, record);
+  }
   try {
-    const recovery = graceMs && !envRecipient ? {
+    return creationResult(context, await pending);
+  } catch (error) {
+    // Definite spawn failures leave no session. Secret references consumed
+    // by the attempted start remain consumed. An uncertain start or one
+    // already registered must never be launched again on an immediate retry.
+    if (record && !record.sessionId) {
+      if (error.code === 'STATE_UNKNOWN') {
+        record.unknown = true;
+        record.expires = Date.now() + creationRetentionMs;
+      } else creations.delete(key);
+    }
+    throw error;
+  } finally {
+    if (record) delete record.pending;
+  }
+}
+
+async function startSession(context, session, options, operationId, record) {
+  try {
+    const recovery = graceMs && !session.envRecipient ? {
       root: runtimeDirectory, session: session.id, ownerPid: process.pid,
       brokerInstanceId: identity.brokerInstanceId, milliseconds: graceMs,
     } : undefined;
-    await session.start({ args, cwd, env, cols, rows, recovery });
+    await session.start({ ...options, recovery });
   } catch (error) {
     session.dispose();
     if (error instanceof BridgeError) throw error;
@@ -102,11 +175,18 @@ async function newSession(context, params) {
   } finally {
     starting.delete(session);
   }
-  if (context.access.sessions !== '*') context.access.sessions.push(session.id);
+  if (record) {
+    record.sessionId = session.id;
+    session.creation = record;
+  }
+  const { principalId } = context.access;
+  // Startup was submitted under this credential. A normal disconnect may
+  // lose its reply; rotation or revocation must not extend the live grant.
+  if (currentGrant(context) && context.access.sessions !== '*') context.access.sessions.push(session.id);
   registerSession(session, principalId);
   audit.connected(context, session);
-  if (envRecipient) session.decision('secret-use', principalId, 'accepted', null, null, params.operationId);
-  return session.info();
+  if (session.envRecipient) session.decision('secret-use', principalId, 'accepted', { operationId });
+  return session.id;
 }
 
 function registerSession(session, principalId) {
@@ -114,12 +194,16 @@ function registerSession(session, principalId) {
   session.on('state', (transition, view) => lifecycle(session, transition, view));
   audit.watch(session);
   lifecycle(session, 'created', null, principalId);
-  session.once('end', () => {
+  const retain = () => {
     lifecycle(session, session.status);
     endViews(session, { keepManual: !session.closeRequested });
     retained.add(session);
     if (retained.size > health.limits.retainedSessions) forget(retained.values().next().value);
-  });
+  };
+  // Native exit and the last screen flush can both precede registration.
+  if (session.ended) lifecycle(session, 'closing');
+  if (active(session)) session.once('end', retain);
+  else retain();
 }
 
 async function adoptSurvivor() {
@@ -128,15 +212,21 @@ async function adoptSurvivor() {
   const session = new TerminalSession({ name: 'recovered-' + sourceSession.slice(0, 8),
     program: 'retained-pty', cols: terminal.cols, rows: terminal.rows });
   await session.adopt(terminal);
+  requireValue(!session.ended && !ended() && Date.now() < claimBy,
+    'RECOVERY_UNAVAILABLE', 'The recovery window ended.');
   registerSession(session, null);
   // The helper holds only this PTY. An unclaimed console has a bounded
   // lifetime even when its original owner exited without cleanup.
-  const expire = setTimeout(() => {
-    session.close().catch(() => process.exit(1));
-    setTimeout(() => process.exit(1), 6000).unref();
+  const expire = setTimeout(async () => {
+    stopping = true;
+    if (!await survivor.terminate()) {
+      console.error('Unclaimed PTY closure was not confirmed.');
+      process.exitCode = 1;
+    }
+    await shutdown();
   }, Math.max(1, claimBy - Date.now()));
   session.on('state', (transition, view) => {
-    if (transition === 'attached' && view.context?.access.role === 'control' &&
+    if (transition === 'attached' && Date.now() < claimBy && view.context?.access.role === 'control' &&
         session.privateView?.viewId === view.viewId) clearTimeout(expire);
   });
   session.once('end', () => {
@@ -153,10 +243,16 @@ async function adoptSurvivor() {
   return { sourceSession, sourceInstance, session: session.id, pid: session.pid, claimBy };
 }
 
-function attachedViewer(context, viewId) {
+function boundViewer(context, viewId) {
   requireValue(context.viewer, 'NOT_ATTACHED', 'Attach to a session first.');
   requireValue(context.viewer.viewId === viewId, 'VIEW_NOT_FOUND', 'No such attached view.');
   return context.viewer;
+}
+
+function attachedViewer(context, viewId) {
+  const view = boundViewer(context, viewId);
+  requireValue(view.state === 'attached', 'VIEW_NOT_READY', 'Finish the viewer handshake before interacting.');
+  return view;
 }
 
 // Check live ownership at the broker even if the viewer has a stale frame.
@@ -201,7 +297,9 @@ async function dispatch(context, method, params, brokerInstanceId) {
       const { status = 'all' } = params;
       return [...sessions.values()].filter(visible)
         .filter(session => status === 'all' || (status === 'active' ? active(session) : session.status === status))
-        .map(session => ({ ...session.info(), ...listViews(context, session) }));
+        .map(session => ({ ...session.info(), ...listViews(context, session),
+          ...(params.details && { captureOutput: Boolean(session.output),
+            recoveryMs: session.status === 'running' ? session.recoveryMs : 0 }) }));
     }
     case 'secret':
       return registerSecret(params, secretRecipient(context, params.principalId), principalId);
@@ -264,7 +362,7 @@ async function dispatch(context, method, params, brokerInstanceId) {
     case 'attach':
       return attachViewer(context, sessionFor(params.session), params);
     case 'view-ready':
-      return viewerReady(attachedViewer(context, params.viewId));
+      return viewerReady(boundViewer(context, params.viewId));
     case 'human-input': {
       const session = implicitWriter(context, params.viewId);
       await session.humanInput(params.text, principalId, params.viewId, context.abort.signal,
@@ -287,7 +385,7 @@ async function dispatch(context, method, params, brokerInstanceId) {
       return resizeViewer(view, params);
     }
     case 'detach':
-      attachedViewer(context, params.viewId);
+      boundViewer(context, params.viewId);
       detachViewer(context);
       return { detached: true };
     case 'close': {
@@ -298,7 +396,7 @@ async function dispatch(context, method, params, brokerInstanceId) {
         requireValue(session.control.agent === agentLabel(context, params.agent), 'AGENT_CONTROL', 'Another agent owns this lease.');
       }
       revalidate(session);
-      session.decision('close', principalId, 'accepted');
+      session.decision('close', principalId, 'accepted', { conversationId: params.conversationId });
       const result = await session.close();
       if (!result.pending) endViews(session);
       return result;
@@ -372,7 +470,8 @@ const server = net.createServer(socket => {
             'human-takeover': 'takeover', 'human-grant': 'grant', 'human-private': 'private' }[message.method];
           const session = params.viewId ? context.viewer?.session : sessions.get(params.session);
           if (action && session && error instanceof BridgeError) {
-            session.decision(action, context.access.principalId, 'rejected', error.code, params.viewId);
+            session.decision(action, context.access.principalId, 'rejected',
+              { reason: error.code, viewId: params.viewId, conversationId: params.conversationId });
           }
           throw error;
         }
@@ -431,6 +530,7 @@ try {
       server.listen({ path: endpoint, readableAll: false, writableAll: false }, resolve);
     });
     await secureEndpoint();
+    recordEndpoint();
   };
   // A Windows named pipe dies with its owner. Use its exclusive first bind
   // to serialize crash cleanup before touching any previous owner's files.
@@ -454,6 +554,8 @@ try {
     });
   }
 } catch (error) {
+  // A failed promotion has no other owner to close this native handle.
+  if (survivor && !await survivor.terminate()) console.error('Recovered PTY closure was not confirmed.');
   if (server.listening) await new Promise(resolve => server.close(resolve));
   if (claimed) await releaseRuntime().catch(() => console.error('Runtime cleanup failed.'));
   const occupied = error.code === 'BROKER_RUNNING' || error.code === 'EADDRINUSE';

@@ -47,10 +47,16 @@ service, elevation, sandbox change or job escape is involved.
 
 Windows reports the failed PowerShell verification stage. Runtime
 preparation allows up to 30 seconds for Windows PowerShell to start on
-a cold host. The script signals readiness before checking permissions.
+a cold host. The script emits a readiness line before checking permissions.
 Preparation then has 6 seconds to finish, as do pipe sealing and client
-verification. The readiness signal grants no access. Any timeout or
-failed check blocks startup or the connection.
+verification. A detached launcher prepares the private log directory first.
+After spawning the broker, it allows 50 seconds on Windows for registration
+publication (30 seconds of PowerShell startup, 6 seconds each for runtime
+preparation and pipe sealing, and 8 seconds for ordinary broker startup).
+A connection attempt started within this time has its usual verification,
+connection and hello deadlines. On Unix the publication wait is 8 seconds.
+The readiness signal grants no access. Any timeout or failed check blocks
+startup or the connection.
 
 ## Ownership and failure
 
@@ -59,11 +65,16 @@ named pipe and seals it. This serializes crash cleanup. Unix first claims
 the directory because a dead listener can leave a socket path. The private
 `broker.owner` directory is initially installed by atomic rename with one
 PID/UUID marker. Contenders can reclaim only the exact old marker after
-its PID is confirmed absent. A reused or inaccessible PID blocks automatic
-takeover. Reclamation checks identity and scope against local metadata.
-A Unix socket must be an owner-private socket matching the recorded device
-and inode, and refuse a connection. Issued files must match the previous
-principal IDs. No PID from disk is killed. No screen or command is restored.
+its PID is confirmed absent. If a claimant crashes during cleanup, the
+previous record can remain under the failed claimant's marker. The next
+claimant verifies both recorded PIDs are absent, then resumes cleanup of the
+previous record. A reused or inaccessible PID blocks automatic takeover.
+Reclamation checks identity and scope against local metadata. A Unix socket
+must be an owner-private socket matching the recorded device and inode, and
+refuse a connection. The broker records that identity as soon as it verifies
+its own bound socket. An interruption before the identity was recorded
+leaves the socket's ownership unresolved. Issued files must match the
+previous principal IDs. No PID from disk is killed. No screen or command is restored.
 
 Each start creates a fresh UUID. A restarted broker reports a displaced
 instance in `health.lostBrokerInstanceId`, starts with an empty registry and
@@ -122,5 +133,6 @@ detach or record removal. Explicit close ends the session's views.
    protocol 2 candidate with no instance UUID.
 
 Run `npm run test:broker` for the isolated two-client race, real viewer,
-MCP disconnect, retained records, forced broker failure and recovery.
-Windows tests also verify native helper loss separately from broker loss.
+MCP disconnect, retained records, malformed replies, forced broker failure
+and interrupted claim recovery. Windows tests also exercise delayed detached
+startup and verify native helper loss separately from broker loss.
