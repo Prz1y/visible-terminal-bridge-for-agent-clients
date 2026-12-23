@@ -8,7 +8,7 @@
 
 先按[首页的 Windows 演示](../../README.zh-CN.md#在-windows-11-上试一次)操作到交还控制权这一步，保留演示会话。下面的命令都在**最初的 PowerShell 窗口**里执行，当前目录为仓库根目录。这个窗口里已经有 `$cli`、`$session` 和 `$info`。
 
-Skill 文件在源码仓库和[源码 ZIP](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/releases/tag/v0.3.0-rc.3) 中。npm 安装包只提供桥接程序和相关资料。下面的示例使用支持 `--env-file` 的 Node.js 24 或 26。
+Skill 文件在源码仓库和[源码 ZIP](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/releases/tag/v0.3.0) 中。npm 安装包只提供桥接程序和相关资料。下面的示例使用支持 `--env-file` 的 Node.js 24 或 26。
 
 ## 2. 安装 Skill
 

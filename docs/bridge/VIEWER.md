@@ -1,7 +1,7 @@
 # Native terminal views
 
 Run these commands from the bridge package with an approved credential and
-the same runtime as the session. Use matching protocol 2 candidate builds.
+the same runtime as the session. Use matching protocol 2 builds.
 The viewer consumes the broker's [structured screen](SCREEN.md), input
 arbitration and disclosure policy. Older candidates lack required grid,
 control and view metadata.

@@ -1,10 +1,10 @@
 # VTB 文档中心
 
-[English](README.md) · **简体中文** · [项目首页](../README.zh-CN.md) · [下载 RC.3](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/releases/tag/v0.3.0-rc.3)
+[English](README.md) · **简体中文** · [项目首页](../README.zh-CN.md) · [下载 0.3.0](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/releases/tag/v0.3.0)
 
 第一次使用，可以先跑一遍[首页的 Windows 演示](../README.zh-CN.md#在-windows-11-上试一次)。只用本地 PowerShell 就能体验一次接管和交还，无需连接服务器。
 
-## 开发分支
+## 升级至 0.3.0
 
 [RC.3 之后的改动](DEV-AFTER-RC3.zh-CN.md) · [托管授权](bridge/BINDINGS.md) · [Windows PTY 恢复](bridge/RECOVERY.md)
 
@@ -32,4 +32,4 @@
 | 终端 | [PTY 行为与平台验证](bridge/PTY.md) · [屏幕模型和订阅](bridge/SCREEN.md) |
 | 日志与证据 | [输出缓冲和导出](bridge/OUTPUT.md) · [审计和离线回放](bridge/AUDIT.md) |
 
-本文档对应 **0.3.0-rc.3**。没有特别说明时，仓库示例从根目录运行。如果示例使用 `src/cli.js`，请先进入源码的 `bridge/` 目录。使用安装包的客户端应从目标主机的 `info` 结果获取绝对路径。
+本文档对应 **0.3.0**。没有特别说明时，仓库示例从根目录运行。如果示例使用 `src/cli.js`，请先进入源码的 `bridge/` 目录。使用安装包的客户端应从目标主机的 `info` 结果获取绝对路径。

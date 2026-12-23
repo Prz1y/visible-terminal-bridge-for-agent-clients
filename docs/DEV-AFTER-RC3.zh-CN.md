@@ -1,10 +1,12 @@
-# RC.3 之后的开发改动
+# 从 RC.3 升级到 VTB 0.3.0
 
 [English](DEV-AFTER-RC3.md) · [文档中心](README.zh-CN.md)
 
-本页介绍 `dev` 分支的开发改动。[GitHub Actions](../.github/workflows/vtb.yml) 在 Windows、Linux 和 macOS 上分别使用 Node 20、24、26 运行隔离测试。macOS 的 Node 20 使用 Intel，Node 24 和 26 使用 Apple Silicon，覆盖两种原生辅助程序。Windows Terminal 桌面置前效果需要单独实测。
+VTB 0.3.0 继续使用协议 2。请等当前工作结束，再把 Broker、终端视图和 Agent 客户端一起[升级到同一版本](bridge/RELEASE.md)。
 
-| 场景 | 开发版处理方式 | 使用边界 |
+[GitHub Actions](../.github/workflows/vtb.yml) 在 Windows、Linux 和 macOS 上分别使用 Node 20、24、26 运行隔离测试。macOS 的 Node 20 使用 Intel，Node 24 和 26 使用 Apple Silicon，覆盖两种原生辅助程序。Windows Terminal 桌面置前效果需要单独实测。
+
+| 场景 | 0.3.0 处理方式 | 使用边界 |
 | --- | --- | --- |
 | 同一个客户端有多个对话 | 只有空闲终端才会签发写租约。重复申请不能取回原令牌。 | 每个对话保留一个独立 UUID，在相关 CLI 和 MCP 调用中始终传入。[对话隔离](bridge/INPUT.md#sharing-a-client-across-conversations)不能替代独立凭据。 |
 | Windows Broker 意外退出 | 启动前设置 `VTB_RECOVERY_MS=300000`，符合条件且存活的 ConPTY 辅助进程最多等待 5 分钟供人接回。 | 在原运行目录用本地操作者身份运行 `vt-bridge recover`，核对来源，再运行 `vt-bridge recover 原会话UUID`。新窗口先处于私密状态。[恢复流程](bridge/RECOVERY.md)不会重放命令。 |

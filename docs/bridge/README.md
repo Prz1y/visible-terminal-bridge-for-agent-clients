@@ -8,11 +8,11 @@ A **session** holds a running shell or other program. A **view** shows its scree
 
 For a first run, follow the [Windows demo](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients#try-it-on-windows-11). The examples below use the same operator PowerShell and its `$cli`, `$session` and `$view` variables.
 
-If you downloaded the [npm package](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/releases/tag/v0.3.0-rc.3) instead, open a fresh PowerShell in the download folder. Install it in a new user-owned directory with Node.js 20 or newer.
+If you downloaded the [npm package](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/releases/tag/v0.3.0) instead, open a fresh PowerShell in the download folder. Install it in a new user-owned directory with Node.js 20 or newer.
 
 ```powershell
-$prefix = Join-Path $env:LOCALAPPDATA 'VTB\install\0.3.0-rc.3'
-npm.cmd install --prefix $prefix --no-audit --no-fund .\visible-terminal-bridge-0.3.0-rc.3.tgz
+$prefix = Join-Path $env:LOCALAPPDATA 'VTB\install\0.3.0'
+npm.cmd install --prefix $prefix --no-audit --no-fund .\visible-terminal-bridge-0.3.0.tgz
 $cli = Join-Path $prefix 'node_modules\visible-terminal-bridge\src\cli.js'
 node $cli info
 ```

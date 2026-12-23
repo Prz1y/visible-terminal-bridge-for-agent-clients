@@ -2,7 +2,7 @@
 
 [English](ADAPTER-REFERENCE.md) · **简体中文** · [接入指南](AGENT-INTEGRATION.zh-CN.md) · [工作原理](HOW-IT-WORKS.zh-CN.md) · [文档中心](README.zh-CN.md)
 
-本文面向开发 Agent 框架、桌面应用或工具执行器的读者，对应 **0.3.0-rc.3，协议 2**。先新建一个可以随时结束的测试终端，按[接入指南](AGENT-INTEGRATION.zh-CN.md#准备一个测试会话)分配独立凭据。具体字段以[公开协议](bridge/PROTOCOL.md)和[协议定义源码](../bridge/src/protocol.js)为准。
+本文面向开发 Agent 框架、桌面应用或工具执行器的读者，对应 **0.3.0，协议 2**。先新建一个可以随时结束的测试终端，按[接入指南](AGENT-INTEGRATION.zh-CN.md#准备一个测试会话)分配独立凭据。具体字段以[公开协议](bridge/PROTOCOL.md)和[协议定义源码](../bridge/src/protocol.js)为准。
 
 ## 选择调用接口
 
@@ -94,7 +94,7 @@ try {
     只释放自己在同一实例上仍然持有的租约
 ```
 
-租约默认有效期为 5 分钟，可设置为 1,000 至 3,600,000 毫秒。开发版在已有租约期间拒绝重复申请，返回 `AGENT_CONTROL`。多个对话共用客户端时，使用[独立对话 UUID](bridge/INPUT.md#sharing-a-client-across-conversations)。续期需要租约和当前控制代次。客户端应设置有限的截止时间，并在观察超时之外留出传输时间。
+租约默认有效期为 5 分钟，可设置为 1,000 至 3,600,000 毫秒。已有租约期间拒绝重复申请，返回 `AGENT_CONTROL`。多个对话共用客户端时，使用[独立对话 UUID](bridge/INPUT.md#sharing-a-client-across-conversations)。续期需要租约和当前控制代次。客户端应设置有限的截止时间，并在观察超时之外留出传输时间。
 
 ## 标识符和异常恢复
 

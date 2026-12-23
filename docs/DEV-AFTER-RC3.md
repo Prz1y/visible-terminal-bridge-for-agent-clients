@@ -1,9 +1,9 @@
-# Development changes after RC.3
+# Upgrading from RC.3 to VTB 0.3.0
 
 [简体中文](DEV-AFTER-RC3.zh-CN.md) · [Documentation](README.md)
 
-These changes are on `dev`. [GitHub Actions](../.github/workflows/vtb.yml) runs isolated tests on Windows, Linux and macOS with Node 20, 24 and 26. On macOS, Node 20 uses Intel and Node 24 and 26 use Apple Silicon to cover both native helpers. Windows Terminal desktop focus needs separate interactive verification.
-Do not apply development commands to the installed RC.3 broker.
+VTB 0.3.0 keeps protocol 2. [GitHub Actions](../.github/workflows/vtb.yml) runs isolated tests on Windows, Linux and macOS with Node 20, 24 and 26. On macOS, Node 20 uses Intel and Node 24 and 26 use Apple Silicon to cover both native helpers. Windows Terminal desktop focus needs separate interactive verification.
+Use matching 0.3.0 broker, viewer and agent builds. Finish active work before switching. [Installation and upgrade](bridge/RELEASE.md)
 
 | Area | Behavior | Migration or limit |
 | --- | --- | --- |

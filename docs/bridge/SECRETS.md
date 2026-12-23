@@ -1,6 +1,6 @@
 # Secrets and private interaction
 
-Use matching protocol 2 candidate builds. Discover `secret-status`,
+Use matching protocol 2 builds. Discover `secret-status`,
 `revoke-secret` and `human-private` before using these additions. The session
 record adds `private` for restricted disclosure. `control.private` indicates
 an active private human interaction.

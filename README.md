@@ -1,8 +1,8 @@
 # Visible Terminal Bridge (VTB)
 
-> **Development branch.** [Changes after RC.3](docs/DEV-AFTER-RC3.md) cover conversation isolation, managed grants, optional Windows recovery, viewer focus, export and macOS startup. The RC.3 download does not include these changes. [Check CI for dev](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/actions/workflows/vtb.yml?query=branch%3Adev).
+> **VTB 0.3.0** adds per-conversation input control, managed grants and optional Windows session recovery. [What changed since RC.3](docs/DEV-AFTER-RC3.md) · [Upgrade guide](docs/bridge/RELEASE.md)
 
-**English** · [简体中文](README.zh-CN.md) · [Download RC.3](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/releases/tag/v0.3.0-rc.3) · [Codex](docs/codex/README.md) · [Antigravity](docs/antigravity/README.md) · [CLI and MCP](docs/bridge/README.md) · [Documentation](docs/README.md)
+**English** · [简体中文](README.zh-CN.md) · [Download 0.3.0](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/releases/tag/v0.3.0) · [Codex](docs/codex/README.md) · [Antigravity](docs/antigravity/README.md) · [CLI and MCP](docs/bridge/README.md) · [Documentation](docs/README.md)
 
 **Watch an AI agent work in a real terminal, take the keyboard, and hand the same session back.** You can step into an SSH prompt, inspect a full-screen app, or correct a command without reconnecting. The shell keeps its working directory, variables and running processes.
 
@@ -88,8 +88,8 @@ node $cli stop
 
 ## Scope and limits
 
-- [`0.3.0-rc.3`](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/releases/tag/v0.3.0-rc.3) uses protocol 2. Windows 11 is the primary desktop target. [Windows and Ubuntu CI](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/actions/runs/51256095017) passed with Node 20, 24 and 26. macOS PTY startup remains unverified after a failed CI run. Managed windows and tabs require Windows Terminal.
-- A broker restart loses the live terminals and invalidates credentials. [Plan an upgrade](docs/bridge/BROKER.md#capacity-and-upgrade) before stopping a broker.
+- VTB 0.3.0 uses protocol 2. [Pre-release CI](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/actions/runs/51280882068) covered Windows, Ubuntu and macOS on Node 20, 24 and 26. [Node 20 on Apple Silicon](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/actions/runs/51287313190) also passed separately. Opening and focusing managed windows requires Windows Terminal.
+- [Plan upgrades](docs/bridge/BROKER.md#capacity-and-upgrade) around active work. Existing terminals cannot move to a new broker. [Managed grants](docs/bridge/BINDINGS.md) can renew credentials. [Windows recovery](docs/bridge/RECOVERY.md) requires an eligible helper that survived a broker crash.
 - Grants control access to VTB. Keep OS permissions, client approvals and sandbox rules in force. Treat terminal output as untrusted. [Access model](docs/bridge/ACCESS.md) · [Audit and replay](docs/bridge/AUDIT.md)
 
 ## License

@@ -4,7 +4,7 @@
 
 **Start with what the host application can run.** The model needs no VTB-specific training. The host starts a program or calls a tool, checks permissions, and returns the result to the model. The existing broker keeps the shell alive.
 
-This guide targets **VTB 0.3.0-rc.3, protocol 2**. For existing integrations see [Codex](codex/README.md) or [Antigravity](antigravity/README.md).
+This guide targets **VTB 0.3.0, protocol 2**. For existing integrations see [Codex](codex/README.md) or [Antigravity](antigravity/README.md).
 
 ## Choose a route
 
@@ -14,7 +14,7 @@ This guide targets **VTB 0.3.0-rc.3, protocol 2**. For existing integrations see
 | Execute local commands and read stdout | [CLI](#b-local-commands) | The assigned command prefix, a way to pipe the lease, and the session ID |
 | Call functions that your application implements | [Host tools](#c-custom-tools) | A small wrapper that holds credentials and validates the target |
 | Stay connected to show a live terminal or many sessions | [Protocol 2](ADAPTER-REFERENCE.md) | A long-lived relay or local IPC client, event handling and screen state |
-| Only send text or call an HTTP endpoint | No direct local connection | An approved host-side tool runner is required. RC.3 provides no HTTP or SSE server. |
+| Only send text or call an HTTP endpoint | No direct local connection | An approved host-side tool runner is required. VTB provides no HTTP or SSE server. |
 
 **Where does the program run?** A cloud agent, container or remote IDE may execute tools on a different machine. Local paths, named pipes and sockets belong to the machine running the tool. If the broker lives elsewhere, use the [authorized SSH relay](bridge/REMOTE.md). Never expose a local pipe, socket or credential file on a public network.
 
@@ -141,7 +141,7 @@ For writing, let the host own the lease, validate the current screen, apply appr
 
 - Need another capability? Issue a replacement grant using the [permission map](ADAPTER-REFERENCE.md#permission-map). Adding `--allow-write` alone cannot enlarge a grant.
 - To avoid an accidental handoff while scrolling, use `VTB_AUTO_TAKEOVER=0` in the environment opening a **new** view. While an agent holds the lease, use `Ctrl+] t`. Idle input stays immediate. The default is `1`.
-- A restarted broker invalidates old sessions, grants and pins. Select a new session and regenerate the entry. Do not delete a credential selector to make an error disappear.
+- After a restart, verify the new broker, session and instance pin. Reissue ordinary grants. [Managed local grants](bridge/BINDINGS.md) renew on startup. Keep the configured credential selector.
 - To remove a client, confirm `$grant` belongs to that client, revoke it and remove its server entry or command. Revocation leaves the shell running.
 
 ```powershell

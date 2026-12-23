@@ -1,6 +1,6 @@
-# VTB protocol 2 (candidate)
+# VTB protocol 2
 
-This development build extends the RC.3 protocol 2 contract. Use matching builds for the optional fields. The [contract](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/blob/main/bridge/src/protocol.js)
+VTB 0.3.0 extends the RC.3 protocol 2 contract. Use matching builds for the optional fields. The [contract](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/blob/v0.3.0/bridge/src/protocol.js)
 defines the methods, results, errors and events. Run `node src/schema.js`
 from the source `bridge/` directory or the installed package root. The
 source checkout also supports `npm run --silent schema`. The package includes
@@ -43,7 +43,7 @@ line is discarded. Other transports must preserve object boundaries and order.
   guards target the connected broker. Always compare discovery with hello.
   First-party clients pin the connection to discovery and check incoming events.
   A registration without an instance UUID from the earlier protocol 2 candidate
-  needs a coordinated [upgrade](BROKER.md). Use matching candidate adapters
+  needs a coordinated [upgrade](BROKER.md). Use matching adapters
   because strict schemas now require the identity and health fields.
 - A session UUID appears as `id` in session records, `session` in method parameters
   and receipts, and `sessionId` on views and events. A view UUID is `viewId`.
@@ -118,7 +118,7 @@ takeover while an agent has the lease. The restriction is confirmed by
 inherits its pending view's policy. Do not send `true` as a wire value.
 The [viewer guide](VIEWER.md#automatic-takeover) covers the environment option.
 
-## Development extensions
+## Changes in 0.3.0
 
 - In a local operator `grant`, set `managed: true` for a [persistent authorization policy](BINDINGS.md).
   Its result adds `bindingFile`. A new broker issues a new identity under the same policy.

@@ -8,11 +8,11 @@
 
 第一次使用，先跑一遍[首页的 Windows 演示](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/blob/main/README.zh-CN.md#在-windows-11-上试一次)。下文沿用最初的 PowerShell 窗口和其中的 `$cli`、`$session`、`$view`。
 
-如果你下载的是 [npm 安装包](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/releases/tag/v0.3.0-rc.3)，请在下载目录打开新的 PowerShell。准备好 Node.js 20 或更新版本，用以下命令安装到当前用户的新目录。
+如果你下载的是 [npm 安装包](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/releases/tag/v0.3.0)，请在下载目录打开新的 PowerShell。准备好 Node.js 20 或更新版本，用以下命令安装到当前用户的新目录。
 
 ```powershell
-$prefix = Join-Path $env:LOCALAPPDATA 'VTB\install\0.3.0-rc.3'
-npm.cmd install --prefix $prefix --no-audit --no-fund .\visible-terminal-bridge-0.3.0-rc.3.tgz
+$prefix = Join-Path $env:LOCALAPPDATA 'VTB\install\0.3.0'
+npm.cmd install --prefix $prefix --no-audit --no-fund .\visible-terminal-bridge-0.3.0.tgz
 $cli = Join-Path $prefix 'node_modules\visible-terminal-bridge\src\cli.js'
 node $cli info
 ```

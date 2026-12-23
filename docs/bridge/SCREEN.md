@@ -1,6 +1,6 @@
 # Structured screens and read-only subscriptions
 
-Protocol 2 candidates use matching broker and client builds. Negotiate
+Use matching protocol 2 broker and client builds. Negotiate
 `subscribe` and `unsubscribe` in `hello.requireCapabilities` before using the
 new screen shape. Export the machine-readable schemas with `node src/schema.js`.
 The public contract uses zero-based rows and columns.

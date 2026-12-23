@@ -2,7 +2,7 @@
 
 **English** · [简体中文](ADAPTER-REFERENCE.zh-CN.md) · [Integration guide](AGENT-INTEGRATION.md) · [How it works](HOW-IT-WORKS.md) · [All guides](README.md)
 
-Use this when adding VTB to an agent framework, desktop app or tool runner. It covers **0.3.0-rc.3, protocol 2**. Start with a disposable shell and the [client grant](AGENT-INTEGRATION.md#prepare-one-test-session). The public [protocol](bridge/PROTOCOL.md) and [schema source](../bridge/src/protocol.js) define the exact fields.
+Use this when adding VTB to an agent framework, desktop app or tool runner. It covers **0.3.0, protocol 2**. Start with a disposable shell and the [client grant](AGENT-INTEGRATION.md#prepare-one-test-session). The public [protocol](bridge/PROTOCOL.md) and [schema source](../bridge/src/protocol.js) define the exact fields.
 
 ## Pick the boundary
 
@@ -94,7 +94,7 @@ finally
     release only the lease still held by this client on the same instance
 ```
 
-A lease lasts five minutes by default. The allowed range is 1,000 to 3,600,000 ms. On the development branch, another acquisition during a lease fails with `AGENT_CONTROL`. Use a [per-chat UUID](bridge/INPUT.md#sharing-a-client-across-conversations) for shared clients. Renew with the lease and current generation. Use a finite deadline and allow time for the transport beyond an observation timeout.
+A lease lasts five minutes by default. The allowed range is 1,000 to 3,600,000 ms. Another acquisition during a lease fails with `AGENT_CONTROL`. Use a [per-chat UUID](bridge/INPUT.md#sharing-a-client-across-conversations) for shared clients. Renew with the lease and current generation. Use a finite deadline and allow time for the transport beyond an observation timeout.
 
 ## IDs and safe recovery
 

@@ -71,7 +71,7 @@ The bottom row shows `AGENT antigravity` while the lease is held. Type to take o
 
 ## Troubleshooting
 
-- **No server or outdated tools** — Check JSON syntax, absolute paths and the loaded server version. Verify that `terminal_output` is listed in RC.3.
+- **No server or outdated tools** — Check JSON syntax, absolute paths and the loaded server version. Verify that `terminal_output` is listed in 0.3.0.
 - **Empty session list** — Check the instance and grant scope. A listed session can have a viewer that the agent lacks permission to inspect.
 - **Need to open windows or manage sessions** — Issue a new grant with the approved permissions. Creating, opening a view and closing a session are separate operations. [Grant rules](../bridge/ACCESS.md#grant-rules)
 - **Broker restarted** — Old grants and pins expire. Select a current session, generate a new entry and reload. If the host reclaims background processes, start the broker in a persistent operator terminal with `node $cli start --foreground`.

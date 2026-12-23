@@ -1,6 +1,6 @@
 # Recovering a live Windows PTY after broker failure
 
-This is an opt-in development feature. The Windows CI fixture uses a
+Recovery is disabled by default. The Windows CI fixture uses a
 disposable program to check PID continuity and an in-memory counter.
 An ordinary viewer disconnect needs only another attachment to the live
 broker. Use recovery when the original broker process has actually died.

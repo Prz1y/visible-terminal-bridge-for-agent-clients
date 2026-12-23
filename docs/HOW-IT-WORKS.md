@@ -4,7 +4,7 @@
 
 Suppose an agent connects to a server over SSH. You take over to answer an interactive prompt, then return control. **The program on the far end is still talking to the same terminal.** VTB changes who may send the next input. It does not create a new SSH login at each handoff.
 
-This is the behavior of **0.3.0-rc.3, protocol 2**. The [release source](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/tree/v0.3.0-rc.3) fixes the version described here.
+This is the behavior of **0.3.0, protocol 2**. The [release source](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/tree/v0.3.0) fixes the version described here.
 
 ## What runs where
 
@@ -105,7 +105,7 @@ Local access controls and grants coordinate clients. Arbitrary software running 
 - **A viewer closes.** Reattach to the same live session. If that viewer was the human writer, closing it does not grant an agent permission to type.
 - **SSH runs in a local shell.** Detaching a window leaves SSH running. If SSH itself disconnects, verify remote work independently.
 - **A client uses the SSH relay.** The target broker owns the PTY. A transport interruption can leave it running. Reconfirm the host, runtime, instance, session and operation receipt before deciding what to do.
-- **The broker exits.** A new broker gets a new instance ID. The released RC.3 cannot recover the previous PTY. The development branch offers [bounded Windows recovery](bridge/RECOVERY.md) if the native helper survives. Old credentials, leases and cached screens cannot be reused. `lost` means the broker lacks confirmed exit evidence.
+- **The broker exits.** A new broker gets a new instance ID. VTB offers [bounded Windows recovery](bridge/RECOVERY.md) if the native helper survives. Old credentials, leases and cached screens cannot be reused. `lost` means the broker lacks confirmed exit evidence.
 
 ## Where to read the code
 

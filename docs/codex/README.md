@@ -8,7 +8,7 @@ The [Codex skill](../../codex/SKILL.md) tells Codex how to join a terminal you c
 
 Complete the [Windows demo](../../README.md#try-it-on-windows-11) through the handoff, leaving the demo running. Use the original operator PowerShell at the repository root for all commands below. It holds `$cli`, `$session` and `$info`.
 
-Use the source checkout or [source ZIP](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/releases/tag/v0.3.0-rc.3) for the skill files. The npm package contains the bridge runtime. The examples below use Node.js 24 or 26 with `--env-file` support.
+Use the source checkout or [source ZIP](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/releases/tag/v0.3.0) for the skill files. The npm package contains the bridge runtime. The examples below use Node.js 24 or 26 with `--env-file` support.
 
 ## 2. Install the skill
 

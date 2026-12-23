@@ -1,14 +1,8 @@
 # Installation and release acceptance
 
-The examples below use the published RC.3 name. For local dev builds use
-the version printed by the packager, a new prefix and a new private runtime.
-Do not overwrite the released build or start an unverified broker on live jobs.
+VTB 0.3.0 uses protocol 2. Download the [release files](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/releases/tag/v0.3.0) and check the archive against `SHA256SUMS.txt` before installation. The npm tarball contains the runtime and bridge guides. The source ZIP also includes both client skills and the tests.
 
-This is a candidate for the VTB protocol 2 collaboration release. A version
-identifies one package build. The broker reports its own version, capabilities
-and instance at runtime. Match the broker, adapters and viewer from the same
-build until the protocol stabilizes. Earlier protocol 2 candidates with a
-different strict schema require a coordinated upgrade.
+Use matching broker, adapter and viewer builds. Earlier protocol 2 clients may reject new fields. Check the version, capabilities and instance with `info` before enabling writes. Install into a new prefix and use a fresh private runtime for trials.
 
 ## Build and install as a user
 
@@ -17,7 +11,7 @@ node-pty installation. From the source `bridge/` directory:
 
 ```sh
 npm ci
-npm run package -- ../candidate
+npm run package -- ../release-0.3.0
 ```
 
 Choose a new output directory on each run. It contains the prepared source
@@ -34,8 +28,8 @@ To install the tarball in a fresh user-owned prefix, replace the paths and
 version in this PowerShell example. Use a dedicated directory per version.
 
 ```powershell
-$prefix = Join-Path $env:LOCALAPPDATA 'VTB/install/0.3.0-rc.3'
-npm install --prefix $prefix --no-audit --no-fund ../candidate/visible-terminal-bridge-0.3.0-rc.3.tgz
+$prefix = Join-Path $env:LOCALAPPDATA 'VTB/install/0.3.0'
+npm install --prefix $prefix --no-audit --no-fund ../release-0.3.0/visible-terminal-bridge-0.3.0.tgz
 $vtb = Join-Path $prefix 'node_modules/.bin/vt-bridge.cmd'
 & $vtb --help
 ```
@@ -51,8 +45,9 @@ to check paths, version and instance before enabling writes. Provision
 [one grant per client](ACCESS.md) and follow [the handoff workflow](CLIENTS.md).
 Preserve required evidence before upgrading. Move active work only with
 operator authorization. Stop the old broker using the matching old CLI once
-idle. Check registration removal, start the new broker, reissue credentials,
-and refresh pins and client settings. An existing instance is never live-patched.
+idle. Check registration removal, start the new broker, reissue ordinary grants,
+and refresh pins and client settings. [Managed grants](BINDINGS.md) can renew
+on the same private runtime. An existing instance is never live-patched.
 Keep the previous prefix until acceptance. To remove a retired installation:
 
 ```powershell
@@ -98,7 +93,9 @@ the current revision, submits one named key, queries its receipt, and releases.
 
 In the source checkout the CI matrix uses Node 20, 24 and 26 on Windows,
 Linux and macOS. It runs the native suites, public CLI and MCP exercises,
-the stand-alone reference client and package install. The Node 24 jobs also
+the stand-alone reference client and package install. Managed grant tests run
+on all three systems. The Windows jobs also check opted-in PTY recovery,
+including expiry of an unclaimed session. The Node 24 jobs also
 run the optional OpenSSH loopback. Desktop UI and a real remote target are
 separate operator checks. A scheduled matrix alone does not constitute a
 platform result. Retain the exact commit, suite commands and observed

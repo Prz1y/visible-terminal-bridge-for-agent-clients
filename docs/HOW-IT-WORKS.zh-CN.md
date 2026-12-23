@@ -4,7 +4,7 @@
 
 假设 Agent 已经通过 SSH 登录服务器。程序出现交互提示，你接过来处理，再让 Agent 继续。**远端程序始终在和同一个终端交互。** VTB 切换的是下一次输入由谁发送，因此交接时无需重新登录。
 
-本文对应 **0.3.0-rc.3，协议 2**。可以对照[该版本源码](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/tree/v0.3.0-rc.3)阅读。
+本文对应 **0.3.0，协议 2**。可以对照[该版本源码](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/tree/v0.3.0)阅读。
 
 ## 哪些程序在工作
 
@@ -105,7 +105,7 @@ sequenceDiagram
 - **窗口关闭。** 可以重新连接仍在运行的会话。如果关闭的是人类正在输入的窗口，Agent 不会因此自动获得输入权。
 - **在本地 Shell 里运行 SSH。** 关掉视图时 SSH 继续运行。如果断的是 SSH 连接本身，应另查远端任务状态。
 - **通过 SSH 访问远端 Broker。** PTY 属于目标端 Broker。传输中断时它可能仍在运行。重连后核对主机、运行目录、实例、会话和操作回执，再决定下一步。
-- **Broker 退出。** 重新启动后是新的实例。已发布的 RC.3 无法接回原 PTY。开发分支提供[可选的 Windows 限时恢复](bridge/RECOVERY.md)，前提是持有原 PTY 的辅助进程仍然存活。旧凭据、旧租约和旧画面缓存都不能沿用。`lost` 表示没有确认进程退出的证据。
+- **Broker 退出。** 重新启动后是新的实例。VTB 提供[可选的 Windows 限时恢复](bridge/RECOVERY.md)，前提是持有原 PTY 的辅助进程仍然存活。旧凭据、旧租约和旧画面缓存都不能沿用。`lost` 表示没有确认进程退出的证据。
 
 ## 从哪里开始读源码
 

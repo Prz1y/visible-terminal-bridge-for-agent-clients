@@ -1,8 +1,8 @@
 # Visible Terminal Bridge（VTB）
 
-> **开发分支。** [RC.3 之后的改动](docs/DEV-AFTER-RC3.zh-CN.md)涉及对话隔离、托管授权、可选的 Windows 会话恢复、窗口置前、日志导出和 macOS 启动。已发布的 RC.3 安装包未包含这些改动。[查看 dev 的 CI 结果](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/actions/workflows/vtb.yml?query=branch%3Adev)。
+> **VTB 0.3.0 正式版**支持按对话隔离输入、托管授权和可选的 Windows 会话恢复。[从 RC.3 升级有哪些变化](docs/DEV-AFTER-RC3.zh-CN.md) · [升级指南](docs/bridge/RELEASE.md)
 
-[English](README.md) · **简体中文** · [下载 RC.3](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/releases/tag/v0.3.0-rc.3) · [Codex 接入](docs/codex/README.zh-CN.md) · [Antigravity 接入](docs/antigravity/README.zh-CN.md) · [CLI 与 MCP](docs/bridge/README.zh-CN.md) · [文档中心](docs/README.zh-CN.md)
+[English](README.md) · **简体中文** · [下载 0.3.0](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/releases/tag/v0.3.0) · [Codex 接入](docs/codex/README.zh-CN.md) · [Antigravity 接入](docs/antigravity/README.zh-CN.md) · [CLI 与 MCP](docs/bridge/README.zh-CN.md) · [文档中心](docs/README.zh-CN.md)
 
 **你和 AI Agent 可以共用同一个终端。** 例如，Agent 已经通过 SSH 登录服务器，正在跑测试。你可以在窗口里看进度，随时接手排查，再把同一条连接交还给它。工作目录、环境变量和正在运行的程序都会保留。
 
@@ -88,8 +88,8 @@ node $cli stop
 
 ## 支持范围与限制
 
-- [`0.3.0-rc.3`](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/releases/tag/v0.3.0-rc.3) 使用协议 2，主要桌面验收环境为 Windows 11。[Windows 和 Ubuntu 自动化测试](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/actions/runs/51256095017)已在 Node 20、24、26 上通过。macOS 测试遇到 PTY 启动失败，暂未通过验收。自动打开窗口和标签页需要 Windows Terminal。
-- 重启 Broker 会结束原来的终端会话，旧凭据也会失效。升级前请先[检查活动任务](docs/bridge/BROKER.md#capacity-and-upgrade)。
+- VTB 0.3.0 使用协议 2。[发布前的自动化测试](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/actions/runs/51280882068)覆盖 Windows、Ubuntu 和 macOS，三个平台都通过了 Node 20、24、26 的测试。[Apple Silicon 上的 Node 20](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/actions/runs/51287313190) 也已单独通过。自动打开窗口和切换标签页需要 Windows Terminal。
+- 升级前请先[检查活动任务](docs/bridge/BROKER.md#capacity-and-upgrade)，运行中的终端无法迁移到新 Broker。[托管授权](docs/bridge/BINDINGS.md)可重新签发凭据。[Windows 会话恢复](docs/bridge/RECOVERY.md)需要提前启用，并且辅助进程在 Broker 崩溃后依然存活。
 - VTB 的授权控制哪些客户端能操作终端。操作系统权限、Agent 审批和沙箱规则仍然有效。终端输出可能包含不可信的指令。[访问控制](docs/bridge/ACCESS.md) · [审计与回放](docs/bridge/AUDIT.md)
 
 ## 许可证

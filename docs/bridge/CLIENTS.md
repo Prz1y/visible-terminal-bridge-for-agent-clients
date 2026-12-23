@@ -6,7 +6,7 @@ all operations. Pick a dedicated credential for every logical client. A name
 is a label, not proof of identity. The local operator default is powerful.
 A CLI invocation or a single MCP call may use a fresh IPC connection.
 
-## Development branch
+## Sharing a client across conversations
 
 Use a stable, unique [conversation UUID](INPUT.md#sharing-a-client-across-conversations)
 for each chat sharing an application. Keep it across all lease, handoff read,
