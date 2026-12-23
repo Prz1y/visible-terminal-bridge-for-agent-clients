@@ -10,6 +10,7 @@ import * as pty from 'node-pty';
 import xterm from '@xterm/headless';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
+import { connect } from './wire.js';
 
 const exec = promisify(execFile);
 const directory = fileURLToPath(new URL('../', import.meta.url));
@@ -110,7 +111,32 @@ async function testSecrets() {
   console.log('PASS one-use stdin reference, child environment, argv, screen/history, log and registration checks');
 }
 
-async function testWindows(session, secondSession) {
+// Collect only lifecycle/identity metadata. A missing viewer, a dead PTY and
+// a dead WT host are different failures, even when they coincide.
+async function testWindows(first, second, lease, registration, credential) {
+  const witness = await connect(registration.endpoint);
+  try {
+    const hello = await witness.call('hello', {
+      ...credential, minProtocol: 2, maxProtocol: 2, lifecycleEvents: true,
+      permissionProfile: env.CODEX_PERMISSION_PROFILE ?? null,
+    });
+    assert.equal(hello.brokerInstanceId, registration.brokerInstanceId);
+    assert.equal(hello.pid, registration.pid);
+    return await exerciseWindows(first, second, lease, witness, hello);
+  } finally {
+    witness.socket.destroy();
+  }
+}
+
+function processState(pid) {
+  if (!pid) return 'unreported';
+  try { return gone(pid) ? 'gone' : 'present'; }
+  catch (error) { return error.code ?? 'unknown'; }
+}
+
+async function exerciseWindows(first, second, lease, witness, hello) {
+  const session = first.id;
+  const secondSession = second.id;
   // Two transient clients racing to open the same view must share its handshake.
   const launches = Promise.all([cli('open', session), mcpCall('terminal_attach', { session })]);
   await eventually(async () => (await cli('list')).find(item => item.id === session)
@@ -144,20 +170,63 @@ async function testWindows(session, secondSession) {
     assert.equal(result.focused, result.reason === 'focused');
     console.log(`Windows Terminal ${view.kind} ${view.viewId}: ${result.reason}`);
   }
+  async function checkpoint(stage) {
+    const sessions = await witness.call('list');
+    const trace = sessions.map(({ id, pid, status, control, views }) => ({
+      sessionId: id, pid, pty: processState(pid), status, owner: control.owner, generation: control.generation,
+      views: views.map(view => ({ ...view, viewer: processState(view.viewerPid), host: processState(view.windowPid) })),
+    }));
+    console.log(JSON.stringify({ stage, at: new Date().toISOString(), brokerInstanceId: hello.brokerInstanceId,
+      brokerPid: hello.pid, sessions: trace, lifecycle: witness.events.splice(0) }));
+    // WT can host several windows in one process. Check this exact HWND,
+    // without changing focus, when a tab has disappeared.
+    if (gone(tab.viewerPid)) {
+      const host = await exec('powershell.exe', ['-NoProfile', '-NonInteractive', '-File',
+        path.join(directory, 'src', 'windows-focus.ps1'), '-WindowHandle', String(tab.windowHandle),
+        '-WindowPid', String(tab.windowPid)], { windowsHide: true, timeout: 5000 })
+        .then(({ stdout }) => JSON.parse(stdout), () => ({ reason: 'host-check-unavailable' }));
+      console.log(JSON.stringify({ stage, expectedHandle: tab.windowHandle, host }));
+    }
+    return sessions;
+  }
+
+  await checkpoint('before-close-B');
   const detached = await mcpCall('terminal_close_view', { viewId: b.viewId });
   assert.equal(detached.state, 'disconnected');
   await eventually(() => gone(b.viewerPid), 'dedicated window viewer exit');
   await expectError('NOT_ATTACHED', 'focus', b.viewId);
-  assert.equal((await cli('list')).find(item => item.id === secondSession)
+  assert.equal((await checkpoint('after-close-B/before-close-A')).find(item => item.id === secondSession)
     .views.find(view => view.viewId === tab.viewId).primary, true);
   await cli('close-view', a.viewId);
   await eventually(() => gone(a.viewerPid), 'first viewer exit');
+  await checkpoint('after-close-A/before-reopen-A');
   const reopened = await cli('open', session);
+  const after = await checkpoint('after-reopen-A');
+  const bSession = after.find(item => item.id === secondSession);
+  const surviving = bSession?.views.find(view => view.viewId === tab.viewId);
+  const marker = 'VTB_TAB_PTY_' + randomUUID();
+  const reply = await witness.request('input', { session: secondSession, lease, line: 'echo ' + marker });
+  const responsive = !reply.error && await eventually(async () => {
+    const screen = await witness.call('snapshot', { session: secondSession });
+    return screen.pid === second.pid && screen.lines.some(line => line.trim() === marker);
+  }, 'the original second shell responds after reopening A');
+  console.log(JSON.stringify({ stage: 'B-response', pid: second.pid, responsive, error: reply.error?.code }));
   assert.equal(reopened.state, 'attached');
   assert.notEqual(reopened.viewId, a.viewId);
-  assert.equal(gone(tab.viewerPid), false);
-  for (const item of await cli('list', '--status', 'active')) {
+  assert.equal(gone(tab.viewerPid), false, 'The WT tab viewer exited during detach or reopen');
+  assert.equal(surviving?.state, 'attached');
+  assert.equal(surviving.primary, true);
+  assert.equal(surviving.viewerPid, tab.viewerPid);
+  assert.equal(surviving.windowHandle, tab.windowHandle);
+  assert.equal(responsive, true, 'The original second shell no longer accepts its lease');
+  for (const original of [first, second]) {
+    const item = after.find(entry => entry.id === original.id);
+    assert.equal(item?.status, 'running');
+    assert.equal(item.pid, original.pid);
+    assert.equal(gone(original.pid), false);
+    const before = listed.find(entry => entry.id === original.id);
     assert.equal(item.control.owner, 'agent', 'The visible terminal received input during focus or reopen');
+    assert.equal(item.control.generation, before.control.generation);
   }
   console.log('PASS simultaneous open, two persistent WT windows, tab, primary succession, detach and reopen');
   return { reopened, tab };
@@ -373,7 +442,7 @@ try {
   visible.dispose();
   assert.equal((await cli('read', session)).pid, created.pid);
   const lease = (await mcpCall('terminal_acquire', { session })).lease;
-  const views = desktop && await testWindows(session, secondSession);
+  const views = desktop && await testWindows(created, createdViaMcp, secondLease, registration, credential);
   const preserved = await mcpCall('terminal_input', { session, lease,
     line: windows ? "Write-Output ('ONCE_'+$bridgeValue)" : 'echo ONCE_$bridgeValue', observe: { text: 'ONCE_42' } });
   assert.equal(preserved.reason, 'matched');
