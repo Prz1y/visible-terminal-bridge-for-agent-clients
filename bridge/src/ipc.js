@@ -67,11 +67,17 @@ async function windowsSecurity(mode, credential) {
     '-PipeName', path.win32.basename(endpoint)];
   if (credential) args.push('-Credential', credential);
   if (mode === 'Check' && managed) args.push('-Binding', process.env.VTB_CREDENTIAL_FILE);
+  // Prepare is the first Windows PowerShell launch on a fresh host. Bound
+  // cold startup separately without extending routine connection checks.
+  const timeout = mode === 'Prepare' ? 10000 : 6000;
   try {
-    await exec(powershell, args, { windowsHide: true, timeout: 6000 });
+    await exec(powershell, args, { windowsHide: true, timeout });
   } catch (error) {
+    if (error.killed && error.code !== 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') {
+      throw new BridgeError('UNSAFE_RUNTIME', `Windows ${mode} verification timed out after ${timeout} ms. Access denied.`);
+    }
     if (error.code === 2) throw new BridgeError('BROKER_UNAVAILABLE', 'The local bridge is not running.');
-    throw new BridgeError('UNSAFE_RUNTIME', 'Could not verify private Windows runtime or named pipe access.');
+    throw new BridgeError('UNSAFE_RUNTIME', `Windows ${mode} could not verify private runtime or named pipe access.`);
   }
 }
 

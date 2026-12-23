@@ -45,6 +45,11 @@ service, elevation, sandbox change or job escape is involved.
 | `STALE_INSTANCE` | Discovery, selection or request guard disagrees with the endpoint. Recheck from an unpinned operator terminal. |
 | `UNSAFE_RUNTIME` or `INVALID_REGISTRATION` | Stop using this directory until ownership, file types, ACLs and the running instance are reconciled. Do not delete live files. |
 
+Windows reports the failed PowerShell verification stage. A timeout
+means the check could not finish. The broker allows up to 10 seconds
+for runtime preparation on a cold host and 6 seconds each for pipe
+sealing and client verification. Access remains blocked on failure.
+
 ## Ownership and failure
 
 Only one broker can publish a runtime. Windows first acquires the exclusive
