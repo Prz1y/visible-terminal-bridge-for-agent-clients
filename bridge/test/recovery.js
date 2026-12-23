@@ -29,11 +29,21 @@ async function main() {
   const broker = spawn(process.execPath, [cliPath, 'start', '--foreground'], {
     cwd, env: original, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'],
   });
-  let report = '';
+  let report = '', startupError;
   broker.stdout.on('data', data => { report += data; });
+  // Capture just the CLI or broker error code, never raw stderr.
+  broker.stderr.on('data', data => {
+    startupError ??= /(?:"code":"|Could not start the local bridge: )([A-Z][A-Z_0-9]+)/.exec(data.toString())?.[1];
+  });
+  broker.once('error', error => { startupError = error.code ?? 'SPAWN_FAILED'; });
   let viewer, ended = false, kept, old, childEnv, idle, unclaimed;
   try {
-    await until(() => report.trimEnd().endsWith('}'));
+    await until(() => {
+      if (startupError || broker.exitCode !== null || broker.signalCode !== null) {
+        assert.fail('Foreground broker startup failed: ' + (startupError ?? broker.signalCode ?? broker.exitCode));
+      }
+      return report.trimEnd().endsWith('}');
+    }, 'the initial foreground broker handshake');
     const initial = JSON.parse(report);
     assert.equal(initial.pid, broker.pid);
     assert.equal((await cli('info')).brokerInstanceId, initial.brokerInstanceId);
