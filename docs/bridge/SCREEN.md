@@ -69,7 +69,8 @@ has stayed unchanged.
 
 Keep one model per instance, session and subscription. A full snapshot
 (`incremental:false`) replaces the previous model. To apply a delta, check
-the session, require `baseRevision === model.revision`, replace each
+the session, require `baseRevision === model.revision` and shift the previous text
+and grid rows up by `scrollUp` (zero when absent). Then replace each
 `lines[change.row]` with `change.text` and `grid[change.row]` with
 `change.cells`, and copy the new revision, cursor, modes and metadata.
 An empty change list is valid. Style changes alone can replace rows.

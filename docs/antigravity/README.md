@@ -1,12 +1,12 @@
 # Use VTB with Google Antigravity
 
-**English** · [简体中文](README.zh-CN.md) · [Project home](../README.md) · [Bridge guide](../bridge/README.md)
+**English** · [简体中文](README.zh-CN.md) · [Project home](../../README.md) · [Bridge guide](../bridge/README.md) · [Other agents](../AGENT-INTEGRATION.md) · [How it works](../HOW-IT-WORKS.md)
 
 Antigravity starts a local MCP adapter over standard input and output. The adapter connects to the same broker as your window and any other authorized client. It needs its own credential. You can test it with an **existing PowerShell session** before allowing it to create more.
 
 ## 1. Generate the MCP entry
 
-Follow the [Windows demo](../README.md#try-it-on-windows-11) through the handoff. Leave the window open. In the original operator PowerShell at the repository root, use the existing `$cli`, `$session` and `$info`.
+Follow the [Windows demo](../../README.md#try-it-on-windows-11) through the handoff. Leave the window open. In the original operator PowerShell at the repository root, use the existing `$cli`, `$session` and `$info`.
 
 ```powershell
 $clientName = 'antigravity'
@@ -28,7 +28,7 @@ $entry = @{
 
 This prints JSON with the actual Node and CLI paths, broker pin and credential **path**. The credential value stays in its private file. The grant permits reading, acquiring a lease and typing in the demo only. It cannot create or close sessions.
 
-For read-only access, edit the block **before running it**. Replace `--role agent` with `--role observer`, keep only `--allow read` and remove `'--allow-write',` from `args`. The [portable example](mcp_config.example.json) shows the command format. Keep the generated `env` settings for a delegated client.
+For read-only access, edit the block **before running it**. Replace `--role agent` with `--role observer`, keep only `--allow read` and remove `'--allow-write',` from `args`. The [portable example](../../antigravity/mcp_config.example.json) shows the command format. Keep the generated `env` settings for a delegated client.
 
 ## 2. Add the server
 
@@ -40,7 +40,7 @@ The adapter exposes **10 read tools** by default and **20 total** with `--allow-
 
 ## 3. Install the optional skill
 
-The [skill](visible-terminal-bridge/SKILL.md) explains how to check the target, acquire a lease, wait for output and hand control back. For a first global installation, run this from the **source checkout**.
+The [skill](../../antigravity/visible-terminal-bridge/SKILL.md) explains how to check the target, acquire a lease, wait for output and hand control back. For a first global installation, run this from the **source checkout**.
 
 ```powershell
 $dest = Join-Path $HOME '.gemini\config\skills\visible-terminal-bridge'
@@ -50,7 +50,7 @@ Copy-Item -Path .\antigravity\visible-terminal-bridge\* -Destination $dest -Recu
 Test-Path (Join-Path $dest 'SKILL.md')
 ```
 
-For a project-only installation, put the same folder under `<workspace>/.agents/skills/`. To prefer VTB for authorized SSH work, review the [optional rule](rules/visible-terminal-bridge.example.md) before placing it in `~/.gemini/config/rules/`.
+For a project-only installation, put the same folder under `<workspace>/.agents/skills/`. To prefer VTB for authorized SSH work, review the [optional rule](../../antigravity/rules/visible-terminal-bridge.example.md) before placing it in `~/.gemini/config/rules/`.
 
 ## 4. Verify the connection
 
@@ -78,8 +78,6 @@ The bottom row shows `AGENT antigravity` while the lease is held. Type to take o
 
 To remove access, revoke the correct principal with `node $cli revoke $grant.principalId` in the operator console, then remove just this server entry. Revocation leaves the underlying shell running.
 
-## Acknowledgments
-
-Thank you to [@saog0721](https://github.com/saog0721) for providing GPT API credits for this project.
+---
 
 Built with Codex. Designed for humans. Claude is not officially supported.

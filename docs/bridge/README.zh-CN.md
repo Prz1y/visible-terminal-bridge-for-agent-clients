@@ -1,12 +1,12 @@
 # VTB 终端操作指南
 
-[English](README.md) · **简体中文** · [项目首页](../README.zh-CN.md) · [Codex 接入](../codex/README.zh-CN.md) · [Antigravity 接入](../antigravity/README.zh-CN.md)
+[English](README.md) · **简体中文** · [项目首页](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/blob/main/README.zh-CN.md) · [Codex 接入](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/blob/main/docs/codex/README.zh-CN.md) · [Antigravity 接入](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/blob/main/docs/antigravity/README.zh-CN.md) · [接入其他 Agent](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/blob/main/docs/AGENT-INTEGRATION.zh-CN.md) · [工作原理](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/blob/main/docs/HOW-IT-WORKS.zh-CN.md)
 
 先分清三个概念。**会话**里跑着 Shell 或 SSH，**视图**是你看见的窗口，**租约**决定当前哪个 Agent 能输入。Broker 负责管理它们。运行命令用会话 ID，切换或关闭某个窗口用视图 ID。
 
 ## 启动与安装
 
-第一次使用，先跑一遍[首页的 Windows 演示](../README.zh-CN.md#在-windows-11-上试一次)。下文沿用最初的 PowerShell 窗口和其中的 `$cli`、`$session`、`$view`。
+第一次使用，先跑一遍[首页的 Windows 演示](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/blob/main/README.zh-CN.md#在-windows-11-上试一次)。下文沿用最初的 PowerShell 窗口和其中的 `$cli`、`$session`、`$view`。
 
 如果你下载的是 [npm 安装包](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/releases/tag/v0.3.0-rc.3)，请在下载目录打开新的 PowerShell。准备好 Node.js 20 或更新版本，用以下命令安装到当前用户的新目录。
 
@@ -151,10 +151,8 @@ node $cli output $logs.id --save $path --follow
 
 从源码目录 `bridge/` 运行 `npm test` 可以检查 CLI 和 MCP。运行 `npm run test:windows` 会实际打开窗口和标签页，请在桌面空闲时执行。
 
-[安装与升级](RELEASE.md) · [协议](PROTOCOL.md) · [PTY](PTY.md) · [屏幕状态](SCREEN.md) · [SSH 转发](REMOTE.md) · [许可证](../LICENSE)
+[安装与升级](RELEASE.md) · [协议](PROTOCOL.md) · [PTY](PTY.md) · [屏幕状态](SCREEN.md) · [SSH 转发](REMOTE.md) · [许可证](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/blob/main/LICENSE)
 
-## 致谢
-
-感谢 [@saog0721](https://github.com/saog0721) 为本项目提供 GPT API 调用额度。
+---
 
 Built with Codex. Designed for humans. Claude is not officially supported.

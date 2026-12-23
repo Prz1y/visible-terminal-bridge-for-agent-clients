@@ -35,7 +35,7 @@ node src/cli.js close-view $watch.viewId
 - For a desktop observer use `open({session, readOnly: true})`. The host
   binds the resulting launch with an observer connection. A pending launch
   rejects a mismatched mode. The default is interactive. Reuse keys include
-  mode, session, surface kind, target window and request ID.
+  mode, takeover policy, session, surface kind, target window and request ID.
 - Match the short session and view IDs in the window title to `list`. Titles contain only
   identity and fixed labels. The broker binds the Windows host using a
   unique initial title, HWND, process and available tab identity. Check

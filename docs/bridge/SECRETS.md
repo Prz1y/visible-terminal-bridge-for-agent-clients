@@ -38,7 +38,7 @@ command line, ordinary terminal input or MCP tool arguments.
   JavaScript and the OS do not guarantee physical memory erasure.
 
 The child and Windows helper inherit the login and shell environment selected
-by [userEnvironment](src/secrets.js). This includes PATH, home and profile
+by [userEnvironment](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/blob/main/bridge/src/secrets.js). This includes PATH, home and profile
 locations, Windows system directories, locale, temporary directories, XDG
 paths, the selected VTB runtime directory and permission constraints.
 Credential-file selectors, unrelated API keys, remote connection options

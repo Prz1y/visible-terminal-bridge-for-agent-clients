@@ -1,6 +1,6 @@
 # Visible Terminal Bridge（VTB）
 
-[English](README.md) · **简体中文** · [下载 RC.3](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/releases/tag/v0.3.0-rc.3) · [Codex 接入](codex/README.zh-CN.md) · [Antigravity 接入](antigravity/README.zh-CN.md) · [CLI 与 MCP](bridge/README.zh-CN.md)
+[English](README.md) · **简体中文** · [下载 RC.3](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/releases/tag/v0.3.0-rc.3) · [Codex 接入](docs/codex/README.zh-CN.md) · [Antigravity 接入](docs/antigravity/README.zh-CN.md) · [CLI 与 MCP](docs/bridge/README.zh-CN.md) · [文档中心](docs/README.zh-CN.md)
 
 **你和 AI Agent 可以共用同一个终端。** 例如，Agent 已经通过 SSH 登录服务器，正在跑测试。你可以在窗口里看进度，随时接手排查，再把同一条连接交还给它。工作目录、环境变量和正在运行的程序都会保留。
 
@@ -17,7 +17,7 @@ VTB 用一个本地进程（Broker）维持终端**会话**。窗口只是查看
 | ![YOU](docs/images/20261223112246.png) | 你所在的窗口已接管。按 `Ctrl+]`，松开后再按 `g` 交还。 |
 | ![AVAILABLE](docs/images/20261223111904.png) | 当前无人控制。你可以直接输入，Agent 则需要先申请租约。 |
 
-**默认人类优先，打字就能接管。** 如果担心滚轮或误按打断 Agent，可以给打开窗口的客户端设置 `VTB_AUTO_TAKEOVER=0`。只有 Agent 正在控制时，才需要先按 `Ctrl+]` 再按 `t`，等底栏显示 `YOU` 后输入。被拦下的内容会丢弃，空闲时仍可直接打字。[查看接管设置](bridge/README.zh-CN.md#接管与交还)
+**默认人类优先，打字就能接管。** 如果担心滚轮或误按打断 Agent，可以给打开窗口的客户端设置 `VTB_AUTO_TAKEOVER=0`。只有 Agent 正在控制时，才需要先按 `Ctrl+]` 再按 `t`，等底栏显示 `YOU` 后输入。被拦下的内容会丢弃，空闲时仍可直接打字。[查看接管设置](docs/bridge/README.zh-CN.md#接管与交还)
 
 ## 在 Windows 11 上试一次
 
@@ -57,7 +57,7 @@ $session.pid
 (node $cli read $session.id | ConvertFrom-Json).lines
 ```
 
-如果没有弹出窗口，在原窗口运行 `node $cli attach $session.id`。体验完后按 `Ctrl+]` 再按 `d`，就能回到原窗口。[排查常见问题](bridge/README.zh-CN.md#常见问题)
+如果没有弹出窗口，在原窗口运行 `node $cli attach $session.id`。体验完后按 `Ctrl+]` 再按 `d`，就能回到原窗口。[排查常见问题](docs/bridge/README.zh-CN.md#常见问题)
 
 ## 让 Agent 接进来
 
@@ -65,15 +65,17 @@ $session.pid
 
 | 你想做什么 | 从这里开始 |
 | --- | --- |
-| 让 Codex 读屏和输入 | [安装 Codex Skill，验证 CLI](codex/README.zh-CN.md) |
-| 让 Google Antigravity 接管终端 | [配置 stdio MCP 服务](antigravity/README.zh-CN.md) |
-| 接入其他客户端或开发自己的前端 | [CLI 与 MCP 指南](bridge/README.zh-CN.md) · [协议 2](bridge/PROTOCOL.md) · [参考客户端](bridge/examples/client.mjs) |
-| 保存长时间刷屏的测试日志 | [开启输出缓冲，在测试前启动持续导出](bridge/README.zh-CN.md#保存连续输出) |
-| 连接另一台机器上的 Broker | [OpenSSH 转发指南](bridge/REMOTE.md) |
+| 让 Codex 读屏和输入 | [安装 Codex Skill，验证 CLI](docs/codex/README.zh-CN.md) |
+| 让 Google Antigravity 接管终端 | [配置 stdio MCP 服务](docs/antigravity/README.zh-CN.md) |
+| 把 VTB 接入其他 Agent 软件 | [按宿主选择 CLI、MCP 或工具调用](docs/AGENT-INTEGRATION.zh-CN.md) |
+| 看懂一次输入怎样到达终端 | [工作原理、控制权与断线恢复](docs/HOW-IT-WORKS.zh-CN.md) |
+| 开发自己的适配器或终端前端 | [接口对照、协议示例和验收清单](docs/ADAPTER-REFERENCE.zh-CN.md) |
+| 保存长时间刷屏的测试日志 | [开启输出缓冲，在测试前启动持续导出](docs/bridge/README.zh-CN.md#保存连续输出) |
+| 连接另一台机器上的 Broker | [OpenSSH 转发指南](docs/bridge/REMOTE.md) |
 
-MCP 客户端默认提供 10 个只读工具。开启写入模式后再增加 10 个，实际可用范围由授权决定。每个工具的用途见 [MCP 工具速查](bridge/README.zh-CN.md#mcp-工具速查)。
+MCP 客户端默认提供 10 个只读工具。开启写入模式后再增加 10 个，实际可用范围由授权决定。每个工具的用途见 [MCP 工具速查](docs/bridge/README.zh-CN.md#mcp-工具速查)。
 
-日常 SSH 测试只需在**共享终端里**运行 `ssh -tt user@host`。保留主机密钥校验。登录优先用 SSH 密钥，需要输入密码时先了解[私密输入](bridge/README.zh-CN.md#接管与交还)。关闭查看窗口和 SSH 断线是两回事，遇到断线要另行确认远端任务状态。
+日常 SSH 测试只需在**共享终端里**运行 `ssh -tt user@host`。保留主机密钥校验。登录优先用 SSH 密钥，需要输入密码时先了解[私密输入](docs/bridge/README.zh-CN.md#接管与交还)。关闭查看窗口和 SSH 断线是两回事，遇到断线要另行确认远端任务状态。
 
 **结束演示。** 按 `Ctrl+] d` 只会退出当前视图。确认不再需要演示会话后，在最初的 PowerShell 窗口执行以下命令，结束演示 Shell 并停止它的 Broker。
 
@@ -85,8 +87,8 @@ node $cli stop
 ## 支持范围与限制
 
 - [`0.3.0-rc.3`](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/releases/tag/v0.3.0-rc.3) 使用协议 2，主要桌面验收环境为 Windows 11。[Windows 和 Ubuntu 自动化测试](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/actions/runs/51256095017)已在 Node 20、24、26 上通过。macOS 测试遇到 PTY 启动失败，暂未通过验收。自动打开窗口和标签页需要 Windows Terminal。
-- 重启 Broker 会结束原来的终端会话，旧凭据也会失效。升级前请先[检查活动任务](bridge/BROKER.md#capacity-and-upgrade)。
-- VTB 的授权控制哪些客户端能操作终端。操作系统权限、Agent 审批和沙箱规则仍然有效。终端输出可能包含不可信的指令。[访问控制](bridge/ACCESS.md) · [审计与回放](bridge/AUDIT.md)
+- 重启 Broker 会结束原来的终端会话，旧凭据也会失效。升级前请先[检查活动任务](docs/bridge/BROKER.md#capacity-and-upgrade)。
+- VTB 的授权控制哪些客户端能操作终端。操作系统权限、Agent 审批和沙箱规则仍然有效。终端输出可能包含不可信的指令。[访问控制](docs/bridge/ACCESS.md) · [审计与回放](docs/bridge/AUDIT.md)
 
 ## 许可证
 
@@ -94,6 +96,8 @@ node $cli stop
 
 ## 致谢
 
-感谢 [@saog0721](https://github.com/saog0721) 为本项目提供 GPT API 调用额度。
+感谢 [@saog0721](https://github.com/saog0721) 为本项目提供 OpenAI API 额度，承担开发期间的 Token 费用。
+
+---
 
 Built with Codex. Designed for humans. Claude is not officially supported.

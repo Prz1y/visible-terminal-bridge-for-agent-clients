@@ -1,12 +1,12 @@
 # Use VTB with Codex
 
-**English** · [简体中文](README.zh-CN.md) · [Project home](../README.md) · [Bridge guide](../bridge/README.md)
+**English** · [简体中文](README.zh-CN.md) · [Project home](../../README.md) · [Bridge guide](../bridge/README.md) · [Other agents](../AGENT-INTEGRATION.md) · [How it works](../HOW-IT-WORKS.md)
 
-The [Codex skill](SKILL.md) tells Codex how to join a terminal you can see. The broker keeps the shell and SSH connection alive. Codex can use the CLI directly. MCP is optional.
+The [Codex skill](../../codex/SKILL.md) tells Codex how to join a terminal you can see. The broker keeps the shell and SSH connection alive. Codex can use the CLI directly. MCP is optional.
 
 ## 1. Prepare a shared shell
 
-Complete the [Windows demo](../README.md#try-it-on-windows-11) through the handoff, leaving the demo running. Use the original operator PowerShell at the repository root for all commands below. It holds `$cli`, `$session` and `$info`.
+Complete the [Windows demo](../../README.md#try-it-on-windows-11) through the handoff, leaving the demo running. Use the original operator PowerShell at the repository root for all commands below. It holds `$cli`, `$session` and `$info`.
 
 Use the source checkout or [source ZIP](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/releases/tag/v0.3.0-rc.3) for the skill files. The npm package contains the bridge runtime. The examples below use Node.js 24 or 26 with `--env-file` support.
 
@@ -75,12 +75,10 @@ The reported PID should match `$session.pid`. For a longer task, typing normally
 | `STALE_INSTANCE` after a restart | Identify the new broker, create or select a new session, issue a fresh grant and replace the old discovery command. |
 | `RESTRICTED_PROFILE` | The current policy blocks the bridge. Keep the restriction in place and use an approved workflow. |
 
-The optional [native Windows helper](references/native-terminal.md) uses Python and Windows console APIs for an existing Codex Desktop console. That console has its own state. The helper checks process identity, user, integrity level and permission profile. It does not migrate the console into VTB or override a bridge denial.
+The optional [native Windows helper](../../codex/references/native-terminal.md) uses Python and Windows console APIs for an existing Codex Desktop console. That console has its own state. The helper checks process identity, user, integrity level and permission profile. It does not migrate the console into VTB or override a bridge denial.
 
 For stdio MCP or additional agent clients, see [client options](../bridge/CLIENTS.md). To withdraw just this grant, run `node $cli revoke $grant.principalId` in the operator console while `$grant` still refers to Codex.
 
-## Acknowledgments
-
-Thank you to [@saog0721](https://github.com/saog0721) for providing GPT API credits for this project.
+---
 
 Built with Codex. Designed for humans. Claude is not officially supported.

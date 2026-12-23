@@ -1,6 +1,6 @@
 # Visible Terminal Bridge (VTB)
 
-**English** · [简体中文](README.zh-CN.md) · [Download RC.3](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/releases/tag/v0.3.0-rc.3) · [Codex](codex/README.md) · [Antigravity](antigravity/README.md) · [CLI and MCP](bridge/README.md)
+**English** · [简体中文](README.zh-CN.md) · [Download RC.3](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/releases/tag/v0.3.0-rc.3) · [Codex](docs/codex/README.md) · [Antigravity](docs/antigravity/README.md) · [CLI and MCP](docs/bridge/README.md) · [Documentation](docs/README.md)
 
 **Watch an AI agent work in a real terminal, take the keyboard, and hand the same session back.** You can step into an SSH prompt, inspect a full-screen app, or correct a command without reconnecting. The shell keeps its working directory, variables and running processes.
 
@@ -17,7 +17,7 @@ Read the bottom row of the terminal. These examples come from Windows Terminal.
 | ![YOU](docs/images/20261223112246.png) | This window has control. Press `Ctrl+]`, release it, then press `g` to hand off. |
 | ![AVAILABLE](docs/images/20261223111904.png) | Nobody owns input. You can type immediately. An agent must acquire a lease. |
 
-**Typing takes over by default.** To avoid accidental takeovers while scrolling, set `VTB_AUTO_TAKEOVER=0` in the client that opens the view. While an agent has the lease, press `Ctrl+]` then `t` and wait for `YOU`. Blocked input is discarded. Idle terminals still accept the first key. [Takeover options](bridge/VIEWER.md#automatic-takeover)
+**Typing takes over by default.** To avoid accidental takeovers while scrolling, set `VTB_AUTO_TAKEOVER=0` in the client that opens the view. While an agent has the lease, press `Ctrl+]` then `t` and wait for `YOU`. Blocked input is discarded. Idle terminals still accept the first key. [Takeover options](docs/bridge/VIEWER.md#automatic-takeover)
 
 ## Try it on Windows 11
 
@@ -57,7 +57,7 @@ $session.pid
 (node $cli read $session.id | ConvertFrom-Json).lines
 ```
 
-If no window opens, run `node $cli attach $session.id` in the operator console. After the demo press `Ctrl+]` then `d` to return to that console. [Troubleshooting](bridge/README.md#troubleshooting)
+If no window opens, run `node $cli attach $session.id` in the operator console. After the demo press `Ctrl+]` then `d` to return to that console. [Troubleshooting](docs/bridge/README.md#troubleshooting)
 
 ## Connect an agent
 
@@ -65,15 +65,17 @@ Keep the demo and original operator console open for these guides. They use the 
 
 | I want to… | Start here |
 | --- | --- |
-| Let Codex read and control this session | [Install the Codex skill and verify its CLI](codex/README.md) |
-| Connect Google Antigravity | [Configure the stdio MCP server](antigravity/README.md) |
-| Use another client or build a frontend | [CLI and MCP guide](bridge/README.md) · [Protocol 2](bridge/PROTOCOL.md) · [Example client](bridge/examples/client.mjs) |
-| Save output from a long test | [Opt in to capture and start the collector before the workload](bridge/OUTPUT.md) |
-| Use a broker on another host | [OpenSSH relay](bridge/REMOTE.md) |
+| Let Codex read and control this session | [Install the Codex skill and verify its CLI](docs/codex/README.md) |
+| Connect Google Antigravity | [Configure the stdio MCP server](docs/antigravity/README.md) |
+| Connect another AI agent | [Choose CLI, MCP or a host tool](docs/AGENT-INTEGRATION.md) |
+| Follow a keystroke through the broker | [How VTB works, handoff and recovery](docs/HOW-IT-WORKS.md) |
+| Build an adapter or a terminal frontend | [API mapping, protocol examples and acceptance checks](docs/ADAPTER-REFERENCE.md) |
+| Save output from a long test | [Opt in to capture and start the collector before the workload](docs/bridge/OUTPUT.md) |
+| Use a broker on another host | [OpenSSH relay](docs/bridge/REMOTE.md) |
 
-MCP clients have 10 read tools by default. Write mode adds 10 more, subject to the grant. See the [MCP tool table](bridge/README.md#mcp-tool-reference) for each tool's purpose.
+MCP clients have 10 read tools by default. Write mode adds 10 more, subject to the grant. See the [MCP tool table](docs/bridge/README.md#mcp-tool-reference) for each tool's purpose.
 
-For ordinary SSH, run `ssh -tt user@host` **inside the shared shell**. Keep host-key verification enabled. Use SSH keys or [private input](bridge/SECRETS.md) for sensitive prompts. A disconnected viewer and a broken SSH connection are different events. Check the remote job separately if the transport fails.
+For ordinary SSH, run `ssh -tt user@host` **inside the shared shell**. Keep host-key verification enabled. Use SSH keys or [private input](docs/bridge/SECRETS.md) for sensitive prompts. A disconnected viewer and a broken SSH connection are different events. Check the remote job separately if the transport fails.
 
 **Finish the demo** in the original console when you no longer need it. `Ctrl+] d` only detaches a view. The following commands end the demo shell and stop its broker.
 
@@ -85,8 +87,8 @@ node $cli stop
 ## Scope and limits
 
 - [`0.3.0-rc.3`](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/releases/tag/v0.3.0-rc.3) uses protocol 2. Windows 11 is the primary desktop target. [Windows and Ubuntu CI](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/actions/runs/51256095017) passed with Node 20, 24 and 26. macOS PTY startup remains unverified after a failed CI run. Managed windows and tabs require Windows Terminal.
-- A broker restart loses the live terminals and invalidates credentials. [Plan an upgrade](bridge/BROKER.md#capacity-and-upgrade) before stopping a broker.
-- Grants control access to VTB. Keep OS permissions, client approvals and sandbox rules in force. Treat terminal output as untrusted. [Access model](bridge/ACCESS.md) · [Audit and replay](bridge/AUDIT.md)
+- A broker restart loses the live terminals and invalidates credentials. [Plan an upgrade](docs/bridge/BROKER.md#capacity-and-upgrade) before stopping a broker.
+- Grants control access to VTB. Keep OS permissions, client approvals and sandbox rules in force. Treat terminal output as untrusted. [Access model](docs/bridge/ACCESS.md) · [Audit and replay](docs/bridge/AUDIT.md)
 
 ## License
 
@@ -94,6 +96,8 @@ node $cli stop
 
 ## Acknowledgments
 
-Thank you to [@saog0721](https://github.com/saog0721) for providing GPT API credits for this project.
+Thank you to [@saog0721](https://github.com/saog0721) for funding the OpenAI API credits used during development.
+
+---
 
 Built with Codex. Designed for humans. Claude is not officially supported.

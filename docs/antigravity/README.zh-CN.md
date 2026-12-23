@@ -1,12 +1,12 @@
 # 在 Google Antigravity 中使用 VTB
 
-[English](README.md) · **简体中文** · [项目首页](../README.zh-CN.md) · [终端操作指南](../bridge/README.zh-CN.md)
+[English](README.md) · **简体中文** · [项目首页](../../README.zh-CN.md) · [终端操作指南](../bridge/README.zh-CN.md) · [接入其他 Agent](../AGENT-INTEGRATION.zh-CN.md) · [工作原理](../HOW-IT-WORKS.zh-CN.md) · [Skill 中文译文](SKILL.zh-CN.md)
 
 Antigravity 通过标准输入和输出启动本地 MCP 适配器。适配器和你打开的窗口、其他获授权的客户端连接同一个 Broker。给 Antigravity 单独分配一个凭据，就可以先用**已有的 PowerShell 会话**验证读屏和交接。
 
 ## 1. 生成 MCP 配置
 
-先按[首页的 Windows 演示](../README.zh-CN.md#在-windows-11-上试一次)操作到交还控制权这一步，保留演示窗口。在**最初的 PowerShell 窗口**里执行下面这段命令。当前目录为仓库根目录，沿用已有的 `$cli`、`$session` 和 `$info`。
+先按[首页的 Windows 演示](../../README.zh-CN.md#在-windows-11-上试一次)操作到交还控制权这一步，保留演示窗口。在**最初的 PowerShell 窗口**里执行下面这段命令。当前目录为仓库根目录，沿用已有的 `$cli`、`$session` 和 `$info`。
 
 ```powershell
 $clientName = 'antigravity'
@@ -28,7 +28,7 @@ $entry = @{
 
 输出的 JSON 已经填好了本机 Node 和 CLI 的路径、Broker 实例 ID 和凭据**文件路径**。凭据内容仍保存在私有文件里。这个授权只允许 Antigravity 在演示会话里读屏、申请租约和输入，不能新建或关闭会话。
 
-如果只需要旁观，请在**执行前**把 `--role agent` 改为 `--role observer`，授权参数只保留 `--allow read`，并从 `args` 中移除 `'--allow-write',`。[通用示例](mcp_config.example.json)展示了命令格式，使用委派身份时请保留刚才生成的 `env` 设置。
+如果只需要旁观，请在**执行前**把 `--role agent` 改为 `--role observer`，授权参数只保留 `--allow read`，并从 `args` 中移除 `'--allow-write',`。[通用示例](../../antigravity/mcp_config.example.json)展示了命令格式，使用委派身份时请保留刚才生成的 `env` 设置。
 
 ## 2. 添加 MCP 服务
 
@@ -40,7 +40,7 @@ $entry = @{
 
 ## 3. 安装可选 Skill
 
-[Skill](visible-terminal-bridge/SKILL.md) 会告诉 Antigravity 怎样核对目标、申请租约、等待输出和交还控制权。首次全局安装时，在**源码仓库根目录**执行以下命令。
+[Skill](../../antigravity/visible-terminal-bridge/SKILL.md) 会告诉 Antigravity 怎样核对目标、申请租约、等待输出和交还控制权。首次全局安装时，在**源码仓库根目录**执行以下命令。
 
 ```powershell
 $dest = Join-Path $HOME '.gemini\config\skills\visible-terminal-bridge'
@@ -50,7 +50,7 @@ Copy-Item -Path .\antigravity\visible-terminal-bridge\* -Destination $dest -Recu
 Test-Path (Join-Path $dest 'SKILL.md')
 ```
 
-如果只想在某个项目里使用，把同一文件夹放到 `<workspace>/.agents/skills/`。想让 Antigravity 执行获授权的 SSH 任务时优先使用 VTB，可以先看[可选规则](rules/visible-terminal-bridge.example.md)，再把它放入 `~/.gemini/config/rules/`。
+如果只想在某个项目里使用，把同一文件夹放到 `<workspace>/.agents/skills/`。想让 Antigravity 执行获授权的 SSH 任务时优先使用 VTB，可以先看[可选规则](../../antigravity/rules/visible-terminal-bridge.example.md)，再把它放入 `~/.gemini/config/rules/`。
 
 ## 4. 验证接入
 
@@ -78,8 +78,6 @@ Test-Path (Join-Path $dest 'SKILL.md')
 
 需要取消接入时，先确认 `$grant` 指向 Antigravity，在操作者窗口执行 `node $cli revoke $grant.principalId`，再只移除这个服务的配置。撤销权限不会关闭底层 Shell。
 
-## 致谢
-
-感谢 [@saog0721](https://github.com/saog0721) 为本项目提供 GPT API 调用额度。
+---
 
 Built with Codex. Designed for humans. Claude is not officially supported.

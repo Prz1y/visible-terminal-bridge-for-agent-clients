@@ -1,11 +1,12 @@
 # VTB protocol 2 (candidate)
 
-Application releases use package versions. Protocol 2 is an independent wire contract,
-pending final compatibility review in M12. The [contract](src/protocol.js) defines
-all method parameters, results, errors and events. From this directory export a
-standalone JSON Schema (draft 2020-12) with `node src/schema.js` or
-`npm run --silent schema`. Use `$defs["request.<method>"]`, `$defs["success.<method>"]`,
-`$defs.error` and `$defs.event`. The success definition follows the method recorded
+VTB 0.3.0-rc.3 uses protocol 2. The [contract](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/blob/main/bridge/src/protocol.js)
+defines the methods, results, errors and events. Run `node src/schema.js`
+from the source `bridge/` directory or the installed package root. The
+source checkout also supports `npm run --silent schema`. The package includes
+`protocol.schema.json` (draft 2020-12). Use `$defs["request.<method>"]`,
+`$defs["success.<method>"]`, `$defs.error` and `$defs.event`.
+The success definition follows the method recorded
 against the response ID. Runtime checks additionally enforce state, authorization,
 platform, byte limits and relationships between fields.
 
@@ -49,7 +50,7 @@ line is discarded. Other transports must preserve object boundaries and order.
   Display names only aid discovery. Adapters resolve supported name arguments
   through list before sending the exact ID. Forget and MCP close always require IDs.
 - `open.requestId` is a business operation key scoped to the session, surface
-  kind, read-only mode and target window. It coalesces opening/attached views and defaults to
+  kind, read-only mode, effective takeover policy and target window. It coalesces opening/attached views and defaults to
   `default`. For agent input, generate a fresh UUID `operationId` per logical
   action. See [input submission and retention](INPUT.md) for query semantics.
   Transport request IDs do not deduplicate input.
@@ -70,8 +71,9 @@ line is discarded. Other transports must preserve object boundaries and order.
 
 ## Methods and authorization
 
-Protocol 2 requires a broker-issued `principalId` and matching private `token` in
-hello. Neither a display name, a claimed role nor a permission profile establishes
+Direct IPC requires a broker-issued `principalId` and matching private `token`
+in hello. The [relay](REMOTE.md#relay-contract-and-failures) uses its assigned
+local grant. Omit both credential fields from the outer relay hello. Neither a display name, a claimed role nor a permission profile establishes
 identity. The selected role defaults to the issued role. A delegated caller may
 request its own role or narrow to observer. The operator may select any role.
 Permissions are intersected with that role's ceiling. `hello.access` and online
@@ -97,7 +99,7 @@ session scope. A view grant never widens the session scope.
 | open | `open` permits a local operator window or tab. Pass `readOnly: true` for an observer. The default is interactive. A tab also needs visibility of the host view and its session. Every view descriptor reports its `readOnly` flag. See [native viewers](VIEWER.md). |
 | focus, close-view | `focus` or `close-view` on a visible view. Closing another principal's view additionally needs `close-others`. Check state and reason. Closing preserves the PTY. |
 | attach, view-ready, detach | `attach` on the session. Create a manual viewer, acknowledge rendering, release the connection's view. Omit viewerPid for an immediately ready manual view. Only the local operator can bind a pending desktop launch. |
-| human-input, human-takeover, human-grant | `human-input` on the bound view. Actual input takes control. |
+| human-input, human-takeover, human-grant | `human-input` on the bound view. Actual input takes control by default. With automatic takeover disabled, an active agent lease requires an explicit human takeover first. |
 | human-private | `private-input` on the bound human view. Enter or explicitly confirm the end of [private input](SECRETS.md). |
 | resize | `resize` on a bound interactive view. Only resize-authorized interactive viewers participate in primary election. |
 | close | `close` on the session. Agent close requires confirm and matching current lease on running PTYs. Local operator may explicitly close. |
@@ -106,6 +108,15 @@ session scope. A view grant never widens the session scope.
 See [local authorization](ACCESS.md) for grant ceilings, credential lifecycle and OS boundaries.
 The journal is separate from private diagnostic logs. Inspect `health.audit`
 for enabled streams, pending writes, eviction, loss and storage errors.
+
+### Interactive view policy
+
+For an interactive `open` or manual `attach`, omit `autoTakeover` for the
+configured default or send `autoTakeover: false` to require explicit human
+takeover while an agent has the lease. The restriction is confirmed by
+`autoTakeover: false` in the open or attach result. A launched viewer
+inherits its pending view's policy. Do not send `true` as a wire value.
+The [viewer guide](VIEWER.md#automatic-takeover) covers the environment option.
 
 ## Optional live deltas
 

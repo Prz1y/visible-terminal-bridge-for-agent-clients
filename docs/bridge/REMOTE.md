@@ -58,7 +58,8 @@ $info | Select-Object sshHost, runtimeId, brokerInstanceId, access
 $env:VTB_SSH_RUNTIME_ID = $info.runtimeId
 $env:VTB_BROKER_INSTANCE_ID = $info.brokerInstanceId
 vt-bridge list --status active
-vt-bridge read <session-uuid>
+$sessionId = Read-Host 'Enter the verified remote session UUID'
+vt-bridge read $sessionId
 ```
 
 Use the same environment for the MCP server. Start it from the **client**

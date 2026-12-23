@@ -28,7 +28,7 @@ assert.equal(info.version, pkg.version);
 assert.equal(info.cliPath, cli);
 assert.ok((await run(cli, '--help')).includes('renew'));
 await access(join(modules, '.bin', process.platform === 'win32' ? 'vt-bridge.cmd' : 'vt-bridge'));
-for (const name of ['examples/client.mjs', 'LICENSE', 'npm-shrinkwrap.json', 'RELEASE.md']) await access(join(installed, name));
+for (const name of ['examples/client.mjs', 'LICENSE', 'npm-shrinkwrap.json', 'README.md', 'README.zh-CN.md', 'PROTOCOL.md', 'RELEASE.md']) await access(join(installed, name));
 const schema = JSON.parse(await readFile(join(installed, 'protocol.schema.json'), 'utf8'));
 assert.ok(schema.$defs['request.hello'] && schema.$defs['request.subscribe']);
 assert.deepEqual(JSON.parse(await run(join(installed, 'src', 'schema.js'))), schema);

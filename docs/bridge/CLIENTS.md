@@ -1,6 +1,6 @@
 # Connect a CLI or MCP client
 
-Use the installed `vt-bridge` bin or `node src/cli.js` in this directory. Connect
+Use the installed `vt-bridge` bin or `node src/cli.js` from the package root. Connect
 with the same runtime, assigned [grant](ACCESS.md) and approved permissions for
 all operations. Pick a dedicated credential for every logical client. A name
 is a label, not proof of identity. The local operator default is powerful.
@@ -124,7 +124,7 @@ Actual model billing depends on the host and tokenizer.
 
 Configure `--allow-write` and `--agent <label>` only for an approved writer.
 The ten default tools and ten opt-in tools are listed in the
-[tool table](../README.md). In addition to reads, writers can create, open,
+[tool table](README.md#mcp-tool-reference). In addition to reads, writers can create, open,
 focus and detach views, acquire, renew, send, release, close and forget.
 Opening a desktop view may require a supported terminal host. Discover
 methods and grant limits before use. Use exact UUIDs for close, forget,

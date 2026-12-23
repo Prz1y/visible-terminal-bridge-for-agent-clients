@@ -1,6 +1,6 @@
 # Running Visible Terminal Bridge
 
-**English** · [简体中文](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/blob/main/bridge/README.zh-CN.md) · [Project home](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients) · [Codex](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/tree/main/codex) · [Antigravity](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/tree/main/antigravity)
+**English** · [简体中文](README.zh-CN.md) · [Project home](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients) · [Codex](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/blob/main/docs/codex/README.md) · [Antigravity](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/blob/main/docs/antigravity/README.md) · [Other agents](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/blob/main/docs/AGENT-INTEGRATION.md) · [How it works](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/blob/main/docs/HOW-IT-WORKS.md)
 
 A **session** holds a running shell or other program. A **view** shows its screen. A **lease** lets one agent write to it. The broker manages all three. Use a session ID to send input and a view ID to focus or detach one window.
 
@@ -151,8 +151,6 @@ From the source `bridge/` directory, run `npm test` for the CLI/MCP smoke test o
 
 [Installation and upgrades](RELEASE.md) · [Protocol](PROTOCOL.md) · [PTY](PTY.md) · [Screen](SCREEN.md) · [SSH relay](REMOTE.md) · [License](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/blob/main/LICENSE)
 
-## Acknowledgments
-
-Thank you to [@saog0721](https://github.com/saog0721) for providing GPT API credits for this project.
+---
 
 Built with Codex. Designed for humans. Claude is not officially supported.

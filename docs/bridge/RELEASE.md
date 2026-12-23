@@ -19,7 +19,10 @@ npm run package -- ../candidate
 Choose a new output directory on each run. It contains the prepared source
 package and the tarball. npm reports its integrity, file count and version.
 The archive includes a dependency shrinkwrap, license, runtime source,
-public JSON Schema, reference client and protocol guides. Test fixtures,
+public JSON Schema, reference client and protocol guides. In a checkout,
+the manuals live in `docs/bridge/`. The packaging script copies them to
+the installed package root. Keep `docs/` beside `bridge/` when building
+from source. Test fixtures,
 working runtime files and developer dependencies are outside the archive.
 Publishing is a separate operator action.
 

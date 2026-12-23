@@ -15,8 +15,12 @@ const output = path.resolve(destination);
 const stage = path.join(output, 'package');
 await mkdir(output);
 await mkdir(stage);
-const guides = (await readdir(root)).filter(name => /^[A-Z0-9_-]+\.md$/.test(name));
-for (const item of ['src', 'examples', ...guides]) {
+// Keep the installed guides at the package root for offline use.
+const guides = path.join(root, '..', 'docs', 'bridge');
+for (const name of await readdir(guides)) {
+  if (/^[A-Z0-9_-]+(?:\.zh-CN)?\.md$/.test(name)) await cp(path.join(guides, name), path.join(stage, name));
+}
+for (const item of ['src', 'examples']) {
   await cp(path.join(root, item), path.join(stage, item), { recursive: true });
 }
 await cp(path.join(root, '..', 'LICENSE'), path.join(stage, 'LICENSE'));
