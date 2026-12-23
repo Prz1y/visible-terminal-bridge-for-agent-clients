@@ -141,6 +141,10 @@ await isolated(async ({ peer, hello, info, file, env }) => {
   const afterPrivate = await reconnect.call('output', { session, after: beforePrivate.next });
   assert.ok(afterPrivate.gap && !afterPrivate.text.includes('PASSWORD'));
   evidence.push(afterPrivate);
+  const broken = file('gap.vt');
+  await assert.rejects(exec(process.execPath, [cliPath, 'output', session, '--save', broken, '--after', String(beforePrivate.next)],
+    { cwd, env, windowsHide: true, timeout: 15000 }), err => JSON.parse(err.stderr).error.code === 'OUTPUT_GAP');
+  await assert.rejects(fs.stat(broken), { code: 'ENOENT' });
   await human.call('human-grant', { viewId });
   const { lease } = await agent.call('acquire', { session, agent: 'private-check' });
   await observer.call('ping');

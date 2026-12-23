@@ -39,13 +39,31 @@ assert.equal(started.runtimeId, info.runtimeId);
 env.VTB_BROKER_INSTANCE_ID = started.brokerInstanceId;
 let session;
 try {
-  session = JSON.parse(await run(cli, 'new', '--program', process.execPath, '--', '-e',
-    "console.log('PACKAGE_READY');setTimeout(()=>{},60000)"));
+  // Let the collector create the file before the PTY emits its final line.
+  const capture = join(root, 'package-output.vt');
+  session = JSON.parse(await run(cli, 'new', '--capture-output', '--program', process.execPath, '--', '-e', [
+    "const fs = require('node:fs');",
+    "console.log('PACKAGE_READY');",
+    "const timer = setInterval(() => {",
+    "  if (!fs.existsSync(process.argv[1])) return;",
+    "  clearInterval(timer); console.log('FOLLOW_DONE');",
+    "}, 50);",
+    "setTimeout(() => process.exit(2), 60000).unref();",
+  ].join('\n'), capture));
   const ready = JSON.parse(await run(cli, 'wait', session.id, '--text', 'PACKAGE_READY'));
   assert.equal(ready.matched, true);
   assert.equal(ready.snapshot.pid, session.pid);
   await assert.rejects(run(cli, 'stop'), error => JSON.parse(error.stderr).error.code === 'SESSIONS_RUNNING');
   console.log('PASS installed PTY, guarded instance and active upgrade refusal');
+  const receipt = JSON.parse(await run(cli, 'output', session.id, '--save', capture, '--follow'));
+  const page = JSON.parse(await run(cli, '--compact', 'output', session.id));
+  assert.equal(receipt.status, 'exited');
+  assert.equal(receipt.exit.exitCode, 0);
+  assert.equal(receipt.bytes, page.end);
+  assert.ok(!page.gap && !page.more && page.text.includes('FOLLOW_DONE'));
+  await assert.rejects(run(cli, 'output', session.id, '--save', capture), error => JSON.parse(error.stderr).error.code === 'EEXIST');
+  assert.equal(await readFile(capture, 'utf8'), page.text);
+  console.log('PASS installed follow includes the last line and refuses to overwrite an existing file');
 } finally {
   if (session) await run(cli, 'close', session.id);
   await run(cli, 'stop');
