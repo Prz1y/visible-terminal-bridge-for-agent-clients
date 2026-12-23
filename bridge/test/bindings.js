@@ -2,19 +2,9 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { setTimeout as delay } from 'node:timers/promises';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
-import { cliPath, cwd, exec, isolated } from './wire.js';
-
-async function waitForExit(pid) {
-  for (let i = 0; i < 200; i++) {
-    try { process.kill(pid, 0); }
-    catch (error) { if (error.code === 'ESRCH') return; throw error; }
-    await delay(50);
-  }
-  assert.fail('The isolated broker did not exit');
-}
+import { cliPath, cwd, exec, isolated, waitForExit } from './wire.js';
 
 await isolated(async ({ file, env, cli, info, peer }) => {
   const read = async name => JSON.parse(await readFile(name, 'utf8'));

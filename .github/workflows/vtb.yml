@@ -31,13 +31,13 @@ jobs:
           cache: npm
           cache-dependency-path: bridge/package-lock.json
       - run: npm ci --no-audit --no-fund
+      - if: runner.os == 'Windows'
+        run: npm run test:recovery
       - run: npm run test:protocol
       - run: npm run test:access
       - run: npm run test:bindings
       - run: npm run test:pty
       - run: npm run test:broker
-      - if: runner.os == 'Windows'
-        run: npm run test:recovery
       - run: npm run test:lease
       - run: npm run test:secrets
       - run: npm run test:screen

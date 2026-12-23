@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { stripVTControlCharacters } from 'node:util';
 import { startPty } from '../src/pty.js';
-import { cliPath, cwd, exec, isolatedEnvironment } from './wire.js';
+import { cliPath, cwd, exec, isolatedEnvironment, waitForExit } from './wire.js';
 
 async function until(check) {
   const deadline = Date.now() + 20000;
@@ -22,7 +22,8 @@ async function until(check) {
 
 async function main() {
   const root = await mkdtemp(join(tmpdir(), 'vtb-survivor-'));
-  const original = { ...isolatedEnvironment(root), VTB_RECOVERY_MS: '60000' };
+  const original = { ...isolatedEnvironment(root), VTB_RECOVERY_MS: '60000',
+    VTB_INHERIT_ENV: 'NODE_DEBUG', NODE_DEBUG: 'vtb-recovery' };
   const run = async (env, ...args) => JSON.parse((await exec(process.execPath, [cliPath, ...args],
     { cwd, env, windowsHide: true, timeout: 20000 })).stdout);
   const cli = (...args) => run(original, ...args);
@@ -57,7 +58,13 @@ async function main() {
     broker.kill('SIGKILL');
     await death;
 
-    kept = await until(async () => (await cli('recover')).find(item => item.sourceSession === old.id));
+    try {
+      kept = await until(async () => (await cli('recover')).find(item => item.sourceSession === old.id));
+    } finally {
+      const trace = join(root, 'fixture-trace');
+      console.log('ConPTY recovery', await readFile(trace, 'utf8').catch(() => 'no trace'));
+      await unlink(trace).catch(error => { if (error.code !== 'ENOENT') throw error; });
+    }
     assert.equal(kept.pid, old.pid);
     assert.equal(kept.sourceInstance, initial.brokerInstanceId);
     assert.notEqual(kept.brokerInstanceId, initial.brokerInstanceId);
@@ -92,8 +99,9 @@ async function main() {
     }
     // Reclaim the dead original owner's registration via the stock operator path.
     if (broker.exitCode === null && broker.signalCode === null && old) await cli('close', old.id);
-    await cli('start');
+    const replacement = await cli('start');
     await cli('stop');
+    await waitForExit(replacement.pid);
     await until(async () => (await readdir(root)).every(name => name === 'broker.log'));
     await unlink(join(root, 'broker.log'));
     await rmdir(root);

@@ -55,6 +55,18 @@ export function isolatedEnvironment(runtime) {
   return { ...env, VTB_RUNTIME_DIR: runtime };
 }
 
+// A stop reply precedes shutdown. The owner record can disappear while
+// the process still holds broker.log open for stdout and stderr on Windows.
+export async function waitForExit(pid) {
+  assert.ok(Number.isSafeInteger(pid) && pid > 0);
+  for (let i = 0; i < 200; i++) {
+    try { process.kill(pid, 0); }
+    catch (error) { if (error.code === 'ESRCH') return; throw error; }
+    await delay(50);
+  }
+  assert.fail('The isolated broker did not exit');
+}
+
 export async function isolated(test, settings = {}) {
   const runtime = await fs.mkdtemp(path.join(os.tmpdir(), 'vtb-wire-'));
   const env = { ...isolatedEnvironment(runtime), ...settings };
@@ -86,9 +98,11 @@ export async function isolated(test, settings = {}) {
     await test({ file, env, cli, info, registration, peer, hello });
   } finally {
     for (const socket of sockets) socket.destroy();
-    if ((await cli('info')).brokerRunning) {
+    const current = await cli('info');
+    if (current.brokerRunning) {
       for (const { id } of await cli('list')) await cli('close', id);
       await cli('stop');
+      await waitForExit(current.health.pid);
     }
     const audit = /^audit-[a-f0-9-]{36}-[0-9]+\.jsonl$/;
     const active = name => name !== 'broker.log' && !audit.test(name);
