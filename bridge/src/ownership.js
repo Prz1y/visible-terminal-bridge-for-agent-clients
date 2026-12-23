@@ -132,12 +132,12 @@ export async function claimRuntime() {
   }
 }
 
-export function publishRegistration() {
+export function publishRegistration(recovery) {
   if (process.platform !== 'win32') {
     owned.socketId = socketId();
     publishPrivate(marker, owned);
   }
-  publishPrivate(registrationPath, registration);
+  publishPrivate(registrationPath, recovery ? { ...registration, recovery } : registration);
 }
 
 export async function releaseRuntime() {

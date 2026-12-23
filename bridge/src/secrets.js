@@ -10,7 +10,7 @@ const invalid = 'The reference is unavailable for this principal, operation or v
 
 function validName(name) {
   return /^[A-Za-z_][A-Za-z0-9_]*$/.test(name) &&
-    !/^(?:__proto__|TERM|WSLENV|VTB_RUNTIME_DIR|VTB_CREDENTIAL_FILE|VTB_BROKER_INSTANCE_ID|VTB_INHERIT_ENV|VTB_SSH_.*|VTB_AUDIT|VTB_RECORDING|CODEX_.*)$/i.test(name);
+    !/^(?:__proto__|TERM|WSLENV|VTB_RUNTIME_DIR|VTB_CREDENTIAL_FILE|VTB_BROKER_INSTANCE_ID|VTB_INHERIT_ENV|VTB_SSH_.*|VTB_AUDIT|VTB_RECORDING|VTB_CONVERSATION_ID|VTB_AUTO_TAKEOVER|VTB_RECOVERY_MS|CODEX_.*)$/i.test(name);
 }
 
 // Delete the value at expiry or consumption. Keep a short, bounded status

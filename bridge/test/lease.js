@@ -30,6 +30,10 @@ function fixture(t) {
 test('principal, generation, renewal, expiry, invalidation and session isolation', t => {
   const { session, principal, action } = fixture(t);
   const other = fixture(t);
+  const previous = session.info().control;
+  assert.throws(() => session.acquire('agent', principal, 1000), { code: 'AGENT_CONTROL' });
+  assert.throws(() => session.acquire('different', principal), { code: 'AGENT_CONTROL' });
+  assert.deepEqual(session.info().control, previous);
   assert.throws(() => session.acquire('agent', randomUUID()), { code: 'AGENT_CONTROL' });
   assert.throws(() => session.renew(action, randomUUID()), { code: 'AGENT_CONTROL' });
   assert.throws(() => session.renew({ ...action, generation: 0 }, principal), { code: 'LEASE_REVOKED' });
@@ -42,6 +46,42 @@ test('principal, generation, renewal, expiry, invalidation and session isolation
   assert.equal(session.control.owner, 'available');
   assert.equal(other.session.control.owner, 'agent');
   assert.ok(!contract.renew.params.safeParse({ session: session.id, lease: action.lease }).success);
+});
+
+test('one grant can serve independent conversations without sharing leases or receipts', async t => {
+  const { session, principal, action, agent, received, decisions } = fixture(t);
+  const first = randomUUID(), second = randomUUID(), operationId = randomUUID();
+  const held = conversationId => session.acquire('agent', principal, undefined, conversationId);
+  session.release(action.lease, principal);
+  const { lease, control } = held(first);
+  const request = { lease, generation: control.generation, conversationId: first, operationId, text: 'one' };
+  for (const conversationId of [undefined, first, second]) {
+    assert.throws(() => held(conversationId), { code: 'AGENT_CONTROL' });
+  }
+  assert.equal(session.renew(request, principal).generation, request.generation);
+  const receipt = await agent(request);
+  assert.deepEqual(await agent(request), receipt);
+  for (const conversationId of [undefined, second]) {
+    const other = { ...request, conversationId };
+    assert.equal(session.input.status(principal, operationId, conversationId).state, 'unknown');
+    assert.throws(() => session.renew(other, principal), { code: 'AGENT_CONTROL' });
+    assert.throws(() => session.release(lease, principal, conversationId), { code: 'AGENT_CONTROL' });
+    // Even an identical retry cannot read another conversation's cached submission.
+    await assert.rejects(agent(other), { code: 'AGENT_CONTROL' });
+    assert.equal(session.input.status(principal, operationId, conversationId).state, 'rejected');
+  }
+  assert.deepEqual(received, ['one']);
+  assert.equal(session.input.status(principal, operationId, first).state, 'submitted');
+  session.release(lease, principal, first);
+  const next = held(second);
+  assert.notEqual(next.lease, lease);
+  const otherId = randomUUID();
+  await agent({ lease: next.lease, generation: next.control.generation, conversationId: second, operationId: otherId, text: 'two' });
+  assert.equal(session.input.status(principal, otherId, first).state, 'unknown');
+  assert.deepEqual(await agent(request), receipt);
+  assert.deepEqual(received, ['one', 'two']);
+  const published = JSON.stringify([decisions, session.info(), receipt]);
+  for (const value of [first, second, lease, next.lease]) assert.ok(!published.includes(value));
 });
 
 test('stalled output releases its writer on takeover, cancellation or expiry', async t => {

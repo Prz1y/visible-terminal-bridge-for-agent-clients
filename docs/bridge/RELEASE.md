@@ -1,5 +1,9 @@
 # Installation and release acceptance
 
+The examples below use the published RC.3 name. For local dev builds use
+the version printed by the packager, a new prefix and a new private runtime.
+Do not overwrite the released build or start an unverified broker on live jobs.
+
 This is a candidate for the VTB protocol 2 collaboration release. A version
 identifies one package build. The broker reports its own version, capabilities
 and instance at runtime. Match the broker, adapters and viewer from the same

@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
-import { realpath } from 'node:fs/promises';
+import { constants, existsSync } from 'node:fs';
+import { chmod, copyFile, link, realpath, stat, symlink, unlink, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
+import { ensureDarwinHelper } from '../src/darwin-pty.js';
 import { cwd, exec, isolated } from './wire.js';
 
 const windows = process.platform === 'win32';
@@ -13,7 +15,45 @@ function gone(pid) {
   assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' });
 }
 
+async function checkDarwinHelper(file) {
+  const root = path.dirname(createRequire(import.meta.url).resolve('node-pty/package.json'));
+  const source = path.join(root, 'prebuilds', `darwin-${process.arch}`, 'spawn-helper');
+  if (!existsSync(source)) return; // Source installs can remove the prebuilds.
+  const copy = file('helper-copy');
+  const alias = file('helper-link');
+  const mode = async () => (await stat(copy)).mode & 0o7777;
+  const denied = name => assert.throws(() => ensureDarwinHelper(name), error =>
+    error.code === 'SPAWN_FAILED' && error.message.includes('spawn-helper') && !error.message.includes(name));
+  await copyFile(source, copy, constants.COPYFILE_EXCL);
+  try {
+    await chmod(copy, 0o644);
+    for (const makeLink of [symlink, link]) {
+      await makeLink(copy, alias);
+      try { denied(alias); }
+      finally { await unlink(alias); }
+      assert.equal(await mode(), 0o644);
+    }
+    await chmod(copy, 0o664);
+    denied(copy);
+    assert.equal(await mode(), 0o664);
+    for (const original of [0o644, 0o640, 0o600]) {
+      await chmod(copy, original);
+      ensureDarwinHelper(copy);
+      ensureDarwinHelper(copy);
+      assert.equal(await mode(), original | 0o100);
+    }
+    await chmod(copy, 0o600);
+    await writeFile(copy, Buffer.alloc((await stat(copy)).size));
+    denied(copy);
+    assert.equal(await mode(), 0o600);
+    console.log('PASS Darwin helper owner execute, repeat use, link and modified file refusal');
+  } finally {
+    await unlink(copy);
+  }
+}
+
 await isolated(async ({ info, registration, peer, hello, env, file }) => {
+  if (process.platform === 'darwin') await checkDarwinHelper(file);
   const manager = await peer();
   await manager.call('hello', { ...hello, role: 'control' });
   const call = manager.call;

@@ -8,8 +8,8 @@ await isolated(async ({ cli, info, env }) => {
   const session = (await cli('new', '--name', 'adapter', '--program', process.execPath, '--', 'test/tui-fixture.js')).id;
   assert.ok((await cli('wait', session, '--text', 'BRIDGE_TUI_READY')).matched);
 
-  async function pipe(args, input) {
-    const child = exec(process.execPath, [cliPath, ...args], { cwd, env, windowsHide: true, timeout: 20000 });
+  async function pipe(args, input, environment = env) {
+    const child = exec(process.execPath, [cliPath, ...args], { cwd, env: environment, windowsHide: true, timeout: 20000 });
     child.child.stdin.end(input + '\n');
     return JSON.parse((await child).stdout);
   }
@@ -71,6 +71,23 @@ await isolated(async ({ cli, info, env }) => {
     assert.equal((await tool('snapshot', { session })).control.generation, generation);
     await pipe(['release', session, '--lease-stdin'], lease);
     console.log('PASS CLI and MCP authorize secret reference status, audit pages and read-only replay');
+
+    const conversationId = randomUUID(), other = randomUUID();
+    const bound = await tool('acquire', { session, conversationId });
+    const flag = ['--conversation-id', conversationId];
+    await pipe(['renew', session, '--lease-stdin', '--generation', String(bound.control.generation), ...flag],
+      bound.lease, { ...env, VTB_CONVERSATION_ID: other });
+    const actionId = randomUUID();
+    await pipe(['key', session, '--lease-stdin', '--operation-id', actionId, 'tab'], bound.lease,
+      { ...env, VTB_CONVERSATION_ID: conversationId });
+    const query = ['operation-status', session, '--operation-id', actionId];
+    assert.equal((await cli(...query)).state, 'unknown');
+    assert.equal((await cli(...query, '--conversation-id', other)).state, 'unknown');
+    assert.equal((await cli(...query, ...flag)).state, 'submitted');
+    const status = await tool('operation_status', { session, conversationId, operationId: actionId });
+    assert.equal(status.state, 'submitted');
+    await pipe(['release', session, '--lease-stdin', ...flag], bound.lease);
+    console.log('PASS conversation-bound MCP and CLI reconnects, explicit flag precedence and scoped receipts');
   } finally {
     await client.close();
   }

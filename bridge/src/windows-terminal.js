@@ -33,13 +33,15 @@ export function launch(view, fail) {
 // process and UI Automation tab identity even if the displayed title changes.
 export async function windowOperation(view, focus = false) {
   const powershell = path.join(process.env.SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
-  const args = ['-NoProfile', '-NonInteractive', '-File', helper, '-Title', view.title];
-  if (view.identity) {
-    const { hwnd, pid, tabId } = view.identity;
-    args.push('-WindowHandle', String(hwnd), '-WindowPid', String(pid));
-    if (tabId) args.push('-TabId', tabId);
+  const args = ['-NoProfile', '-NonInteractive', '-File', helper];
+  if (focus) {
+    const { hwnd, pid, tabId } = view.identity ?? {};
+    if (!hwnd || !pid) return { focused: false, reason: 'window-unavailable' };
+    if (!tabId) return { focused: false, reason: 'tab-selection-unsupported' };
+    args.push('-WindowHandle', String(hwnd), '-WindowPid', String(pid), '-TabId', tabId, '-Focus');
+  } else {
+    args.push('-Title', view.title);
   }
-  if (focus) args.push('-Focus');
   try {
     const { stdout } = await exec(powershell, args, { windowsHide: true, timeout: 5000 });
     return JSON.parse(stdout);

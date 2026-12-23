@@ -12,9 +12,10 @@ An older build advertises a null backend and rejects creation. In tests,
 normal program exits left one conout worker per PTY. Even releasing that
 worker and input socket left two native handles per exit. A broker child
 therefore hosts each Windows PTY. This costs one Node process per live PTY.
-Only inherited pipes reach it. Its control channel carries start parameters
-and ordered operations. It has no public endpoint or reconnect path. Loss of
-the broker channel requests closure by ConPTY handle. Process teardown
+Normally only inherited pipes reach it. Its control channel carries start
+parameters and ordered operations. A lost broker channel closes the ConPTY
+by handle unless bounded [Windows recovery](RECOVERY.md) was explicitly
+enabled and owner death is confirmed. Process teardown
 reclaims resources even on failed starts and normal exits.
 
 Unix uses node-pty directly and requests its default SIGHUP on close.
@@ -33,6 +34,31 @@ end without exit evidence leaves a lost session. Killing a process or losing
 the owner can truncate output upstream. No local result proves SSH state,
 remote task success or safe replay.
 
+## macOS launch helper
+
+The [node-pty 1.1.0 npm archive](https://registry.npmjs.org/node-pty/-/node-pty-1.1.0.tgz)
+ships both Darwin `spawn-helper` files with mode `0644`
+([upstream issue #850](https://github.com/microsoft/node-pty/issues/850)).
+The [native loader](https://github.com/microsoft/node-pty/blob/v1.1.0/src/utils.ts#L12-L24)
+prefers a local build over a prebuild. [UnixTerminal](https://github.com/microsoft/node-pty/blob/v1.1.0/src/unixTerminal.ts#L15-L20)
+selects the helper beside that addon. On macOS,
+[`posix_spawn`](https://github.com/microsoft/node-pty/blob/v1.1.0/src/unix/pty.cc#L775)
+must execute the helper before the requested program can start.
+
+On PTY creation, the broker checks execute access only for the loaded
+1.1.0 Darwin prebuild. If access is denied, it can add owner execute
+permission (`u+x`) to the installed helper. The file must be a regular,
+single-link file owned by the broker user, with mode `0644`, `0640` or
+`0600` and the exact size and SHA-256 of the archive's helper for that
+architecture. The broker opens it without following the final symlink,
+checks and updates the same file descriptor, then rechecks execute access.
+An executable helper or a source build needs no changes.
+
+If the helper remains unavailable, creation returns `SPAWN_FAILED` with
+a helper-specific message. For a shared or read-only installation, provide
+an executable helper through an approved native build. The broker does
+not elevate privileges or change signing or mount policy.
+
 ## Reproduce on each native host
 
 From `bridge/` use Node >=20, `npm ci` under the host's approved native build
@@ -43,7 +69,7 @@ Each test creates its own runtime. No remote device is needed.
 | --- | --- | --- | --- |
 | Windows | ConPTY DLL, Windows PowerShell and CMD, Windows Terminal for desktop tests | `npm run test:pty`, `npm run test:access`, `npm run test:windows` | Windows 11, native x64 |
 | Linux | /bin/sh, devpts, Unix sockets, usable native node-pty build | `npm run test:pty`, `npm run test:access`, `npm test` | BLOCKED pending a Linux host |
-| macOS | /bin/sh, executable spawn-helper, Unix sockets, native node-pty build | `npm run test:pty`, `npm run test:access`, `npm test` | BLOCKED pending a macOS host |
+| macOS | /bin/sh, Unix sockets, node-pty with an executable or repairable helper | `npm run test:protocol`, `npm run test:pty`, `npm run test:access`, `npm test` | Previous ARM64 CI reported SPAWN_FAILED on first create. Repair pending native verification. |
 
 Check shell cwd and env, child-reported dimensions and PID, alternate screen,
 arrow and Ctrl+C, continuous output, ordered tail, nonzero exit, isolated

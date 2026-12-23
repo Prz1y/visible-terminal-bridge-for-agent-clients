@@ -4,6 +4,10 @@
 
 Start with the [Windows demo](../README.md#try-it-on-windows-11). It creates a local PowerShell session so you can see a handoff before connecting to any server.
 
+## Development branch
+
+[Changes after RC.3](DEV-AFTER-RC3.md) · [Managed grants](bridge/BINDINGS.md) · [Windows PTY recovery](bridge/RECOVERY.md)
+
 ## Choose your task
 
 | Goal | Guide |

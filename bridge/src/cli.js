@@ -2,15 +2,19 @@
 import { parseArgs } from 'node:util';
 import { attachTerminal } from './attach.js';
 import { BridgeError, requireValue } from './errors.js';
+import { uuid } from './protocol.js';
 
 const HELP = `Visible Terminal Bridge
 
   --compact COMMAND ...                  Compact agent JSON (global prefix)
   info                                   Discover the broker, runtime and CLI
   start [--foreground]                   Start the local broker
+  recover [OLD_SESSION_UUID]             List surviving Windows PTYs or attach as operator
   relay                                  Serve an authorized SSH stdio connection
   new [--name NAME] [--cwd DIR] [--program FILE] [--capture-output | --env-ref NAME=REF ...] [--wsl] [-- ARG ...]
-  grant --name NAME --role ROLE [--allow PERMISSION]... [--session ID]... [--view ID]...
+  grant --name NAME --role ROLE [--managed] [--allow PERMISSION]... [--session ID | --all-sessions] [--view ID | --all-views]
+                                         --managed requires --allow and renews the grant on broker startup.
+                                         Use the returned bindingFile as VTB_CREDENTIAL_FILE.
   rotate PRINCIPAL_ID                    Replace a delegated credential
   revoke PRINCIPAL_ID                    Revoke a delegated credential
   secret --stdin [--for PRINCIPAL_ID] [--env-name NAME] [--operation-id UUID] [--ttl-ms MS]
@@ -24,7 +28,8 @@ const HELP = `Visible Terminal Bridge
   attach SESSION [--read-only]           Open a human view in this terminal
   read SESSION [--since REV] [--history N] [--structured]
   output SESSION_ID [--after OFFSET] [--limit BYTES]  Page captured PTY output (0 for metadata)
-  output SESSION_ID --save FILE [--after OFFSET] [--follow]   Write a new local file, never overwrite
+  output SESSION_ID --save FILE [--after OFFSET] [--follow] [--line-endings crlf]
+                                         New local file, unchanged PTY output by default
   events SESSION [--since REV] [--generation N] [--timeout MS]
   logs SESSION_ID [--after N] [--limit N] [--recording] [--jsonl]
   wait SESSION --text TEXT [--timeout MS] [--after REV]
@@ -43,6 +48,9 @@ const HELP = `Visible Terminal Bridge
 
 Use --lease-stdin instead of --lease for piped leases. Input accepts
 --generation N and --operation-id UUID. Save the UUID before submitting.
+Set --conversation-id UUID or VTB_CONVERSATION_ID for one conversation.
+Use that same ID for acquire, read, wait, line/text/key, operation-status,
+renew, release and agent close. Never share a conversation ID across chats.
 new also accepts --operation-id UUID and --env-refs-stdin (one JSON map).
 line, text and key optionally observe output after submission:
   [--observe | --until TEXT | --quiet MS | --until-exit] [--timeout MS]
@@ -51,6 +59,8 @@ Use one-use references only for authorized launch, status or revocation.
 Keep credentials out of command arguments.
 
 Use --read-only to watch without input or shared resize permission.
+Set VTB_RECOVERY_MS=300000 before starting the Windows broker to allow
+five minutes for an operator to reclaim a surviving non-secret terminal.
 VTB_AUTO_TAKEOVER=0 requires Ctrl+] t during an agent lease only.
 The default (1) lets ordinary human input take over immediately.
 Ctrl+] g hands off the current input context, t takes control, d detaches.
@@ -67,6 +77,14 @@ const compact = process.argv[2] === '--compact';
 
 function argumentsFor(args, options = {}) {
   return parseArgs({ args, options, allowPositionals: true });
+}
+
+function conversationArgs(args, options) {
+  const parsed = argumentsFor(args, { ...options, 'conversation-id': STRING });
+  const id = parsed.values['conversation-id'] ?? process.env.VTB_CONVERSATION_ID;
+  requireValue(id === undefined || uuid.safeParse(id).success,
+    'INVALID_ARGUMENTS', 'Use a UUID for the conversation ID.');
+  return { ...parsed, conversationId: id };
 }
 
 function sessionArgument(positionals) {
@@ -126,6 +144,12 @@ async function main() {
       await call('info', {});
       return;
     }
+    case 'recover': {
+      requireValue(args.length <= 1, 'INVALID_ARGUMENTS', 'Use recover [OLD_SESSION_UUID].');
+      const { recover } = await import('./recovery.js');
+      await recover(args[0]);
+      return;
+    }
     case 'start': {
       const { values } = argumentsFor(args, { foreground: BOOLEAN });
       if (values.foreground) {
@@ -140,13 +164,19 @@ async function main() {
     case 'grant': {
       const many = { ...STRING, multiple: true };
       const { values, positionals } = argumentsFor(args, {
-        name: STRING, role: STRING, allow: many, session: many, view: many,
+        name: STRING, role: STRING, allow: many, session: many, view: many, managed: BOOLEAN,
         'all-sessions': BOOLEAN, 'all-views': BOOLEAN,
       });
       requireValue(!positionals.length && values.name && values.role &&
         !(values.session && values['all-sessions']) && !(values.view && values['all-views']),
       'INVALID_ARGUMENTS', 'Specify a name, role and unambiguous scope.');
+      if (values.managed) {
+        const { requireLocalOperator } = await import('./ipc.js');
+        requireLocalOperator();
+        requireValue(values.allow?.length, 'INVALID_ARGUMENTS', 'Specify --allow for a managed grant.');
+      }
       await call('grant', {
+        managed: values.managed,
         displayName: values.name, role: values.role, permissions: values.allow ?? ['read'],
         sessions: values['all-sessions'] ? '*' : values.session ?? [],
         views: values['all-views'] ? '*' : values.view ?? [],
@@ -223,21 +253,24 @@ async function main() {
       return;
     }
     case 'read': {
-      const { values, positionals } = argumentsFor(args, { since: STRING, history: STRING, structured: BOOLEAN });
-      await call('snapshot', { session: sessionArgument(positionals), since: integer(values.since, 'since'),
+      const { values, positionals, conversationId } = conversationArgs(args, { since: STRING, history: STRING, structured: BOOLEAN });
+      await call('snapshot', { session: sessionArgument(positionals), conversationId, since: integer(values.since, 'since'),
         history: integer(values.history, 'history'), structured: values.structured });
       return;
     }
     case 'output': {
-      const { values, positionals } = argumentsFor(args, { after: STRING, limit: STRING, save: STRING, follow: BOOLEAN });
+      const { values, positionals } = argumentsFor(args, {
+        after: STRING, limit: STRING, save: STRING, follow: BOOLEAN, 'line-endings': STRING,
+      });
       const session = sessionArgument(positionals);
       const after = integer(values.after, 'after');
       if (values.save !== undefined) {
         requireValue(values.save && values.limit === undefined, 'INVALID_ARGUMENTS', 'Use --save FILE without --limit.');
         const { saveOutput } = await import('./adapter.js');
-        console.log(JSON.stringify(await saveOutput(session, values.save, after, values.follow)));
+        console.log(JSON.stringify(await saveOutput(session, values.save, after, values.follow, values['line-endings'])));
       } else {
         requireValue(!values.follow, 'INVALID_ARGUMENTS', 'Use --follow with --save FILE.');
+        requireValue(values['line-endings'] === undefined, 'INVALID_ARGUMENTS', 'Use --line-endings crlf with --save FILE.');
         await call('output', { session, after, limit: integer(values.limit, 'limit') }, { exact: true });
       }
       return;
@@ -255,49 +288,49 @@ async function main() {
       return;
     }
     case 'operation-status': {
-      const { values, positionals } = argumentsFor(args, { 'operation-id': STRING });
-      await call(command, { session: sessionArgument(positionals), operationId: values['operation-id'] });
+      const { values, positionals, conversationId } = conversationArgs(args, { 'operation-id': STRING });
+      await call(command, { session: sessionArgument(positionals), conversationId, operationId: values['operation-id'] });
       return;
     }
     case 'wait': {
-      const { values, positionals } = argumentsFor(args, { text: STRING, timeout: STRING, after: STRING });
+      const { values, positionals, conversationId } = conversationArgs(args, { text: STRING, timeout: STRING, after: STRING });
       requireValue(values.text, 'INVALID_ARGUMENTS', 'Specify the text to wait for.');
       const timeoutMs = integer(values.timeout, 'timeout') ?? 10000;
-      await call('wait', { session: sessionArgument(positionals), text: values.text,
+      await call('wait', { session: sessionArgument(positionals), conversationId, text: values.text,
         timeoutMs, afterRevision: integer(values.after, 'after') }, { timeoutMs: timeoutMs + 3000 });
       return;
     }
     case 'acquire': {
-      const { values, positionals } = argumentsFor(args, { agent: STRING, 'ttl-ms': STRING });
+      const { values, positionals, conversationId } = conversationArgs(args, { agent: STRING, 'ttl-ms': STRING });
       requireValue(values.agent, 'INVALID_ARGUMENTS', 'Specify an agent name.');
-      await call('acquire', { session: sessionArgument(positionals), agent: values.agent,
+      await call('acquire', { session: sessionArgument(positionals), conversationId, agent: values.agent,
         ttlMs: integer(values['ttl-ms'], 'ttl-ms') });
       return;
     }
     case 'renew': {
-      const { values, positionals } = argumentsFor(args, {
+      const { values, positionals, conversationId } = conversationArgs(args, {
         lease: STRING, 'lease-stdin': BOOLEAN, generation: STRING, 'ttl-ms': STRING,
       });
-      await call(command, { session: sessionArgument(positionals), lease: await getLease(values),
+      await call(command, { session: sessionArgument(positionals), conversationId, lease: await getLease(values),
         generation: integer(values.generation, 'generation'), ttlMs: integer(values['ttl-ms'], 'ttl-ms') });
       return;
     }
     case 'release': {
-      const { values, positionals } = argumentsFor(args, { lease: STRING, 'lease-stdin': BOOLEAN });
-      await call('release', { session: sessionArgument(positionals), lease: await getLease(values) });
+      const { values, positionals, conversationId } = conversationArgs(args, { lease: STRING, 'lease-stdin': BOOLEAN });
+      await call('release', { session: sessionArgument(positionals), conversationId, lease: await getLease(values) });
       return;
     }
     case 'line':
     case 'text':
     case 'key': {
-      const { values, positionals } = argumentsFor(args, {
+      const { values, positionals, conversationId } = conversationArgs(args, {
         lease: STRING, text: STRING, stdin: BOOLEAN, expect: STRING,
         'lease-stdin': BOOLEAN, generation: STRING, 'operation-id': STRING,
         observe: BOOLEAN, until: STRING, quiet: STRING, 'until-exit': BOOLEAN, timeout: STRING,
       });
       const session = command === 'key' ? positionals.shift() : sessionArgument(positionals);
       requireValue(session, 'INVALID_ARGUMENTS', 'Specify a session.');
-      const params = { session, lease: await getLease(values), expectRevision: integer(values.expect, 'expect'),
+      const params = { session, conversationId, lease: await getLease(values), expectRevision: integer(values.expect, 'expect'),
         generation: integer(values.generation, 'generation'), operationId: values['operation-id'] };
       if (command === 'key') {
         requireValue(positionals.length && values.text === undefined && !values.stdin, 'INVALID_ARGUMENTS', 'Specify one or more named keys.');
@@ -334,15 +367,15 @@ async function main() {
       return;
     }
     case 'close': {
-      const { values, positionals } = argumentsFor(args, { confirm: BOOLEAN, stdin: BOOLEAN });
+      const { values, positionals, conversationId } = conversationArgs(args, { confirm: BOOLEAN, stdin: BOOLEAN });
       const session = sessionArgument(positionals);
       if (values.confirm || values.stdin) {
         requireValue(values.confirm && values.stdin &&
           (process.env.VTB_CREDENTIAL_FILE !== undefined || process.env.VTB_SSH_HOST !== undefined),
           'INVALID_ARGUMENTS', 'Delegated close requires --confirm and a piped lease.');
         const lease = (await stdinText(64)).trim();
-        await call('close', { session, confirm: true, lease }, { role: 'agent', exact: true });
-      } else await call('close', { session });
+        await call('close', { session, conversationId, confirm: true, lease }, { role: 'agent', exact: true });
+      } else await call('close', { session, conversationId });
       return;
     }
     case 'forget': {

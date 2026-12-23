@@ -105,7 +105,7 @@ Local access controls and grants coordinate clients. Arbitrary software running 
 - **A viewer closes.** Reattach to the same live session. If that viewer was the human writer, closing it does not grant an agent permission to type.
 - **SSH runs in a local shell.** Detaching a window leaves SSH running. If SSH itself disconnects, verify remote work independently.
 - **A client uses the SSH relay.** The target broker owns the PTY. A transport interruption can leave it running. Reconfirm the host, runtime, instance, session and operation receipt before deciding what to do.
-- **The broker exits.** A new broker gets a new instance ID and cannot recover the previous PTY. Old credentials, leases and cached screens cannot be reused. `lost` means the broker lacks confirmed exit evidence.
+- **The broker exits.** A new broker gets a new instance ID. The released RC.3 cannot recover the previous PTY. The development branch offers [bounded Windows recovery](bridge/RECOVERY.md) if the native helper survives. Old credentials, leases and cached screens cannot be reused. `lost` means the broker lacks confirmed exit evidence.
 
 ## Where to read the code
 

@@ -36,10 +36,10 @@ node src/cli.js close-view $watch.viewId
   binds the resulting launch with an observer connection. A pending launch
   rejects a mismatched mode. The default is interactive. Reuse keys include
   mode, takeover policy, session, surface kind, target window and request ID.
-- Match the short session and view IDs in the window title to `list`. Titles contain only
-  identity and fixed labels. The broker binds the Windows host using a
-  unique initial title, HWND, process and available tab identity. Check
-  `focused` and `reason` even when opening succeeded. The OS may deny focus.
+- Match the short session ID and full view ID in the title to `list`. The
+  broker uses the unique launch title to bind a Windows Terminal handle,
+  process ID and UI Automation tab ID. A view can render successfully
+  even if Windows does not expose all three identifiers.
 - The first connected interactive viewer with `resize` controls the PTY.
   It reserves one row for status. A successor takes over with its own last
   dimensions. Other terminals show the upper left of the same grid,
@@ -50,6 +50,27 @@ node src/cli.js close-view $watch.viewId
   A lost connection leaves the outcome unknown. Check the broker instance
   and session ID, then attach again if the session is alive. No input is
   replayed. Explicit process exit and loss of PTY ownership are distinct.
+
+## Windows focus
+
+`focus` and `terminal_focus` require the original window, process and tab.
+They can follow a renamed or reordered tab within its window. They never
+choose a replacement by title or position. The bridge waits briefly for a
+minimized window to restore and for the requested tab to become selected.
+It skips activation if the window is already in front or the foreground
+changed during setup.
+
+Check `focused` and `reason` on each request. A successful response means
+the exact tab was selected in a visible, non-minimized foreground window
+at the final check. Focus does not acquire input control.
+
+- `foreground-denied` means the tab was selected but its window was not in
+  front or was minimized. The bridge requests three taskbar flashes. Click
+  the matching Windows Terminal window and check the view ID before typing.
+- `tab-selection-unsupported` means the original tab could not be identified
+  or its selection could not be confirmed. Select the tab manually.
+- `window-unavailable` means the window could not be identified or restored.
+  Check the view state with `list` before opening another view.
 
 ## Automatic takeover
 

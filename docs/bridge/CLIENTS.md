@@ -6,6 +6,16 @@ all operations. Pick a dedicated credential for every logical client. A name
 is a label, not proof of identity. The local operator default is powerful.
 A CLI invocation or a single MCP call may use a fresh IPC connection.
 
+## Development branch
+
+Use a stable, unique [conversation UUID](INPUT.md#sharing-a-client-across-conversations)
+for each chat sharing an application. Keep it across all lease, handoff read,
+write and receipt calls. Save the original lease before sending input.
+A second acquire cannot retrieve it. Local operators can select
+[managed bindings](BINDINGS.md) to reissue an approved policy on startup.
+[Windows recovery](RECOVERY.md) is a separate opt-in for eligible surviving
+PTYs. Neither option authorizes automatic input replay.
+
 ## Select one session
 
 1. Read `info` or `terminal_info`. Verify the intended local or [SSH endpoint](REMOTE.md),

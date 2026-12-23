@@ -57,7 +57,7 @@ agent control. If a revoked agent held a lease, use an authorized human handoff.
 Clean shutdown removes issued credentials. After a crash, stale credentials
 cannot authenticate to a new broker. The private `broker.owner` record binds
 issued filenames to principal IDs for [instance-specific cleanup](BROKER.md).
-Reissue grants after restart. The live lifecycle feed requires `read` and
+Reissue ordinary grants after restart. [Managed local bindings](BINDINGS.md) instead renew the explicit policy with a fresh principal and credential at startup. The live lifecycle feed requires `read` and
 enforces the same session and view visibility as inventory.
 
 ## Grant rules

@@ -4,8 +4,12 @@ import { BridgeError, requireValue } from './errors.js';
 const retentionMs = 5 * 60 * 1000;
 const capacity = 4096;
 
-// The key is scoped to one broker, session and authenticated principal. Store
-// a digest of the fixed field order, never the request, input, lease or screen.
+// The session owns the map. UUID components cannot contain a slash.
+function operationKey(principalId, operationId, conversationId) {
+  return conversationId ? principalId + '/' + conversationId + '/' + operationId : principalId + '/' + operationId;
+}
+
+// Store a digest of the fixed field order, never the request, input, lease or screen.
 function fingerprint({ lease, generation, line, text, keys, expectRevision, observe }) {
   return createHash('sha256').update(JSON.stringify([
     lease, generation, line, text, keys, expectRevision,
@@ -33,8 +37,8 @@ export class SessionInput {
     return result;
   }
 
-  status(principalId, operationId) {
-    const key = principalId + '/' + operationId;
+  status(principalId, operationId, conversationId) {
+    const key = operationKey(principalId, operationId, conversationId);
     const record = this.records.get(key);
     if (record?.expires <= Date.now()) this.records.delete(key);
     return { ...(this.records.get(key)?.status ?? unknownOperation(this.session.id, operationId)) };
@@ -44,7 +48,7 @@ export class SessionInput {
     const session = this.session;
     const operationId = params.operationId ?? randomUUID();
     const action = viewId ? 'human-input' : 'input';
-    const key = principalId + '/' + operationId;
+    const key = operationKey(principalId, operationId, params.conversationId);
     const digest = params.operationId && fingerprint(params);
     const generation = session.control.generation;
     const decision = (outcome, reason = null) =>

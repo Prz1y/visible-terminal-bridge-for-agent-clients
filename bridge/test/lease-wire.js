@@ -35,6 +35,7 @@ await isolated(async ({ peer, hello, info }) => {
   await seen('COUNTER_READY');
   const owner = { session, agent: 'wire' };
   const { lease, control } = await first.call('acquire', owner);
+  await second.denied('AGENT_CONTROL', 'acquire', owner);
   const generation = control.generation;
   const operationId = randomUUID();
   const request = { session, lease, generation, operationId, text: 'A' };
@@ -120,6 +121,35 @@ await isolated(async ({ peer, hello, info }) => {
   await guarded.call('human-grant', key);
   assert.equal((await fresh.call('snapshot', { session })).control.owner, 'available');
   console.log('PASS idle first key, guarded agent lease, explicit takeover and no deferred bytes');
+
+  const chats = [randomUUID(), randomUUID()];
+  await fresh.denied('INVALID_PARAMS', 'acquire', { ...owner, conversationId: 'bad' });
+  const contenders = await Promise.all([fresh, second].map((client, i) =>
+    client.request('acquire', { ...owner, conversationId: chats[i] })));
+  const winner = contenders.findIndex(reply => reply.result);
+  assert.ok(winner >= 0);
+  assert.equal(contenders[1 - winner].error?.code, 'AGENT_CONTROL');
+  const acquired = contenders[winner].result;
+  const mine = { session, conversationId: chats[winner] };
+  const other = { session, conversationId: chats[1 - winner] };
+  const proof = { ...mine, lease: acquired.lease };
+  const pending = { ...proof, text: 'J' };
+  const reconnected = await login();
+  const observer = await login('observer');
+  await reconnected.denied('AGENT_CONTROL', 'acquire', { ...owner, ...mine });
+  await reconnected.denied('AGENT_CONTROL', 'close', { ...owner, ...proof, ...other, confirm: true });
+  await reconnected.denied('AGENT_CONTROL', 'close', { ...owner, lease: acquired.lease, confirm: true });
+  await observer.call('snapshot', mine);
+  await second.call('snapshot', other);
+  await second.call('wait', { ...other, text: 'COUNT_9_I', timeoutMs: 5000 });
+  await reconnected.denied('SCREEN_REQUIRED', 'input', pending);
+  assert.ok((await reconnected.call('wait', { ...mine, text: 'COUNT_9_I', timeoutMs: 5000 })).matched);
+  await reconnected.call('input', pending);
+  const current = await seen('COUNT_10_J');
+  assert.ok(!JSON.stringify([current, contenders[1 - winner], acquired.control]).includes(mine.conversationId));
+  await guarded.call('human-takeover', key);
+  await reconnected.denied('LEASE_REVOKED', 'input', pending);
+  console.log('PASS one winner per grant, reconnect, scoped handoff reads and close, human priority');
 });
 
 // A broker-wide opt-out protects even a manual client with no preference.

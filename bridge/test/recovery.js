@@ -1,0 +1,103 @@
+// Foreground child and disposable local raw TTY only. No external machines.
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { mkdtemp, readFile, readdir, rmdir, unlink } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
+import { stripVTControlCharacters } from 'node:util';
+import { startPty } from '../src/pty.js';
+import { cliPath, cwd, exec, isolatedEnvironment } from './wire.js';
+
+async function until(check) {
+  const deadline = Date.now() + 20000;
+  while (Date.now() < deadline) {
+    const result = await check();
+    if (result) return result;
+    await delay(80);
+  }
+  assert.fail('Timed out waiting for the isolated recovery fixture');
+}
+
+async function main() {
+  const root = await mkdtemp(join(tmpdir(), 'vtb-survivor-'));
+  const original = { ...isolatedEnvironment(root), VTB_RECOVERY_MS: '60000' };
+  const run = async (env, ...args) => JSON.parse((await exec(process.execPath, [cliPath, ...args],
+    { cwd, env, windowsHide: true, timeout: 20000 })).stdout);
+  const cli = (...args) => run(original, ...args);
+  const broker = spawn(process.execPath, [cliPath, 'start', '--foreground'], {
+    cwd, env: original, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  let report = '';
+  broker.stdout.on('data', data => { report += data; });
+  let viewer, ended = false, kept, old, childEnv;
+  try {
+    await until(() => report.trimEnd().endsWith('}'));
+    const initial = JSON.parse(report);
+    assert.equal(initial.pid, broker.pid);
+    assert.equal((await cli('info')).brokerInstanceId, initial.brokerInstanceId);
+    const code = [
+      "process.stdin.setRawMode(true);let n=0;",
+      "process.stdin.on('data',data=>{for(const c of data.toString()){",
+      " if(c==='A'||c==='B')console.log('SEEN_'+process.pid+'_'+(++n)+'_'+c);",
+      "}});console.log('RUNNING_'+process.pid);",
+    ].join('');
+    old = await cli('new', '--program', process.execPath, '--', '-e', code);
+    assert.ok((await cli('wait', old.id, '--text', 'RUNNING_' + old.pid)).matched);
+    const first = await cli('acquire', old.id, '--agent', 'previous');
+    const write = exec(process.execPath, [cliPath, 'text', old.id, '--lease-stdin', '--text', 'A',
+      '--until', 'SEEN_' + old.pid + '_1_A'], { cwd, env: original, windowsHide: true });
+    write.child.stdin.end(first.lease);
+    assert.equal(JSON.parse((await write).stdout).reason, 'matched');
+    const registration = JSON.parse(await readFile(join(root, 'broker.json'), 'utf8'));
+    assert.equal(registration.pid, broker.pid);
+    assert.equal(registration.brokerInstanceId, initial.brokerInstanceId);
+    const death = once(broker, 'exit');
+    broker.kill('SIGKILL');
+    await death;
+
+    kept = await until(async () => (await cli('recover')).find(item => item.sourceSession === old.id));
+    assert.equal(kept.pid, old.pid);
+    assert.equal(kept.sourceInstance, initial.brokerInstanceId);
+    assert.notEqual(kept.brokerInstanceId, initial.brokerInstanceId);
+    assert.notEqual(kept.session, old.id);
+    assert.equal(kept.runtimeDirectory, join(root, 'recovery-' + old.id));
+    childEnv = { ...isolatedEnvironment(kept.runtimeDirectory), VTB_BROKER_INSTANCE_ID: kept.brokerInstanceId };
+    const [entry] = await run(childEnv, 'list');
+    assert.equal(entry.control.owner, 'human');
+    assert.ok(entry.control.disconnected && entry.private);
+    await assert.rejects(run(childEnv, 'read', kept.session), e => JSON.parse(e.stderr).error.code === 'PRIVATE_SESSION');
+    await assert.rejects(run(childEnv, 'new'), e => JSON.parse(e.stderr).error.code === 'RECOVERY_ONLY');
+    await assert.rejects(run({ ...original, VTB_CREDENTIAL_FILE: join(root, 'missing.json') }, 'recover'),
+      e => JSON.parse(e.stderr).error.code === 'FORBIDDEN');
+
+    let display = '';
+    viewer = startPty({ program: process.execPath, args: [cliPath, 'recover', old.id],
+      cwd, env: original, cols: 100, rows: 22 }, data => { display += data; }, () => { ended = true; });
+    await viewer.started;
+    await until(() => stripVTControlCharacters(display).includes('PRIVATE YOU'));
+    await viewer.write('B');
+    await until(() => stripVTControlCharacters(display).includes('SEEN_' + old.pid + '_2_B'));
+    await viewer.write('\x1dd');
+    await until(() => ended);
+    assert.equal((await run(childEnv, 'list'))[0].pid, old.pid);
+    console.log('PASS operator-only recovery of original PID and in-memory counter without replay');
+  } finally {
+    if (viewer && !ended) await viewer.close().catch(() => {});
+    if (childEnv) {
+      await run(childEnv, 'close', kept.session);
+      await until(async () => !(await readdir(kept.runtimeDirectory)).length);
+      await rmdir(kept.runtimeDirectory);
+    }
+    // Reclaim the dead original owner's registration via the stock operator path.
+    if (broker.exitCode === null && broker.signalCode === null && old) await cli('close', old.id);
+    await cli('start');
+    await cli('stop');
+    await until(async () => (await readdir(root)).every(name => name === 'broker.log'));
+    await unlink(join(root, 'broker.log'));
+    await rmdir(root);
+  }
+}
+
+if (process.platform === 'win32') await main();

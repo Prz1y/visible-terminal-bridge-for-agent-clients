@@ -1,6 +1,6 @@
 # VTB protocol 2 (candidate)
 
-VTB 0.3.0-rc.3 uses protocol 2. The [contract](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/blob/main/bridge/src/protocol.js)
+This development build extends the RC.3 protocol 2 contract. Use matching builds for the optional fields. The [contract](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/blob/main/bridge/src/protocol.js)
 defines the methods, results, errors and events. Run `node src/schema.js`
 from the source `bridge/` directory or the installed package root. The
 source checkout also supports `npm run --silent schema`. The package includes
@@ -117,6 +117,17 @@ takeover while an agent has the lease. The restriction is confirmed by
 `autoTakeover: false` in the open or attach result. A launched viewer
 inherits its pending view's policy. Do not send `true` as a wire value.
 The [viewer guide](VIEWER.md#automatic-takeover) covers the environment option.
+
+## Development extensions
+
+- In a local operator `grant`, set `managed: true` for a [persistent authorization policy](BINDINGS.md).
+  Its result adds `bindingFile`. A new broker issues a new identity under the same policy.
+- A second `acquire` while leased returns `AGENT_CONTROL`, even for an identical
+  principal and display name. Use the optional [conversation UUID](INPUT.md#sharing-a-client-across-conversations)
+  consistently for lease, snapshot, wait, input, receipt and close operations.
+  Keep it private to the conversation. A shared credential remains a shared access grant.
+- The [operator recovery command](RECOVERY.md) uses normal authenticated
+  attachment to a fresh private runtime. It adds no remote takeover RPC.
 
 ## Optional live deltas
 

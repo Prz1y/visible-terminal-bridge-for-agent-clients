@@ -13,17 +13,19 @@ import {
   JsonPeer, secureEndpoint, bridgeInfo, checkPermissionProfile, endpoint, prepareRuntimeDirectory, runtimeDirectory,
 } from './ipc.js';
 import { claimRuntime, identity, publishRegistration, releaseRuntime } from './ownership.js';
+import { retained as survivor, recoveryWindow } from './recovery.js';
 import { capabilities, maxPending, negotiate, protocol, requestId, validateRequest } from './protocol.js';
 import {
-  agentLabel, authenticate, authorize, bootstrap, forgetScope, grant, invalidate, secretRecipient, visibleSession, visibleView,
+  agentLabel, allowed, authenticate, authorize, bootstrap, forgetScope, grant, invalidate, secretRecipient, visibleSession, visibleView,
 } from './access.js';
 
 let ready = false;
 let claimed = false;
 let audit;
+let graceMs;
 const health = {
   status: 'ready', pid: process.pid, startedAt: new Date().toISOString(),
-  launch: process.argv[2] === '--auto' ? 'auto' : 'foreground',
+  launch: (survivor || process.argv[2] === '--auto') ? 'auto' : 'foreground',
 };
 const sessions = new Map();
 const starting = new Set();
@@ -66,6 +68,7 @@ function sessionFor(identifier) {
 }
 
 async function newSession(context, params) {
+  requireValue(!survivor, 'RECOVERY_ONLY', 'Create new sessions in the original runtime.');
   requireValue(starting.size + sessions.size - retained.size < health.limits.activeSessions,
     'SESSION_LIMIT', 'Active session capacity reached. Inspect active sessions.');
   const { name, args = [], cols = 100, rows = 30, captureOutput } = params;
@@ -87,7 +90,11 @@ async function newSession(context, params) {
   const session = new TerminalSession({ name, program, cols, rows, envRecipient, captureOutput });
   starting.add(session);
   try {
-    await session.start({ args, cwd, env, cols, rows });
+    const recovery = graceMs && !envRecipient ? {
+      root: runtimeDirectory, session: session.id, ownerPid: process.pid,
+      brokerInstanceId: identity.brokerInstanceId, milliseconds: graceMs,
+    } : undefined;
+    await session.start({ args, cwd, env, cols, rows, recovery });
   } catch (error) {
     session.dispose();
     if (error instanceof BridgeError) throw error;
@@ -95,20 +102,55 @@ async function newSession(context, params) {
   } finally {
     starting.delete(session);
   }
-  sessions.set(session.id, session);
   if (context.access.sessions !== '*') context.access.sessions.push(session.id);
-  session.on('state', (transition, view) => lifecycle(session, transition, view));
-  audit.watch(session);
-  lifecycle(session, 'created', null, context.access.principalId);
+  registerSession(session, principalId);
   audit.connected(context, session);
   if (envRecipient) session.decision('secret-use', principalId, 'accepted', null, null, params.operationId);
+  return session.info();
+}
+
+function registerSession(session, principalId) {
+  sessions.set(session.id, session);
+  session.on('state', (transition, view) => lifecycle(session, transition, view));
+  audit.watch(session);
+  lifecycle(session, 'created', null, principalId);
   session.once('end', () => {
     lifecycle(session, session.status);
     endViews(session, { keepManual: !session.closeRequested });
     retained.add(session);
     if (retained.size > health.limits.retainedSessions) forget(retained.values().next().value);
   });
-  return session.info();
+}
+
+async function adoptSurvivor() {
+  const { terminal, ended, sourceSession, sourceInstance, claimBy } = survivor;
+  requireValue(!ended() && Date.now() < claimBy, 'RECOVERY_UNAVAILABLE', 'The recovery window ended.');
+  const session = new TerminalSession({ name: 'recovered-' + sourceSession.slice(0, 8),
+    program: 'retained-pty', cols: terminal.cols, rows: terminal.rows });
+  await session.adopt(terminal);
+  registerSession(session, null);
+  // The helper holds only this PTY. An unclaimed console has a bounded
+  // lifetime even when its original owner exited without cleanup.
+  const expire = setTimeout(() => {
+    session.close().catch(() => process.exit(1));
+    setTimeout(() => process.exit(1), 6000).unref();
+  }, Math.max(1, claimBy - Date.now()));
+  session.on('state', (transition, view) => {
+    if (transition === 'attached' && view.context?.access.role === 'control' &&
+        session.privateView?.viewId === view.viewId) clearTimeout(expire);
+  });
+  session.once('end', () => {
+    clearTimeout(expire);
+    // Let an outstanding close reply and final viewer frame drain first.
+    setTimeout(() => {
+      if (!stopping) {
+        stopping = true;
+        shutdown();
+      }
+    }, 1000);
+  });
+  terminal.resume();
+  return { sourceSession, sourceInstance, session: session.id, pid: session.pid, claimBy };
 }
 
 function attachedViewer(context, viewId) {
@@ -188,18 +230,18 @@ async function dispatch(context, method, params, brokerInstanceId) {
       const result = await session.disclose(context, () =>
         method === 'snapshot' ? session.snapshot(params) : session.waitFor(params, context.abort.signal));
       revalidate(session);
-      session.observed(principalId, (result.snapshot ?? result).control);
+      if (allowed(context, 'input')) session.observed(principalId, (result.snapshot ?? result).control, params.conversationId);
       return result;
     }
     case 'acquire': {
       const session = sessionFor(params.session);
       if (session.envRecipient) session.requireDisclosure(context);
-      return session.acquire(agentLabel(context, params.agent), principalId, params.ttlMs);
+      return session.acquire(agentLabel(context, params.agent), principalId, params.ttlMs, params.conversationId);
     }
     case 'renew':
       return sessionFor(params.session).renew(params, principalId);
     case 'release':
-      return sessionFor(params.session).release(params.lease, principalId);
+      return sessionFor(params.session).release(params.lease, principalId, params.conversationId);
     case 'input': {
       const session = sessionFor(params.session);
       const submit = () => session.agentInput(params, context.abort.signal, principalId, () => revalidate(session));
@@ -208,7 +250,7 @@ async function dispatch(context, method, params, brokerInstanceId) {
       return submit();
     }
     case 'operation-status':
-      return sessions.get(params.session)?.input.status(principalId, params.operationId) ??
+      return sessions.get(params.session)?.input.status(principalId, params.operationId, params.conversationId) ??
         unknownOperation(params.session, params.operationId);
     case 'open': {
       const session = sessionFor(params.session);
@@ -252,7 +294,7 @@ async function dispatch(context, method, params, brokerInstanceId) {
       const session = sessionFor(params.session);
       if (context.access.role === 'agent' && session.status === 'running') {
         requireValue(params.confirm === true, 'CONFIRM_REQUIRED', 'Closing a PTY requires explicit user authorization.');
-        session.checkLease(params.lease, principalId);
+        session.checkLease(params.lease, principalId, undefined, params.conversationId);
         requireValue(session.control.agent === agentLabel(context, params.agent), 'AGENT_CONTROL', 'Another agent owns this lease.');
       }
       revalidate(session);
@@ -372,6 +414,7 @@ async function shutdown() {
 
 try {
   checkPermissionProfile();
+  graceMs = survivor ? 0 : recoveryWindow();
   health.limits = {
     activeSessions: limit('VTB_MAX_SESSIONS', 32), retainedSessions: limit('VTB_RETAIN_SESSIONS', 32),
     activeViews: limit('VTB_MAX_VIEWS', 16), retainedViews: limit('VTB_RETAIN_VIEWS', 16),
@@ -396,8 +439,8 @@ try {
   health.lostBrokerInstanceId = await claimRuntime();
   claimed = true;
   if (process.platform !== 'win32') await bind();
-  bootstrap();
-  publishRegistration();
+  await bootstrap();
+  publishRegistration(survivor ? await adoptSurvivor() : undefined);
   ready = true;
   for (const signal of ['SIGINT', 'SIGTERM']) {
     process.on(signal, () => {

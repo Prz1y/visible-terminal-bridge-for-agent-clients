@@ -94,7 +94,7 @@ finally
     release only the lease still held by this client on the same instance
 ```
 
-A lease lasts five minutes by default. The allowed range is 1,000 to 3,600,000 ms. Reacquiring the same lease does not extend it. Renew with the lease and current generation. Use a finite deadline and allow time for the transport beyond an observation timeout.
+A lease lasts five minutes by default. The allowed range is 1,000 to 3,600,000 ms. On the development branch, another acquisition during a lease fails with `AGENT_CONTROL`. Use a [per-chat UUID](bridge/INPUT.md#sharing-a-client-across-conversations) for shared clients. Renew with the lease and current generation. Use a finite deadline and allow time for the transport beyond an observation timeout.
 
 ## IDs and safe recovery
 

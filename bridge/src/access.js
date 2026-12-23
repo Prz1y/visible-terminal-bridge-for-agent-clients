@@ -1,9 +1,11 @@
 import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { rmSync } from 'node:fs';
+import { readdir } from 'node:fs/promises';
 import path from 'node:path';
+import { bindingFile, isBindingFile, validateBinding } from './bindings.js';
 import { BridgeError, requireValue } from './errors.js';
-import { operatorPath, runtimeDirectory } from './ipc.js';
-import { publishCredential, revokedCredential } from './ownership.js';
+import { operatorPath, publishPrivate, readJSON, runtimeDirectory, verifyPath } from './ipc.js';
+import { identity, publishCredential, revokedCredential } from './ownership.js';
 import { rolePermissions } from './protocol.js';
 
 const principals = new Map();
@@ -69,20 +71,29 @@ function credentialPath(id) {
   return id === operatorId ? operatorPath : path.join(runtimeDirectory, 'client-' + id + '.json');
 }
 
-function publish(access) {
+function publish(access, bindingId) {
   const token = randomBytes(32).toString('hex');
   const { principalId } = access;
-  publishCredential(credentialPath(principalId), { principalId, token });
-  principals.set(principalId, { access, token, connections: new Set() });
+  publishCredential(credentialPath(principalId), { principalId, token, bindingId });
+  principals.set(principalId, { access, token, bindingId, connections: new Set() });
   return access;
 }
 
-export function bootstrap() {
+export async function bootstrap() {
   publish({ principalId: operatorId, displayName: 'Local operator', role: 'control',
     permissions: rolePermissions.control, sessions: '*', views: '*' });
+  // Only the runtime owner reaches this point. Publish the registration
+  // after all policies have been checked and their new credentials issued.
+  for (const name of await readdir(runtimeDirectory)) {
+    if (!isBindingFile(name)) continue;
+    const file = path.join(runtimeDirectory, name);
+    await verifyPath(file, 'file');
+    const { policy, bindingId } = validateBinding(runtimeDirectory, file, await readJSON(file), identity.runtimeId);
+    grant({ ...policy, managed: true }, bindingId);
+  }
 }
 
-export function grant(params) {
+export function grant({ managed, ...params }, bindingId = managed ? randomUUID() : undefined) {
   const { permissions, role } = params;
   requireValue(permissions.every(p => rolePermissions[role].includes(p)), 'FORBIDDEN', 'Invalid role permissions.');
   const has = p => permissions.includes(p);
@@ -92,7 +103,20 @@ export function grant(params) {
     (!has('resize') && !has('human-input') || has('attach')) && (!has('secret-use') || has('create')) &&
     (!has('private-input') || has('human-input')) &&
     (!has('close-others') || has('close-view')), 'INVALID_PARAMS', 'Missing prerequisite permission.');
-  return publish({ principalId: randomUUID(), ...params });
+  const access = publish({ principalId: randomUUID(), ...params }, bindingId);
+  if (!bindingId) return access;
+  const file = bindingFile(runtimeDirectory, bindingId);
+  try {
+    publishPrivate(file, { version: 1, bindingId, ...identity, principalId: access.principalId, policy: params });
+  } catch (error) {
+    // An unreported delegation must never remain usable. Leave a previous
+    // valid policy intact if startup failed while refreshing its pointer.
+    principals.delete(access.principalId);
+    rmSync(credentialPath(access.principalId), { force: true });
+    revokedCredential(credentialPath(access.principalId));
+    throw error;
+  }
+  return { ...access, bindingFile: file };
 }
 
 export function authenticate(context, { principalId, token, role, lifecycleEvents }) {
@@ -119,8 +143,13 @@ export function secretRecipient(context, id = context.access.principalId) {
 export function invalidate(principalId, rotate = false) {
   const record = principals.get(principalId);
   requireValue(record && principalId !== operatorId, 'PRINCIPAL_NOT_FOUND', 'No such delegated principal.');
-  if (rotate) publish(record.access);
-  else principals.delete(principalId);
+  // Rotation changes the bearer only. Revoke the durable decision before
+  // invalidating live state so a crash cannot restore a revoked binding.
+  if (rotate) publish(record.access, record.bindingId);
+  else {
+    if (record.bindingId) rmSync(bindingFile(runtimeDirectory, record.bindingId), { force: true });
+    principals.delete(principalId);
+  }
   for (const context of record.connections) {
     context.abort.abort();
     context.peer.socket.destroy();

@@ -78,6 +78,16 @@ program. Both `sshConnection` and `remoteTask` remain `unknown`. Neither a
 live shell, a closed local SSH process nor a broker restart can establish a
 remote result. Check remote evidence separately before taking further action.
 
+## Separate recovery options
+
+A fresh broker does not restore PTYs by replaying history. With
+[Windows recovery](RECOVERY.md) enabled before a crash, a surviving
+ConPTY helper can expose the same running child in its own private runtime.
+Only a local operator may reclaim it. No other host receives that control.
+[Managed bindings](BINDINGS.md) separately reissue approved credentials
+in the original runtime when it starts. A fixed instance pin still blocks
+a changed endpoint. Neither option automatically restarts a remote task.
+
 ## Capacity and upgrade
 
 Set positive integer limits in the operator environment before startup.

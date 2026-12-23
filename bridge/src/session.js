@@ -91,8 +91,8 @@ export class TerminalSession extends EventEmitter {
     });
   }
 
-  async start({ args, cwd, env, cols, rows }) {
-    this.pty = startPty({ program: this.program, args, cwd, env, cols, rows }, data => this.enqueueOutput(data), exit => {
+  async start(options, backend = startPty) {
+    this.pty = backend({ program: this.program, ...options }, data => this.enqueueOutput(data), exit => {
       if (!this.pid) return;
       this.ended = true;
       if (exit) this.exitedAt = new Date().toISOString();
@@ -113,6 +113,24 @@ export class TerminalSession extends EventEmitter {
       });
     });
     this.pid = await this.pty.started;
+  }
+
+  // The running program may still contain unfinished input. A fresh local
+  // operator must inspect it before exposing anything to a new viewer.
+  async adopt(terminal) {
+    this.privateView = { principalId: null, viewId: null, freshOutput: false };
+    this.setControl('human', { disconnected: true });
+    await this.start({}, (_, onData, onEnd) => {
+      terminal.onData(onData);
+      terminal.onExit(onEnd);
+      return {
+        started: Promise.resolve(terminal.pid),
+        pause: () => terminal.pause(), resume: () => terminal.resume(),
+        write: async data => terminal.write(data),
+        resize: async (cols, rows) => terminal.resize(cols, rows),
+        close: async () => terminal.kill(),
+      };
+    });
   }
 
   enqueueOutput(data) {
@@ -240,11 +258,12 @@ export class TerminalSession extends EventEmitter {
       viewId, generation, operationId, reason, outcome });
   }
 
-  setControl(owner, { agent = null, principalId = null, viewId = null, disconnected = false, ttlMs } = {}) {
+  setControl(owner, { agent = null, principalId = null, viewId = null, disconnected = false, ttlMs, conversationId } = {}) {
     clearTimeout(this.leaseTimer);
     this.control = { owner, agent, principalId, viewId, disconnected, expiresAt: null, private: Boolean(this.privateView),
       generation: this.control.generation + 1 };
-    this.lease = owner === 'agent' ? randomUUID() : null;
+    // Keep both values out of public control state, events and audit records.
+    this.lease = owner === 'agent' ? { token: randomUUID(), conversationId } : null;
     if (this.lease) this.setDeadline(ttlMs);
     this.emit('control', { ...this.control });
   }
@@ -269,7 +288,7 @@ export class TerminalSession extends EventEmitter {
     this.decision('revoke', principalId, 'accepted', reason);
   }
 
-  acquire(agent, principalId, ttlMs) {
+  acquire(agent, principalId, ttlMs, conversationId) {
     this.ensureRunning();
     this.expire();
     requireValue(typeof agent === 'string' && agent.trim().length > 0,
@@ -277,33 +296,35 @@ export class TerminalSession extends EventEmitter {
     if (this.control.owner === 'human') {
       throw new BridgeError('HUMAN_CONTROL', 'The human has control. Wait for an explicit handoff.');
     }
-    if (this.control.owner === 'agent' && (this.control.principalId !== principalId || this.control.agent !== agent)) {
-      throw new BridgeError('AGENT_CONTROL', 'Another agent holds the input lease.');
-    }
-    if (this.control.owner === 'available') this.setControl('agent', { agent, principalId, ttlMs });
+    // Multiple conversations can use the same grant, label and MCP server.
+    // Only the original successful acquisition may return the token.
+    requireValue(this.control.owner === 'available', 'AGENT_CONTROL',
+      'Input is leased. Renew with the original lease or wait for a handoff or expiry.');
+    this.setControl('agent', { agent, principalId, ttlMs, conversationId });
     this.decision('acquire', principalId, 'accepted');
-    return { session: this.id, lease: this.lease, control: { ...this.control } };
+    return { session: this.id, lease: this.lease.token, control: { ...this.control } };
   }
 
-  checkLease(lease, principalId, generation) {
+  checkLease(lease, principalId, generation, conversationId) {
     this.ensureRunning();
     this.expire();
-    requireValue(this.control.owner === 'agent' && typeof lease === 'string' && lease === this.lease &&
+    requireValue(this.control.owner === 'agent' && typeof lease === 'string' && lease === this.lease.token &&
       (generation === undefined || generation === this.control.generation),
     'LEASE_REVOKED', 'The agent input lease is no longer valid. Read the session state before continuing.');
-    requireValue(this.control.principalId === principalId, 'AGENT_CONTROL', 'Another principal owns this lease.');
+    requireValue(this.control.principalId === principalId && this.lease.conversationId === conversationId,
+      'AGENT_CONTROL', 'This lease belongs to another principal or conversation.');
   }
 
-  renew({ lease, generation, ttlMs }, principalId) {
-    this.checkLease(lease, principalId, generation);
+  renew({ lease, generation, ttlMs, conversationId }, principalId) {
+    this.checkLease(lease, principalId, generation, conversationId);
     this.setDeadline(ttlMs);
     this.emit('control', { ...this.control });
     this.decision('renew', principalId, 'accepted');
     return { ...this.control };
   }
 
-  release(lease, principalId) {
-    this.checkLease(lease, principalId);
+  release(lease, principalId, conversationId) {
+    this.checkLease(lease, principalId, undefined, conversationId);
     this.setControl('available');
     this.decision('release', principalId, 'accepted');
     return { ...this.control };
@@ -347,9 +368,11 @@ export class TerminalSession extends EventEmitter {
     });
   }
 
-  observed(principalId, control) {
+  observed(principalId, control, conversationId) {
     if (control.owner === 'agent' && control.principalId === principalId &&
-        control.generation === this.control.generation) this.observedGeneration = control.generation;
+        control.generation === this.control.generation && this.lease.conversationId === conversationId) {
+      this.observedGeneration = control.generation;
+    }
   }
 
   humanInput(data, principalId, viewId, signal, validate, privateInput = false) {
@@ -374,7 +397,7 @@ export class TerminalSession extends EventEmitter {
     const { lease, text, line, keys, expectRevision, observe } = params;
     const check = generation => {
       validate();
-      this.checkLease(lease, principalId, params.generation ?? generation);
+      this.checkLease(lease, principalId, params.generation ?? generation, params.conversationId);
       requireValue(!this.handoff || this.observedGeneration === this.control.generation,
         'SCREEN_REQUIRED', 'Read the current screen after acquiring a human handoff before sending input.');
       requireValue(expectRevision === undefined || expectRevision === this.revision,

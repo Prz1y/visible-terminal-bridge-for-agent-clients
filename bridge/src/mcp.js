@@ -124,8 +124,8 @@ export async function runMcp(args = []) {
       inputSchema: contract['close-view'].params.shape,
     }, params => call('close-view', params));
     register('terminal_acquire', {
-      description: 'Obtain an input lease only when the session is available. If a human has control, wait for their explicit handoff.',
-      inputSchema: { session, ttlMs: contract.acquire.params.shape.ttlMs },
+      description: 'Acquire once when available. Keep the lease. Use one fresh conversationId UUID per chat and repeat it on reads, writes, status, renewal, release and close. Wait for explicit human handoff.',
+      inputSchema: { session, ...contract.acquire.params.omit({ session: true, agent: true }).shape },
     }, params => call('acquire', { ...params, agent }));
     register('terminal_renew', {
       description: 'Renew the current unexpired lease for its generation. On rejection stop writing and read control state.',

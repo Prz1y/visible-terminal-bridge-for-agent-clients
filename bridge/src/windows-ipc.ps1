@@ -3,6 +3,7 @@ param(
     [string]$Mode,
     [string]$Directory,
     [string]$Credential,
+    [string]$Binding,
     [string]$PipeName
 )
 $ErrorActionPreference = 'Stop'
@@ -72,7 +73,13 @@ $inherit = $security.GetAccessRules($true, $false, $sid) | Where-Object {
     ($_.InheritanceFlags -band [Security.AccessControl.InheritanceFlags]::ObjectInherit)
 }
 if (!$inherit) { throw 'Private file inheritance required' }
-foreach ($file in @((Join-Path $Directory 'broker.json'), (Join-Path $Directory 'broker.log'), $Credential)) {
+$files = @((Join-Path $Directory 'broker.json'), (Join-Path $Directory 'broker.log'), $Credential, $Binding)
+if ($Mode -eq 'Prepare') {
+    foreach ($entry in $dir.GetFileSystemInfos('binding-*.json')) {
+        if ($entry.Name -match '^binding-[0-9a-f-]{36}\.json$') { $files += $entry.FullName }
+    }
+}
+foreach ($file in $files) {
     if (!$file -or !(Test-Path -LiteralPath $file)) { continue }
     $item = Get-Item -Force -LiteralPath $file
     if ($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'Unsafe file' }

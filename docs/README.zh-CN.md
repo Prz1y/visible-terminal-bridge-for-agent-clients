@@ -4,6 +4,10 @@
 
 第一次使用，可以先跑一遍[首页的 Windows 演示](../README.zh-CN.md#在-windows-11-上试一次)。只用本地 PowerShell 就能体验一次接管和交还，无需连接服务器。
 
+## 开发分支
+
+[RC.3 之后的改动](DEV-AFTER-RC3.zh-CN.md) · [托管授权](bridge/BINDINGS.md) · [Windows PTY 恢复](bridge/RECOVERY.md)
+
 ## 你想做什么？
 
 | 目标 | 推荐阅读 |

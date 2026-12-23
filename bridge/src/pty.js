@@ -2,6 +2,8 @@ import { fork } from 'node:child_process';
 import { statSync } from 'node:fs';
 import os from 'node:os';
 import { createRequire } from 'node:module';
+import { dirname, join } from 'node:path';
+import { ensureDarwinHelper } from './darwin-pty.js';
 import { BridgeError, requireValue } from './errors.js';
 import { userEnvironment } from './secrets.js';
 
@@ -15,7 +17,7 @@ const failures = {
   close: ['PTY_CLOSE_FAILED', 'Could not request terminal closure. Check the session.'],
 };
 
-export function startPty({ program, args, cwd, env, cols, rows }, onData, onEnd) {
+export function startPty({ program, args, cwd, env, cols, rows, recovery }, onData, onEnd) {
   requireValue(ptyBackend, 'CAPABILITY_UNAVAILABLE', 'A handle-based ConPTY backend is required.');
   requireValue(![program, cwd, ...args].some(value => value.includes('\0')),
     'INVALID_PROGRAM', 'Program, arguments and working directory must be free of NUL characters.');
@@ -44,7 +46,7 @@ export function startPty({ program, args, cwd, env, cols, rows }, onData, onEnd)
         onEnd(exit);
         for (const done of pending) done(false);
       });
-      child.send({ program, args, options });
+      child.send({ program, args, options, recovery });
     });
     submit = (op, params) => new Promise(resolve => {
       if (!child.connected) return resolve(false);
@@ -52,7 +54,16 @@ export function startPty({ program, args, cwd, env, cols, rows }, onData, onEnd)
       child.send({ op, ...params });
     });
   } else {
-    const terminal = createRequire(import.meta.url)('node-pty').spawn(program, args, options);
+    const require = createRequire(import.meta.url);
+    const pty = require('node-pty');
+    if (process.platform === 'darwin' && require('node-pty/package.json').version === '1.1.0') {
+      // node-pty prefers a local build. Only touch the prebuild it actually loaded.
+      const dir = join(dirname(require.resolve('node-pty/package.json')), 'prebuilds', `darwin-${process.arch}`);
+      if (pty.native && require.cache[join(dir, 'pty.node')]?.exports === pty.native) {
+        ensureDarwinHelper(join(dir, 'spawn-helper'));
+      }
+    }
+    const terminal = pty.spawn(program, args, options);
     stream = terminal;
     started = Promise.resolve(terminal.pid);
     terminal.onExit(onEnd);

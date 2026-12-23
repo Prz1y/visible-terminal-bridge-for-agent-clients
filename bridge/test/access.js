@@ -171,8 +171,13 @@ await isolated(async ({ file, env, cli, info, registration, peer, hello }) => {
   await run(envRead, ['start', '--foreground'], 'FORBIDDEN');
   await run(envRead, ['read', 'other'], 'SESSION_NOT_FOUND');
   await run({ ...envA, CODEX_PERMISSION_PROFILE: 'workspace-write' }, ['list'], 'RESTRICTED_PROFILE');
-  const cliOwner = await run(envA, ['acquire', 'allowed', '--agent', displayName]);
+  const mine = { session, conversationId: randomUUID() };
+  const other = { session, conversationId: randomUUID() };
+  secrets.push(mine.conversationId, other.conversationId);
+  await run({ ...envA, VTB_CONVERSATION_ID: 'invalid' }, ['acquire', session, '--agent', displayName], 'INVALID_ARGUMENTS');
+  const cliOwner = await run({ ...envA, VTB_CONVERSATION_ID: mine.conversationId }, ['acquire', 'allowed', '--agent', displayName]);
   assert.equal(cliOwner.control.principalId, left.principalId);
+  await run(envA, ['acquire', 'allowed', '--agent', displayName], 'AGENT_CONTROL');
   await adapter(envA, false, async (call, tools) => {
     assert.ok(!tools.includes('terminal_acquire'));
     const info = await call('info');
@@ -185,17 +190,31 @@ await isolated(async ({ file, env, cli, info, registration, peer, hello }) => {
   await adapter(envRead, true, call => call('acquire', { session }, 'FORBIDDEN'));
   await adapter({ ...envA, CODEX_PERMISSION_PROFILE: ':workspace' }, true, call => call('list', {}, 'RESTRICTED_PROFILE'));
   await adapter(envA, true, async call => {
-    const { lease } = await call('acquire', { session });
-    assert.ok(lease === cliOwner.lease);
-    await call('input', { session, lease, keys: ['left'] }, 'SCREEN_REQUIRED');
-    await call('snapshot', { session });
-    const result = await call('input', { session, lease, keys: ['left'], observe: { text: 'BRIDGE_TUI_LEFT' } });
+    const { lease, control: { generation } } = cliOwner;
+    await call('acquire', { session }, 'AGENT_CONTROL');
+    await call('acquire', mine, 'AGENT_CONTROL');
+    await call('acquire', other, 'AGENT_CONTROL');
+    await call('renew', { ...other, lease, generation }, 'AGENT_CONTROL');
+    await call('release', { ...other, lease }, 'AGENT_CONTROL');
+    await call('close', { ...other, lease, confirm: true }, 'AGENT_CONTROL');
+    await call('input', { ...other, lease, keys: ['left'] }, 'AGENT_CONTROL');
+    await call('snapshot', other);
+    await call('input', { ...mine, lease, keys: ['left'] }, 'SCREEN_REQUIRED');
+    await call('snapshot', mine);
+    const operationId = randomUUID();
+    const result = await call('input', { ...mine, lease, operationId, keys: ['left'], observe: { text: 'BRIDGE_TUI_LEFT' } });
     assert.equal(result.reason, 'matched');
     assert.equal(result.snapshot.pid, first.pid);
-    await call('release', { session, lease });
+    assert.equal((await call('operation_status', { ...other, operationId })).state, 'unknown');
+    assert.equal((await call('operation_status', { session, operationId })).state, 'unknown');
+    assert.equal((await call('operation_status', { ...mine, operationId })).state, 'submitted');
+    await call('release', { ...mine, lease });
+    const next = await call('acquire', other);
+    assert.notEqual(next.lease, lease);
+    await call('release', { ...other, lease: next.lease });
     await call('snapshot', { session: second.id }, 'FORBIDDEN');
   });
-  console.log('PASS CLI and real stdio MCP identity continuity, opt-in, restricted profile and denied writes');
+  console.log('PASS one delegated grant across CLI and shared stdio MCP, conversation isolation, opt-in and restrictions');
 
   const secret = randomBytes(24).toString('hex');
   secrets.push(secret);
@@ -220,9 +239,10 @@ await isolated(async ({ file, env, cli, info, registration, peer, hello }) => {
   await monitor.call('ping');
   assert.deepEqual(monitor.events, [], 'Lifecycle events exposed another session');
   const running = await left.call('create', fixture);
-  const { lease: closingLease } = await left.call('acquire', { session: running.id, agent: displayName });
-  await left.denied('CONFIRM_REQUIRED', 'close', { session: running.id, lease: closingLease });
-  const close = exec(process.execPath, [cliPath, 'close', running.id, '--confirm', '--stdin'],
+  const closing = { session: running.id, conversationId: mine.conversationId };
+  const { lease: closingLease } = await left.call('acquire', { ...closing, agent: displayName });
+  await left.denied('CONFIRM_REQUIRED', 'close', { ...closing, lease: closingLease });
+  const close = exec(process.execPath, [cliPath, 'close', running.id, '--confirm', '--stdin', '--conversation-id', closing.conversationId],
     { cwd, env: envA, windowsHide: true, timeout: 15000 });
   close.child.stdin.end(closingLease + '\n');
   assert.equal(JSON.parse((await close).stdout).status, 'exited');

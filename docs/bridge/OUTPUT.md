@@ -64,3 +64,26 @@ privacy clears the buffer, suspends capture and breaks earlier cursors.
 Already exported material cannot be withdrawn. The broker does not write
 this buffer to disk. Explicit local export and opt-in audit recording have
 separate lifecycles.
+
+## Export a CRLF text copy
+
+By default, `--save` writes the captured PTY stream unchanged. For a
+line-oriented log, Windows ConPTY can turn a CR and LF sent in separate
+writes into CR CR LF. If you control the sender, write the complete line
+ending together. To normalize a local text copy, use
+
+```sh
+vt-bridge output SESSION_UUID --save /path/to/new-log.txt --follow --line-endings crlf
+```
+
+This option treats LF, CR LF and CR CR LF as one CR LF. It preserves other
+CRs, UTF-8 text and terminal escapes. An intentional CR CR LF looks identical
+to the ConPTY artifact and will also change. Use the default export for PTY
+evidence and keep source-side logs for byte comparisons with the sender.
+Broker pages and MCP reads always expose the original capture.
+
+The receipt's `start`, `next` and `bytes` refer to PTY bytes. A converted
+export also reports `lineEndings: "crlf"` and `writtenBytes` for the file.
+Use `next` for `--after`. Conversion spans pages within one export and can
+hold up to two trailing CRs until the next byte or completion. Each new
+file starts independently, so split exports at line boundaries when possible.

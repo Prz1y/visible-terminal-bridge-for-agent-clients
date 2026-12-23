@@ -46,6 +46,8 @@ const version = z.int().positive();
 const timeoutMs = z.int().min(1).max(300000).optional();
 const size = object({ cols: z.int().min(2).max(1000), rows: z.int().min(1).max(500) });
 const target = object({ session: uuid });
+// Per call because a single MCP adapter may serve several conversations.
+const conversationId = uuid.optional();
 const viewTarget = object({ viewId: uuid });
 const autoTakeover = z.literal(false).optional();
 const status = z.enum(['active', 'exited', 'lost', 'all']);
@@ -150,7 +152,7 @@ const observation = z.union([
   object({ timeoutMs }), object({ text: label, timeoutMs }),
   object({ quietMs: z.int().positive(), timeoutMs }), object({ exit: z.literal(true), timeoutMs }),
 ]);
-const input = target.extend({ lease: uuid, generation: count.optional(), operationId: uuid.optional(),
+const input = target.extend({ conversationId, lease: uuid, generation: count.optional(), operationId: uuid.optional(),
   expectRevision: count.optional(), observe: observation.optional() });
 export const inputFields = {
   ...input.shape, line: string.regex(/^[^\r\n]*$/).optional(), text: string.optional(), keys: z.array(label).min(1).optional(),
@@ -179,7 +181,8 @@ export const contract = {
     principalId: uuid, token: label.max(256), role: role.optional(), permissionProfile: string.nullable().optional(),
     lifecycleEvents: flag.optional(),
   }), object({ authenticated: z.literal(true), protocol: z.literal(protocol), ...instance, pid: z.int().positive(), capabilities: methods, access })),
-  grant: method(object({ displayName, role: delegatedRole, permissions, ...scope }), access),
+  grant: method(object({ displayName, role: delegatedRole, permissions, ...scope, managed: z.literal(true).optional() }),
+    access.extend({ bindingFile: label.optional() })),
   rotate: method(principal, access),
   revoke: method(principal, principal.extend({ revoked: z.literal(true) })),
   ping: method(empty, object({ running: z.literal(true), pid: count, sessions: count, ...instance, health })),
@@ -201,18 +204,19 @@ export const contract = {
   output: method(target.extend({ after: count.optional(), limit: z.union([z.literal(0), count.min(4).max(262144)]).optional() }),
     target.extend({ capacityBytes: count, first: count, start: count, next: count, end: count,
       gap: flag, more: flag, text: string, status: sessionInfo.shape.status, exit: sessionInfo.shape.exit })),
-  snapshot: method(target.extend({ since: count.optional(), history: count.max(1000).optional(), structured: flag.optional(), preferDelta }), snapshot),
+  snapshot: method(target.extend({ conversationId, since: count.optional(), history: count.max(1000).optional(),
+    structured: flag.optional(), preferDelta }), snapshot),
   subscribe: method(target.extend({ since: count.optional(), preferDelta }), object({ subscriptionId: uuid, snapshot: richSnapshot })),
   unsubscribe: method(object({ subscriptionId: uuid }), object({ unsubscribed: z.literal(true) })),
   logs: method(target.extend({ after: count.optional(), limit: z.int().min(1).max(100).optional(), recording: flag.optional() }),
     object({ status: auditStatus, entries: z.array(auditEntry), next: count, more: flag, gap: flag })),
-  wait: method(target.extend({ text: label, timeoutMs, afterRevision: count.optional(), preferDelta }),
+  wait: method(target.extend({ conversationId, text: label, timeoutMs, afterRevision: count.optional(), preferDelta }),
     object({ matched: flag, reason: z.enum(['matched', 'timeout', 'exited', 'lost']), snapshot: observationScreen })),
-  acquire: method(target.extend({ agent: label, ttlMs }), object({ session: uuid, lease: uuid, control })),
-  renew: method(target.extend({ lease: uuid, generation: count, ttlMs }), control),
-  release: method(target.extend({ lease: uuid }), control),
+  acquire: method(target.extend({ conversationId, agent: label, ttlMs }), object({ session: uuid, lease: uuid, control })),
+  renew: method(target.extend({ conversationId, lease: uuid, generation: count, ttlMs }), control),
+  release: method(target.extend({ conversationId, lease: uuid }), control),
   input: method(action, z.union([receipt, observed])),
-  'operation-status': method(operation, operation.extend({
+  'operation-status': method(operation.extend({ conversationId }), operation.extend({
     state: z.enum(['queued', 'sent', 'submitted', 'cancelled', 'rejected', 'unknown']),
     reason: label.nullable(), revision: count.nullable(), generation: count.nullable(),
   })),
@@ -229,7 +233,7 @@ export const contract = {
   'human-grant': method(viewTarget, control),
   resize: method(viewTarget.extend(size.shape), size),
   detach: method(viewTarget, object({ detached: z.literal(true) })),
-  close: method(target.extend({ agent: label.optional(), lease: uuid.optional(), confirm: flag.optional() }),
+  close: method(target.extend({ conversationId, agent: label.optional(), lease: uuid.optional(), confirm: flag.optional() }),
     sessionInfo.extend({ pending: flag })),
   forget: method(target, object({ session: uuid, forgotten: z.literal(true) })),
   stop: method(empty, object({ stopping: z.literal(true) })),

@@ -8,6 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
+import { isBindingFile, validateBinding } from './bindings.js';
 import { BridgeError, requireValue } from './errors.js';
 import { ptyBackend } from './pty.js';
 import { protocol, capabilities, maxFrameBytes, uuid, contract, event, failure } from './protocol.js';
@@ -52,11 +53,12 @@ export const operatorPath = path.join(runtimeDirectory, 'operator.json');
 const helper = fileURLToPath(new URL('./windows-ipc.ps1', import.meta.url));
 const exec = promisify(execFile);
 const delegated = process.env.VTB_CREDENTIAL_FILE !== undefined;
+const managed = delegated && isBindingFile(process.env.VTB_CREDENTIAL_FILE);
 
 export function requireLocalOperator() {
   checkPermissionProfile();
   requireValue(!delegated && process.env.VTB_SSH_HOST === undefined,
-    'FORBIDDEN', 'Only a local operator can start a broker.');
+    'FORBIDDEN', 'Only a local operator can perform this action.');
 }
 
 async function windowsSecurity(mode, credential) {
@@ -64,6 +66,7 @@ async function windowsSecurity(mode, credential) {
   const args = ['-NoProfile', '-NonInteractive', '-File', helper, '-Mode', mode, '-Directory', runtimeDirectory,
     '-PipeName', path.win32.basename(endpoint)];
   if (credential) args.push('-Credential', credential);
+  if (mode === 'Check' && managed) args.push('-Binding', process.env.VTB_CREDENTIAL_FILE);
   try {
     await exec(powershell, args, { windowsHide: true, timeout: 6000 });
   } catch (error) {
@@ -146,9 +149,22 @@ async function readCredentials() {
   requireValue(pin === undefined || pin === registration?.brokerInstanceId && !processGone(registration.pid),
     'STALE_INSTANCE', 'The selected broker instance is unavailable. Inspect the runtime before reconnecting.');
   requireValue(registration && !processGone(registration.pid), 'BROKER_UNAVAILABLE', 'No live local broker. Check info and start --foreground in an approved persistent terminal.');
-  const file = delegated ? process.env.VTB_CREDENTIAL_FILE : operatorPath;
+  let file = delegated ? process.env.VTB_CREDENTIAL_FILE : operatorPath;
   requireValue(file && path.isAbsolute(file), 'AUTHENTICATION_FAILED', 'Select an absolute credential file.');
   await verifyPath(runtimeDirectory, 'directory');
+  let binding;
+  if (managed) {
+    // Resolve once per connection. Never follow an arbitrary path from a
+    // binding, replace an explicit pin, or reconnect a submitted request.
+    requireValue(path.relative(runtimeDirectory, path.dirname(file)) === '',
+      'INVALID_BINDING', 'Select a binding in this runtime.');
+    file = path.join(runtimeDirectory, path.basename(file));
+    requireValue(await verifyPath(file, 'file', true), 'AUTHENTICATION_FAILED', 'No managed binding.');
+    binding = validateBinding(runtimeDirectory, file, await readJSON(file), registration.runtimeId);
+    requireValue(binding.brokerInstanceId === registration.brokerInstanceId,
+      'STALE_INSTANCE', 'The managed binding is for another broker instance.');
+    file = path.join(runtimeDirectory, 'client-' + binding.principalId + '.json');
+  }
   const exists = await verifyPath(file, 'file', true);
   if (windows) await windowsSecurity('Check', file);
   else requireValue(await verifyPath(endpoint, 'socket', true), 'BROKER_UNAVAILABLE', 'The local broker socket is missing.');
@@ -156,7 +172,9 @@ async function readCredentials() {
   const credential = await readJSON(file);
   requireValue(uuid.safeParse(credential?.principalId).success && typeof credential.token === 'string' && /^[a-f0-9]{64}$/.test(credential.token),
     'AUTHENTICATION_FAILED', 'Invalid client credential.');
-  return { credential: { principalId: credential.principalId, token: credential.token }, registration };
+  requireValue(credential.bindingId === binding?.bindingId && (!binding || credential.principalId === binding.principalId),
+    'AUTHENTICATION_FAILED', 'The credential does not match this binding.');
+  return { credential: { principalId: credential.principalId, token: credential.token }, registration, binding };
 }
 
 // One bounded JSON-lines connection. The broker never exposes a TCP listener.
@@ -293,7 +311,7 @@ export class BridgeClient extends EventEmitter {
 }
 
 async function connectExisting(role, lifecycleEvents = false) {
-  const { credential, registration } = await readCredentials();
+  const { credential, registration, binding } = await readCredentials();
   const socket = net.createConnection(endpoint);
   try {
     await new Promise((resolve, reject) => {
@@ -310,6 +328,9 @@ async function connectExisting(role, lifecycleEvents = false) {
       ...credential, role, lifecycleEvents, permissionProfile: process.env.CODEX_PERMISSION_PROFILE ?? null,
     }, 2000);
     requireValue(client.hello.access.principalId === credential.principalId && client.hello.runtimeId === instance, 'STALE_INSTANCE', 'Unexpected bridge runtime.');
+    requireValue(!binding || client.hello.access.role !== 'control' &&
+      client.hello.access.role === (role ?? binding.policy.role) && client.hello.access.displayName === binding.policy.displayName,
+    'FORBIDDEN', 'Unexpected managed identity.');
     return client;
   } catch (error) {
     socket.destroy();
@@ -349,6 +370,7 @@ async function startBroker(role, lifecycleEvents) {
 
 export async function runRelay() {
   checkPermissionProfile();
+  requireValue(!managed, 'FORBIDDEN', 'Managed bindings are local only.');
   const { serveRelay } = await import('./ssh.js');
   return serveRelay(process.stdin, process.stdout, connectExisting);
 }
@@ -356,6 +378,7 @@ export async function runRelay() {
 export async function connectBridge({ role, autoStart = false, lifecycleEvents = false } = {}) {
   checkPermissionProfile();
   if (process.env.VTB_SSH_HOST !== undefined) {
+    requireValue(!managed, 'FORBIDDEN', 'Managed bindings are local only.');
     const { connectSsh } = await import('./ssh.js');
     return connectSsh(role, lifecycleEvents);
   }

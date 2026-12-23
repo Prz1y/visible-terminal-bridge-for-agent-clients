@@ -3,6 +3,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { BridgeError, requireValue } from './errors.js';
 import { connectBridge, discoverBridge, resolveSession } from './ipc.js';
 import { compactResult } from './compact.js';
+import { createCrlfEncoder } from './crlf-export.js';
 import { autoTakeover } from './viewer-input.js';
 
 // CLI and stdio MCP each use one short-lived connection. A screen event is
@@ -47,16 +48,27 @@ export async function invoke(method, params, options = {}) {
 
 // Keep a single authenticated, instance-pinned connection while draining
 // output to a local file. Never stitch a gap into a successful export.
-export async function saveOutput(session, path, after = 0, follow = false) {
+export async function saveOutput(session, path, after = 0, follow = false, lineEndings) {
+  requireValue(lineEndings === undefined || lineEndings === 'crlf',
+    'INVALID_ARGUMENTS', 'Use --line-endings crlf or omit it for unchanged PTY output.');
+  const encode = lineEndings === 'crlf' ? createCrlfEncoder() : undefined;
   const client = await connectBridge();
   let file, end;
+  let writtenBytes = 0;
   const start = after;
   try {
     requireValue(client.hello.capabilities.includes('output'), 'CAPABILITY_UNAVAILABLE', 'Output capture is unavailable.');
     for (;;) {
       const page = await client.request('output', { session, after, limit: 262144 });
-      requireValue(!page.gap && page.start === after, 'OUTPUT_GAP',
-        'Output missing at byte ' + after + '. First available byte is ' + page.first + '.');
+      if (page.gap || page.start !== after) {
+        // Terminate the valid prefix without inspecting bytes beyond the gap.
+        if (encode && file) {
+          const tail = encode(Buffer.alloc(0), true);
+          if (tail.length) await file.writeFile(tail);
+        }
+        throw new BridgeError('OUTPUT_GAP',
+          'Output missing at byte ' + after + '. First available byte is ' + page.first + '.');
+      }
       const data = Buffer.from(page.text);
       requireValue(page.session === session && page.next === after + data.length && page.next <= page.end &&
         (page.next === page.end || data.length > 0), 'STATE_UNKNOWN', 'Inconsistent output cursor.');
@@ -64,13 +76,18 @@ export async function saveOutput(session, path, after = 0, follow = false) {
       // Without --follow, stop at the first page's end even on a busy PTY.
       if (follow || end === undefined) end = page.end;
       const next = Math.min(page.next, end);
-      if (next > after) await file.writeFile(data.subarray(0, next - after));
+      const done = next === end && (!follow || page.status === 'exited' || page.status === 'lost');
+      // Validate and clip in PTY bytes before converting the local copy.
+      const chunk = data.subarray(0, next - after);
+      const output = encode ? encode(chunk, done) : chunk;
+      if (output.length) await file.writeFile(output);
+      writtenBytes += output.length;
       after = next;
-      if (after < end) continue;
-      if (!follow || page.status === 'exited' || page.status === 'lost') {
-        return { session, path, start, next, bytes: next - start, status: page.status, exit: page.exit };
+      if (done) {
+        const receipt = { session, path, start, next, bytes: next - start, status: page.status, exit: page.exit };
+        return encode ? { ...receipt, lineEndings, writtenBytes } : receipt;
       }
-      await delay(50);
+      if (after === end) await delay(50);
     }
   } finally {
     client.close();
