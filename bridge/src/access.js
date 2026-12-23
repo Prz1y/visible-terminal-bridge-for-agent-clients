@@ -29,6 +29,7 @@ export function visibleView(context, view) {
 
 const required = {
   subscribe: 'read', unsubscribe: 'read',
+  logs: null,
   ping: null, info: null, list: null,
   grant: 'manage', rotate: 'manage', revoke: 'manage', secret: 'secret', stop: 'stop',
   'secret-status': null, 'revoke-secret': 'secret', 'human-private': 'private-input',
@@ -47,6 +48,7 @@ export function authorize(context, method, params, findView) {
   if (permission !== null && !allowed(context, permission)) deny();
   if (method === 'secret-status' && !allowed(context, 'read') && !allowed(context, 'secret-use') && !allowed(context, 'secret')) deny();
   if (params.session && !visibleSession(context, params.session)) deny();
+  if (method === 'logs' && !allowed(context, params.recording ? 'recording' : 'audit')) deny();
   if (method === 'snapshot' && params.history && !allowed(context, 'history')) deny();
   if (method === 'create' && Object.keys(params.envRefs || {}).length && !allowed(context, 'secret-use')) deny();
   if (method === 'attach' && params.viewId && context.access.principalId !== operatorId) deny();
@@ -83,6 +85,8 @@ export function grant(params) {
   const { permissions, role } = params;
   requireValue(permissions.every(p => rolePermissions[role].includes(p)), 'FORBIDDEN', 'Invalid role permissions.');
   const has = p => permissions.includes(p);
+  requireValue((!has('audit') || has('read')) && (!has('recording') || has('audit') && has('history')),
+    'INVALID_PARAMS', 'Audit requires read. Recording also requires audit and history.');
   requireValue((!has('history') && !has('attach') && !has('input') && !has('open') || has('read')) &&
     (!has('resize') && !has('human-input') || has('attach')) && (!has('secret-use') || has('create')) &&
     (!has('private-input') || has('human-input')) &&

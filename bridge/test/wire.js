@@ -50,9 +50,9 @@ export async function connect(endpoint) {
   return { socket, events, request, receive, call, denied };
 }
 
-export async function isolated(test) {
+export async function isolated(test, settings = {}) {
   const runtime = await fs.mkdtemp(path.join(os.tmpdir(), 'vtb-wire-'));
-  const env = { ...process.env, VTB_RUNTIME_DIR: runtime };
+  const env = { ...process.env, VTB_AUDIT: '0', VTB_RECORDING: '0', ...settings, VTB_RUNTIME_DIR: runtime };
   delete env.VTB_CREDENTIAL_FILE;
   delete env.VTB_BROKER_INSTANCE_ID;
   const sockets = [];
@@ -85,7 +85,10 @@ export async function isolated(test) {
       for (const { id } of await cli('list')) await cli('close', id);
       await cli('stop');
     }
-    for (let i = 0; i < 100 && (await fs.readdir(runtime)).some(name => name !== 'broker.log'); ++i) await delay(50);
+    const journal = /^audit-[a-f0-9-]{36}-[0-9]+\.jsonl$/;
+    const transient = name => name !== 'broker.log' && !journal.test(name);
+    for (let i = 0; i < 100 && (await fs.readdir(runtime)).some(transient); ++i) await delay(50);
+    for (const name of await fs.readdir(runtime)) if (journal.test(name)) await fs.unlink(file(name));
     assert.deepEqual(await fs.readdir(runtime), ['broker.log']);
     await fs.rm(file('broker.log'), { force: true, maxRetries: 5 });
     await fs.rmdir(runtime);

@@ -16,7 +16,12 @@ const strings = z.array(string);
 const runtimeId = string.regex(/^[a-f0-9]{24}$/);
 const instance = { runtimeId, brokerInstanceId: uuid };
 const timestamp = z.iso.datetime();
+const auditStatus = object({
+  metadata: flag, recording: flag, pending: count, dropped: count, evicted: count,
+  error: z.literal('AUDIT_WRITE_FAILED').nullable(),
+});
 const health = object({
+  audit: auditStatus,
   status: z.literal('ready'), pid: z.int().positive(), startedAt: timestamp,
   launch: z.enum(['auto', 'foreground']), lostBrokerInstanceId: uuid.nullable(),
   limits: object({ activeSessions: count, retainedSessions: count, activeViews: count, retainedViews: count }),
@@ -27,9 +32,9 @@ const role = z.enum([...delegatedRole.options, 'control']);
 const ids = z.union([z.literal('*'), z.array(uuid)]);
 const scope = { sessions: ids, views: ids };
 export const rolePermissions = {
-  observer: ['read', 'history', 'attach'],
+  observer: ['read', 'history', 'attach', 'audit', 'recording'],
   human: ['read', 'history', 'attach', 'human-input', 'private-input', 'resize'],
-  agent: ['read', 'history', 'create', 'secret-use', 'lease', 'input', 'open', 'focus',
+  agent: ['read', 'history', 'audit', 'recording', 'create', 'secret-use', 'lease', 'input', 'open', 'focus',
     'close-view', 'close-others', 'close', 'forget'],
 };
 rolePermissions.control = [...new Set([...Object.values(rolePermissions).flat(), 'manage', 'secret', 'stop'])];
@@ -106,6 +111,29 @@ const richSnapshot = z.union([
   screen.extend({ ...delta, changes: z.array(change.extend({ cells: row })) }),
 ]);
 const frame = screen.extend({ rows: strings, grid });
+const transition = z.enum(['created', 'closing', 'close-failed', 'exited', 'lost', 'forgotten', 'attached', 'detached', 'view-failed']);
+const recordedScreen = object({ ...display, size });
+const auditBase = object({
+  version: z.literal(1), ...instance, sessionId: uuid, sequence: requestId, previous: requestId.nullable(),
+  at: timestamp, generation: count,
+});
+const actor = { principalId: uuid.nullable(), viewId: uuid.nullable() };
+const reason = string.regex(/^[A-Z0-9_]+$/).nullable();
+export const auditEntry = z.discriminatedUnion('event', [
+  auditBase.extend({ event: z.literal('connection'), action: z.enum(['connected', 'disconnected']), principalId: uuid, connectionId: uuid }),
+  auditBase.extend({ event: z.literal('lifecycle'), action: transition, ...actor, reason, exit: sessionInfo.shape.exit }),
+  auditBase.extend({ event: z.literal('control'), ...actor, owner: control.shape.owner,
+    disconnected: flag, expiresAt: timestamp.nullable() }),
+  auditBase.extend({ event: z.literal('privacy'), action: z.enum(['pause', 'resume']), ...actor }),
+  auditBase.extend({ event: z.literal('decision'), ...actor, operationId: uuid.nullable(), reason,
+    action: z.enum(['acquire', 'renew', 'release', 'expire', 'revoke', 'takeover', 'grant', 'disconnect',
+      'input', 'human-input', 'close', 'private', 'secret-use']),
+    outcome: z.enum(['accepted', 'rejected', 'cancelled', 'queued', 'sent', 'submitted', 'unknown', 'duplicate']) }),
+  auditBase.extend({ event: z.literal('screen'), screen: z.union([
+    recordedScreen.extend({ incremental: z.literal(false), lines: strings, grid }),
+    recordedScreen.extend({ ...delta, changes: z.array(change.extend({ cells: row })) }),
+  ]) }),
+]);
 const ttlMs = z.int().min(1000).max(3600000).optional();
 const receipt = object({ submitted: z.literal(true), session: uuid, revision: count, operationId: uuid.optional() });
 const operation = target.extend({ operationId: uuid });
@@ -134,7 +162,7 @@ export const event = z.discriminatedUnion('event', [
     snapshot: richSnapshot.optional() }),
   eventBase.extend({ event: z.literal('detach') }),
   eventBase.extend({ event: z.literal('lifecycle'), viewId: uuid.nullable(), at: timestamp,
-    transition: z.enum(['created', 'closing', 'close-failed', 'exited', 'lost', 'forgotten', 'attached', 'detached', 'view-failed']) }),
+    transition }),
 ]);
 
 // The broker, first-party clients and JSON Schema export use this same table.
@@ -166,6 +194,8 @@ export const contract = {
   snapshot: method(target.extend({ since: count.optional(), history: count.max(1000).optional(), structured: flag.optional() }), snapshot),
   subscribe: method(target.extend({ since: count.optional() }), object({ subscriptionId: uuid, snapshot: richSnapshot })),
   unsubscribe: method(object({ subscriptionId: uuid }), object({ unsubscribed: z.literal(true) })),
+  logs: method(target.extend({ after: count.optional(), limit: z.int().min(1).max(100).optional(), recording: flag.optional() }),
+    object({ status: auditStatus, entries: z.array(auditEntry), next: count, more: flag, gap: flag })),
   wait: method(target.extend({ text: label, timeoutMs, afterRevision: count.optional() }),
     object({ matched: flag, reason: z.enum(['matched', 'timeout', 'exited', 'lost']), snapshot: full })),
   acquire: method(target.extend({ agent: label, ttlMs }), object({ session: uuid, lease: uuid, control })),

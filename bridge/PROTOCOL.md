@@ -86,6 +86,7 @@ session scope. A view grant never widens the session scope.
 | grant, rotate, revoke | Operator `manage`. Issue or replace a private credential file, or remove authorization. Return public metadata only. |
 | snapshot, wait | `read` on the session. Text, [structured grid](SCREEN.md), cached delta or literal wait. Nonzero history also needs `history` and forces a full screen. Wait defaults to 10 s, up to 300 s. |
 | subscribe, unsubscribe | `read` on the session. Return an initial structured snapshot, then ordered [screen and control events](SCREEN.md) until cancellation, disconnect or forget. |
+| logs | `audit` on the session, plus `recording` for a content timeline. [Journal status, pagination, gaps and offline export](AUDIT.md). |
 | create | `create`. Each env reference additionally requires `secret-use` and matching recipient, variable and any bound creation UUID. |
 | secret, revoke-secret | Operator `secret`. Register through a trusted input channel, or invalidate a pending reference. |
 | secret-status | `read`, `secret-use` or `secret`. Status only, restricted to the recipient and local control role. |
@@ -102,7 +103,8 @@ session scope. A view grant never widens the session scope.
 | forget, stop | `forget` on an exited or lost session. `stop` is operator-only and requires an idle broker. |
 
 See [local authorization](ACCESS.md) for grant ceilings, credential lifecycle and OS boundaries.
-No method reads diagnostic logs or recordings. Future persistence belongs to M08.
+The journal is separate from private diagnostic logs. Inspect `health.audit`
+for enabled streams, pending writes, eviction, loss and storage errors.
 
 ## Error handling
 

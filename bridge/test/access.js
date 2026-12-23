@@ -119,7 +119,7 @@ await isolated(async ({ file, env, cli, info, registration, peer, hello }) => {
     ['revoke', { principalId: a.principalId }], ['rotate', { principalId: a.principalId }],
     ['grant', { displayName, role: 'agent', permissions: [], sessions: '*', views: '*' }], ['stop', {}],
   ]) await reader.denied('FORBIDDEN', method, params);
-  await reader.denied('UNKNOWN_METHOD', 'logs');
+  await reader.denied('FORBIDDEN', 'logs', { session });
   await left.denied('FORBIDDEN', 'acquire', { session: second.id, agent: displayName });
   assert.equal((await admin.call('snapshot', { session })).control.generation, owner.generation);
   console.log('PASS scoped inventory, screen/history, read-only denials and principal-bound lease');

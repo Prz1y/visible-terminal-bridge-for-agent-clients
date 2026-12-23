@@ -71,14 +71,16 @@ the PTY ends its views. Closing one viewer has no such effect.
 
 | Role | Available permissions |
 | --- | --- |
-| observer | read, history, attach |
+| observer | read, history, attach, audit, recording |
 | human | read, history, attach, human-input, private-input, resize |
-| agent | read, history, create, secret-use, lease, input, open, focus, close-view, close-others, close, forget |
+| agent | read, history, create, secret-use, lease, input, open, focus, close-view, close-others, close, forget, audit, recording |
 | control | All of the above plus manage, secret and stop. Local operator only. |
 
 - All authenticated clients get scoped inventory and discovery. `history`,
   `attach`, `input` and `open` require `read`. Diagnostic logs stay private
-  to the local operator. There is no broker API for logs or persistent playback.
+  to the local operator. The separate [audit journal](AUDIT.md) requires
+  `audit` and `read` for metadata. Screen exports additionally require
+  `history` and `recording`. All streams are disabled by default.
 - `attach` permits passive viewing. `human-input` and `resize` each require
   `attach`. Only the first eligible viewer can resize the shared PTY.
   `private-input` requires `human-input`. Grant it only to an operator who

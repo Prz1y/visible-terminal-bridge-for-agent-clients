@@ -3,13 +3,14 @@ import path from 'node:path';
 import { BridgeError, requireValue } from './errors.js';
 import { TerminalSession, validateSize } from './session.js';
 import { subscribe, unsubscribe } from './subscriptions.js';
+import { Audit } from './audit.js';
 import { unknownOperation } from './input.js';
 import { registerSecret, childEnvironment, revokeRecipient, revokeSecret, secretStatus } from './secrets.js';
 import {
   findView, openView, focusView, closeView, listViews, endViews, attachViewer, detachViewer, viewerReady, resizeViewer,
 } from './views.js';
 import {
-  JsonPeer, secureEndpoint, bridgeInfo, checkPermissionProfile, endpoint, prepareRuntimeDirectory,
+  JsonPeer, secureEndpoint, bridgeInfo, checkPermissionProfile, endpoint, prepareRuntimeDirectory, runtimeDirectory,
 } from './ipc.js';
 import { claimRuntime, identity, publishRegistration, releaseRuntime } from './ownership.js';
 import { capabilities, maxPending, negotiate, protocol, requestId, validateRequest } from './protocol.js';
@@ -19,6 +20,7 @@ import {
 
 let ready = false;
 let claimed = false;
+let audit;
 const health = {
   status: 'ready', pid: process.pid, startedAt: new Date().toISOString(),
   launch: process.argv[2] === '--auto' ? 'auto' : 'foreground',
@@ -38,7 +40,8 @@ function limit(key, fallback) {
   return value;
 }
 
-function lifecycle(session, transition, view) {
+function lifecycle(session, transition, view, principalId) {
+  audit.lifecycle(session, transition, view, principalId);
   for (const context of watchers) {
     if (view ? visibleView(context, view) : visibleSession(context, session.id)) {
       context.notify({ session, viewId: view?.viewId ?? null }, 'lifecycle', { transition, at: new Date().toISOString() });
@@ -46,12 +49,12 @@ function lifecycle(session, transition, view) {
   }
 }
 
-function forget(session) {
+function forget(session, principalId) {
   requireValue(!active(session), 'SESSION_ACTIVE', 'Active sessions cannot be forgotten.');
   endViews(session, { forget: true });
   retained.delete(session);
   sessions.delete(session.id);
-  lifecycle(session, 'forgotten');
+  lifecycle(session, 'forgotten', null, principalId);
   forgetScope(session.id);
   session.dispose();
 }
@@ -93,7 +96,9 @@ async function newSession(context, params) {
   sessions.set(session.id, session);
   if (context.access.sessions !== '*') context.access.sessions.push(session.id);
   session.on('state', (transition, view) => lifecycle(session, transition, view));
-  lifecycle(session, 'created');
+  audit.watch(session);
+  lifecycle(session, 'created', null, context.access.principalId);
+  audit.connected(context, session);
   if (envRecipient) session.decision('secret-use', principalId, 'accepted', null, null, params.operationId);
   session.once('end', () => {
     lifecycle(session, session.status);
@@ -113,6 +118,7 @@ function attachedViewer(context, viewId) {
 async function dispatch(context, method, params, brokerInstanceId) {
   if (stopping) throw new BridgeError('BROKER_STOPPING', 'The local bridge is stopping.');
   authorize(context, method, params, findView);
+  if (params.session && method !== 'logs') audit.connected(context, sessions.get(params.session));
   const { principalId } = context.access;
   const visible = session => visibleSession(context, session.id);
   const revalidate = session => {
@@ -149,6 +155,9 @@ async function dispatch(context, method, params, brokerInstanceId) {
       return secretStatus(params.ref, principalId, context.access.role === 'control');
     case 'revoke-secret':
       return revokeSecret(params.ref);
+    case 'logs':
+      if (params.recording) sessions.get(params.session)?.requireDisclosure(context);
+      return audit.query(params, context.access);
     case 'subscribe':
       return subscribe(context, sessionFor(params.session), params.since);
     case 'unsubscribe':
@@ -236,7 +245,7 @@ async function dispatch(context, method, params, brokerInstanceId) {
     }
     case 'forget': {
       const session = sessionFor(params.session);
-      forget(session);
+      forget(session, principalId);
       return { session: session.id, forgotten: true };
     }
     case 'stop':
@@ -332,6 +341,7 @@ async function shutdown() {
     await new Promise(resolve => server.close(resolve));
     await Promise.all([...sessions.values()].map(session => session.pending));
     for (const session of sessions.values()) session.dispose();
+    await audit.close();
     await releaseRuntime();
   } catch (error) {
     console.error('Runtime cleanup failed:', error.code || error.name);
@@ -349,6 +359,11 @@ try {
     activeViews: limit('VTB_MAX_VIEWS', 16), retainedViews: limit('VTB_RETAIN_VIEWS', 16),
   };
   await prepareRuntimeDirectory();
+  audit = new Audit(runtimeDirectory, identity, {
+    metadata: process.env.VTB_AUDIT === '1', recording: process.env.VTB_RECORDING === '1',
+    segmentBytes: limit('VTB_AUDIT_BYTES', 4194304), keep: limit('VTB_AUDIT_FILES', 4),
+  });
+  health.audit = audit.status;
   const bind = async () => {
     await new Promise((resolve, reject) => {
       server.once('error', reject);
