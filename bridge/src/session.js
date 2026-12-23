@@ -1,12 +1,14 @@
 import { EventEmitter } from 'node:events';
 import { randomUUID } from 'node:crypto';
 import { startPty } from './pty.js';
+import { SessionInput } from './input.js';
 import xterm from '@xterm/headless';
 import { BridgeError, requireValue } from './errors.js';
 
 const { Terminal } = xterm;
 const MAX_PENDING_OUTPUT = 1024 * 1024;
 const SNAPSHOT_LIMIT = 8;
+const defaultLeaseMs = 300000;
 
 function validateObservation(options) {
   requireValue(options && typeof options === 'object' && !Array.isArray(options) &&
@@ -103,8 +105,17 @@ export class TerminalSession extends EventEmitter {
     this.createdAt = new Date().toISOString();
     this.exitedAt = null;
     this.lostAt = null;
-    this.control = { owner: 'available', agent: null, principalId: null, generation: 0 };
+    this.control = { owner: 'available', agent: null, principalId: null, generation: 0,
+      expiresAt: null, viewId: null, disconnected: false };
     this.lease = null;
+    this.input = new SessionInput(this);
+    this.on('state', (transition, view) => {
+      if (view && ['detached', 'view-failed'].includes(transition) && this.control.viewId === view.viewId) {
+        const { principalId, viewId } = this.control;
+        this.setControl('human', { principalId, viewId, disconnected: true });
+        this.decision('disconnect', principalId, 'accepted', 'DISCONNECTED', viewId);
+      }
+    });
     this.revision = 0;
     this.terminal = new Terminal({ cols, rows, scrollback: 1000, allowProposedApi: true });
     this.pending = Promise.resolve();
@@ -113,7 +124,9 @@ export class TerminalSession extends EventEmitter {
     this.frameTimer = null;
     this.snapshots = new Map();
     this.terminal.onData(data => {
-      if (this.status === 'running') this.pty.write(data).catch(() => {});
+      if (this.status === 'running') this.input.serialize(() => {
+        if (this.status === 'running') return this.pty.write(data);
+      }).catch(() => {});
     });
   }
 
@@ -125,7 +138,8 @@ export class TerminalSession extends EventEmitter {
       else this.lostAt = new Date().toISOString();
       if (this.status !== 'closing') this.emit('state', 'closing');
       this.status = 'closing';
-      this.setControl('available');
+      this.revoke(this.control.principalId, exit ? 'SESSION_EXITED' : 'SESSION_LOST');
+      if (this.control.owner !== 'available') this.setControl('available');
       this.pending.then(() => {
         this.pty = null;
         this.exit = exit;
@@ -160,6 +174,7 @@ export class TerminalSession extends EventEmitter {
   }
 
   info() {
+    this.expire();
     return {
       id: this.id, name: this.name, pid: this.pid, program: this.program,
       createdAt: this.createdAt, exitedAt: this.exitedAt, lostAt: this.lostAt,
@@ -175,14 +190,44 @@ export class TerminalSession extends EventEmitter {
     requireValue(this.status === 'running', 'SESSION_EXITED', 'The terminal session is no longer running.');
   }
 
-  setControl(owner, agent = null, principalId = null) {
-    this.control = { owner, agent, principalId, generation: this.control.generation + 1 };
+  decision(action, principalId, outcome, reason = null, viewId = null, operationId = null,
+    generation = this.control.generation) {
+    this.emit('decision', { at: new Date().toISOString(), sessionId: this.id, action, principalId,
+      viewId, generation, operationId, reason, outcome });
+  }
+
+  setControl(owner, { agent = null, principalId = null, viewId = null, disconnected = false, ttlMs } = {}) {
+    clearTimeout(this.leaseTimer);
+    this.control = { owner, agent, principalId, viewId, disconnected, expiresAt: null,
+      generation: this.control.generation + 1 };
     this.lease = owner === 'agent' ? randomUUID() : null;
+    if (this.lease) this.setDeadline(ttlMs);
     this.emit('control', { ...this.control });
   }
 
-  acquire(agent, principalId) {
+  setDeadline(ttlMs = defaultLeaseMs) {
+    clearTimeout(this.leaseTimer);
+    this.deadline = Date.now() + ttlMs;
+    this.control.expiresAt = new Date(this.deadline).toISOString();
+    this.leaseTimer = setTimeout(() => this.expire(), ttlMs).unref();
+  }
+
+  expire() {
+    if (!this.lease || Date.now() < this.deadline) return;
+    const { principalId } = this.control;
+    this.setControl('available');
+    this.decision('expire', principalId, 'accepted', 'EXPIRED');
+  }
+
+  revoke(principalId, reason) {
+    if (this.control.owner !== 'agent' || this.control.principalId !== principalId) return;
+    this.setControl('available');
+    this.decision('revoke', principalId, 'accepted', reason);
+  }
+
+  acquire(agent, principalId, ttlMs) {
     this.ensureRunning();
+    this.expire();
     requireValue(typeof agent === 'string' && agent.trim().length > 0,
       'INVALID_AGENT', 'An agent name is required.');
     if (this.control.owner === 'human') {
@@ -191,72 +236,118 @@ export class TerminalSession extends EventEmitter {
     if (this.control.owner === 'agent' && (this.control.principalId !== principalId || this.control.agent !== agent)) {
       throw new BridgeError('AGENT_CONTROL', 'Another agent holds the input lease.');
     }
-    if (this.control.owner === 'available') this.setControl('agent', agent, principalId);
+    if (this.control.owner === 'available') this.setControl('agent', { agent, principalId, ttlMs });
+    this.decision('acquire', principalId, 'accepted');
     return { session: this.id, lease: this.lease, control: { ...this.control } };
   }
 
-  checkLease(lease, principalId) {
+  checkLease(lease, principalId, generation) {
     this.ensureRunning();
-    requireValue(this.control.owner === 'agent' && typeof lease === 'string' && lease === this.lease,
-      'LEASE_REVOKED', 'The agent input lease is no longer valid. Read the session state before continuing.');
+    this.expire();
+    requireValue(this.control.owner === 'agent' && typeof lease === 'string' && lease === this.lease &&
+      (generation === undefined || generation === this.control.generation),
+    'LEASE_REVOKED', 'The agent input lease is no longer valid. Read the session state before continuing.');
     requireValue(this.control.principalId === principalId, 'AGENT_CONTROL', 'Another principal owns this lease.');
+  }
+
+  renew({ lease, generation, ttlMs }, principalId) {
+    this.checkLease(lease, principalId, generation);
+    this.setDeadline(ttlMs);
+    this.emit('control', { ...this.control });
+    this.decision('renew', principalId, 'accepted');
+    return { ...this.control };
   }
 
   release(lease, principalId) {
     this.checkLease(lease, principalId);
     this.setControl('available');
+    this.decision('release', principalId, 'accepted');
     return { ...this.control };
   }
 
-  takeover(principalId) {
+  takeover(principalId, viewId, explicit = true) {
     this.ensureRunning();
-    if (this.control.owner !== 'human' || this.control.principalId !== principalId) {
-      this.setControl('human', null, principalId);
+    this.expire();
+    const { owner, viewId: writer, principalId: previous } = this.control;
+    if (owner === 'human' && writer === viewId && previous === principalId && !this.control.disconnected) {
+      return { ...this.control };
     }
+    requireValue(explicit || owner !== 'human', 'HUMAN_CONTROL', 'Another human view holds control. Use explicit takeover.');
+    this.setControl('human', { principalId, viewId });
+    if (owner === 'agent') this.decision('revoke', previous, 'accepted', 'HUMAN_CONTROL');
+    this.decision('takeover', principalId, 'accepted', null, viewId);
     return { ...this.control };
   }
 
-  grant() {
+  checkHuman(principalId, viewId, generation) {
     this.ensureRunning();
-    if (this.control.owner !== 'available') this.setControl('available');
-    return { ...this.control };
+    requireValue(this.control.owner === 'human' && this.control.principalId === principalId &&
+      this.control.viewId === viewId && !this.control.disconnected && this.control.generation === generation,
+    'HUMAN_CONTROL', 'Only the current human view may write or hand off.');
   }
 
-  humanInput(data, principalId) {
-    this.ensureRunning();
+  grant(principalId, viewId, validate) {
+    const { generation } = this.control;
+    this.checkHuman(principalId, viewId, generation);
+    // Preserve the input order of a final chunk followed by Ctrl+] g.
+    return this.input.serialize(() => {
+      validate();
+      this.checkHuman(principalId, viewId, generation);
+      this.handoff = true;
+      this.setControl('available');
+      this.decision('grant', principalId, 'accepted', null, viewId);
+      return { ...this.control };
+    });
+  }
+
+  observed(principalId, control) {
+    if (control.owner === 'agent' && control.principalId === principalId &&
+        control.generation === this.control.generation) this.observedGeneration = control.generation;
+  }
+
+  humanInput(data, principalId, viewId, signal, validate) {
     requireValue(typeof data === 'string' && data.length > 0, 'INVALID_INPUT', 'Human input is empty.');
-    this.takeover(principalId);
-    return this.pty.write(data);
+    try {
+      this.takeover(principalId, viewId, false);
+    } catch (error) {
+      this.decision('human-input', principalId, 'rejected', error.code, viewId);
+      throw error;
+    }
+    return this.input.submit({}, principalId, viewId, generation => {
+      validate();
+      this.checkHuman(principalId, viewId, generation);
+    }, () => data, signal);
   }
 
-  async agentInput({ lease, text, line, keys, expectRevision, observe }, signal, principalId) {
-    this.checkLease(lease, principalId);
-    await this.pending;
-    requireValue(!signal.aborted, 'DISCONNECTED', 'The client disconnected before submission.');
-    this.checkLease(lease, principalId);
-    if (expectRevision !== undefined) {
-      requireValue(expectRevision === this.revision, 'SCREEN_CHANGED', 'The screen changed. Read it again before sending input.');
-    }
-
-    const actions = [text !== undefined, line !== undefined, keys !== undefined].filter(Boolean).length;
-    requireValue(actions === 1, 'INVALID_INPUT', 'Specify exactly one of text, line, or keys.');
-    let data;
-    if (line !== undefined) {
-      requireValue(typeof line === 'string' && !/[\r\n]/.test(line), 'INVALID_INPUT', 'Line input must be one command without a newline.');
-      data = `${line}\r`;
-    } else if (keys !== undefined) {
-      requireValue(Array.isArray(keys) && keys.length > 0, 'INVALID_INPUT', 'Specify one or more named keys.');
-      data = keys.map(key => keySequence(key, this.terminal.modes)).join('');
-    } else {
+  async agentInput(params, signal, principalId, validate) {
+    const { lease, text, line, keys, expectRevision, observe } = params;
+    const check = generation => {
+      validate();
+      this.checkLease(lease, principalId, params.generation ?? generation);
+      requireValue(!this.handoff || this.observedGeneration === this.control.generation,
+        'SCREEN_REQUIRED', 'Read the current screen after acquiring a human handoff before sending input.');
+      requireValue(expectRevision === undefined || expectRevision === this.revision,
+        'SCREEN_CHANGED', 'The screen changed. Read it again before sending input.');
+    };
+    const encode = () => {
+      const actions = [text !== undefined, line !== undefined, keys !== undefined].filter(Boolean).length;
+      requireValue(actions === 1, 'INVALID_INPUT', 'Specify exactly one of text, line, or keys.');
+      if (observe !== undefined) validateObservation(observe);
+      if (line !== undefined) {
+        requireValue(typeof line === 'string' && !/[\r\n]/.test(line), 'INVALID_INPUT', 'Line input must be one command without a newline.');
+        return line + '\r';
+      }
+      if (keys !== undefined) {
+        requireValue(Array.isArray(keys) && keys.length > 0, 'INVALID_INPUT', 'Specify one or more named keys.');
+        return keys.map(key => keySequence(key, this.terminal.modes)).join('');
+      }
       requireValue(typeof text === 'string', 'INVALID_INPUT', 'Text input must be a string.');
-      data = text;
-    }
-    if (observe !== undefined) validateObservation(observe);
-    const beforeRevision = this.revision;
-    await this.pty.write(data);
-    const receipt = { submitted: true, session: this.id, revision: beforeRevision };
+      return text;
+    };
+    const receipt = await this.input.submit(params, principalId, null, check, encode, signal);
     if (observe === undefined) return receipt;
     // From here on the operation is read-only, even if ownership changes.
+    const beforeRevision = receipt.revision;
     const result = await this.observeScreen(observe, beforeRevision, signal);
     return { ...receipt, beforeRevision, ...result };
   }
@@ -421,6 +512,7 @@ export class TerminalSession extends EventEmitter {
   }
 
   dispose() {
+    clearTimeout(this.leaseTimer);
     clearTimeout(this.frameTimer);
     this.terminal.dispose();
     this.removeAllListeners();

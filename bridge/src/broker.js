@@ -2,6 +2,7 @@ import net from 'node:net';
 import path from 'node:path';
 import { BridgeError, requireValue } from './errors.js';
 import { TerminalSession, validateSize } from './session.js';
+import { unknownOperation } from './input.js';
 import { registerSecret, childEnvironment } from './secrets.js';
 import {
   findView, openView, focusView, closeView, listViews, endViews, attachViewer, detachViewer, viewerReady, resizeViewer,
@@ -105,17 +106,28 @@ function attachedViewer(context, viewId) {
   return context.viewer;
 }
 
-async function dispatch(context, method, params) {
+async function dispatch(context, method, params, brokerInstanceId) {
   if (stopping) throw new BridgeError('BROKER_STOPPING', 'The local bridge is stopping.');
   authorize(context, method, params, findView);
   const { principalId } = context.access;
   const visible = session => visibleSession(context, session.id);
+  const revalidate = session => {
+    requireValue(!context.abort.signal.aborted && !context.peer.socket.destroyed,
+      'DISCONNECTED', 'The client disconnected before submission.');
+    requireValue(identity.brokerInstanceId === brokerInstanceId, 'STALE_INSTANCE', 'The broker instance changed.');
+    authorize(context, method, params, findView);
+    const current = params.viewId ? attachedViewer(context, params.viewId).session : sessionFor(params.session);
+    requireValue(current === session, 'SESSION_NOT_FOUND', 'The original session is no longer available.');
+  };
   switch (method) {
     case 'grant':
       return grant(params);
     case 'rotate':
-    case 'revoke':
-      return invalidate(params.principalId, method === 'rotate');
+    case 'revoke': {
+      const result = invalidate(params.principalId, method === 'rotate');
+      for (const session of sessions.values()) session.revoke(params.principalId, method === 'rotate' ? 'ROTATED' : 'REVOKED');
+      return result;
+    }
     case 'ping':
       return { running: true, ...identity, health, pid: process.pid, sessions: [...sessions.values()].filter(visible).length };
     case 'info':
@@ -131,15 +143,26 @@ async function dispatch(context, method, params) {
     case 'create':
       return newSession(context, params);
     case 'snapshot':
-      return sessionFor(params.session).snapshot(params);
-    case 'wait':
-      return sessionFor(params.session).waitFor(params, context.abort.signal);
+    case 'wait': {
+      const session = sessionFor(params.session);
+      const result = method === 'snapshot' ? await session.snapshot(params) : await session.waitFor(params, context.abort.signal);
+      revalidate(session);
+      session.observed(principalId, (result.snapshot ?? result).control);
+      return result;
+    }
     case 'acquire':
-      return sessionFor(params.session).acquire(agentLabel(context, params.agent), principalId);
+      return sessionFor(params.session).acquire(agentLabel(context, params.agent), principalId, params.ttlMs);
+    case 'renew':
+      return sessionFor(params.session).renew(params, principalId);
     case 'release':
       return sessionFor(params.session).release(params.lease, principalId);
-    case 'input':
-      return sessionFor(params.session).agentInput(params, context.abort.signal, principalId);
+    case 'input': {
+      const session = sessionFor(params.session);
+      return session.agentInput(params, context.abort.signal, principalId, () => revalidate(session));
+    }
+    case 'operation-status':
+      return sessions.get(params.session)?.input.status(principalId, params.operationId) ??
+        unknownOperation(params.session, params.operationId);
     case 'open':
       return openView(context, sessionFor(params.session), params);
     case 'focus':
@@ -152,13 +175,15 @@ async function dispatch(context, method, params) {
       return viewerReady(attachedViewer(context, params.viewId));
     case 'human-input': {
       const { session } = attachedViewer(context, params.viewId);
-      await session.humanInput(params.text, principalId);
+      await session.humanInput(params.text, principalId, params.viewId, context.abort.signal, () => revalidate(session));
       return { control: session.info().control };
     }
     case 'human-takeover':
-      return attachedViewer(context, params.viewId).session.takeover(principalId);
-    case 'human-grant':
-      return attachedViewer(context, params.viewId).session.grant();
+      return attachedViewer(context, params.viewId).session.takeover(principalId, params.viewId);
+    case 'human-grant': {
+      const { session } = attachedViewer(context, params.viewId);
+      return session.grant(principalId, params.viewId, () => revalidate(session));
+    }
     case 'resize':
       return resizeViewer(attachedViewer(context, params.viewId), params);
     case 'detach':
@@ -172,6 +197,8 @@ async function dispatch(context, method, params) {
         session.checkLease(params.lease, principalId);
         requireValue(session.control.agent === agentLabel(context, params.agent), 'AGENT_CONTROL', 'Another agent owns this lease.');
       }
+      revalidate(session);
+      session.decision('close', principalId, 'accepted');
       const result = await session.close();
       if (!result.pending) endViews(session);
       return result;
@@ -238,7 +265,17 @@ const server = net.createServer(socket => {
         clearTimeout(handshake);
         result = { authenticated: true, protocol, capabilities, access, runtimeId, brokerInstanceId, pid: process.pid };
       } else {
-        result = await dispatch(context, message.method, params);
+        try {
+          result = await dispatch(context, message.method, params, brokerInstanceId);
+        } catch (error) {
+          const action = { acquire: 'acquire', renew: 'renew', release: 'release', close: 'close',
+            'human-takeover': 'takeover', 'human-grant': 'grant' }[message.method];
+          const session = params.viewId ? context.viewer?.session : sessions.get(params.session);
+          if (action && session && error instanceof BridgeError) {
+            session.decision(action, context.access.principalId, 'rejected', error.code, params.viewId);
+          }
+          throw error;
+        }
       }
       peer.send({ id: message.id, result });
       if (message.method === 'stop' && stopping) setImmediate(shutdown);

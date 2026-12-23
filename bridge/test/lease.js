@@ -1,0 +1,159 @@
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { once } from 'node:events';
+import test from 'node:test';
+import { BridgeError } from '../src/errors.js';
+import { TerminalSession } from '../src/session.js';
+import { contract } from '../src/protocol.js';
+
+function gate() {
+  let release;
+  const waiting = new Promise(resolve => { release = resolve; });
+  return { release, waiting };
+}
+
+function fixture(t) {
+  const principal = randomUUID(), person = randomUUID(), view = randomUUID();
+  const session = new TerminalSession({ program: 'test' });
+  const received = [], decisions = [];
+  session.on('decision', e => decisions.push(e));
+  session.pty = { write: async data => { received.push(data); } };
+  t.after(() => session.dispose());
+  const { lease, control } = session.acquire('agent', principal);
+  const action = { session: session.id, lease, generation: control.generation, text: 'synthetic-input' };
+  const agent = (data, signal, validate = () => {}) =>
+    session.agentInput({ ...action, ...data }, signal, principal, validate);
+  const human = (data, id = view) => session.humanInput(data, person, id, undefined, () => {});
+  return { session, principal, person, view, received, decisions, action, agent, human };
+}
+
+test('principal, generation, renewal, expiry, invalidation and session isolation', t => {
+  const { session, principal, action } = fixture(t);
+  const other = fixture(t);
+  assert.throws(() => session.acquire('agent', randomUUID()), { code: 'AGENT_CONTROL' });
+  assert.throws(() => session.renew(action, randomUUID()), { code: 'AGENT_CONTROL' });
+  assert.throws(() => session.renew({ ...action, generation: 0 }, principal), { code: 'LEASE_REVOKED' });
+  assert.equal(session.renew({ ...action, ttlMs: 1000 }, principal).generation, action.generation);
+  session.deadline = 0;
+  assert.throws(() => session.checkLease(action.lease, principal), { code: 'LEASE_REVOKED' });
+  const next = session.acquire('agent', principal);
+  assert.notEqual(next.lease, action.lease);
+  session.revoke(principal, 'ROTATED');
+  assert.equal(session.control.owner, 'available');
+  assert.equal(other.session.control.owner, 'agent');
+  assert.ok(!contract.renew.params.safeParse({ session: session.id, lease: action.lease }).success);
+});
+
+test('stalled output releases its writer on takeover, cancellation or expiry', async t => {
+  for (const change of ['takeover', 'disconnect', 'expire']) {
+    const { session, agent, human, received, principal } = fixture(t);
+    const blocked = gate();
+    session.pending = blocked.waiting;
+    const cancel = new AbortController();
+    const operationId = randomUUID();
+    const result = agent({ operationId }, cancel.signal);
+    await Promise.resolve();
+    assert.equal(session.input.status(principal, operationId).state, 'queued');
+    if (change === 'takeover') await human('h');
+    else if (change === 'disconnect') cancel.abort();
+    else { session.deadline = 0; session.expire(); }
+    await assert.rejects(result, { code: change === 'disconnect' ? 'DISCONNECTED' : 'LEASE_REVOKED' });
+    blocked.release();
+    assert.deepEqual(received, change === 'takeover' ? ['h'] : []);
+    assert.equal(session.input.status(principal, operationId).state, change === 'disconnect' ? 'cancelled' : 'rejected');
+  }
+});
+
+test('check current authorization and screen immediately before submission', async t => {
+  const { session, agent, received } = fixture(t);
+  const blocked = gate();
+  session.pending = blocked.waiting;
+  let valid = true;
+  const revoked = agent({}, undefined, () => { if (!valid) throw new BridgeError('FORBIDDEN', 'Denied.'); });
+  const stale = agent({ expectRevision: 0 });
+  await Promise.resolve();
+  valid = false;
+  session.revision++;
+  blocked.release();
+  await assert.rejects(revoked, { code: 'FORBIDDEN' });
+  await assert.rejects(stale, { code: 'SCREEN_CHANGED' });
+  assert.deepEqual(received, []);
+});
+
+test('queued writes cannot overtake backend acknowledgement, old bytes are not replayed', async t => {
+  const { session, agent, human, principal, received, decisions, action } = fixture(t);
+  const ack = gate(), sent = gate();
+  session.pty.write = async data => { received.push(data); sent.release(); await ack.waiting; };
+  const operationId = randomUUID();
+  const request = { operationId };
+  const cancel = new AbortController();
+  const original = agent(request, cancel.signal);
+  const retry = agent(request);
+  await sent.waiting;
+  const queued = agent({ text: 'must-not-reach-pty' });
+  const humanWrite = human('human');
+  cancel.abort();
+  assert.deepEqual(received, [action.text]);
+  assert.equal(session.input.status(principal, operationId).state, 'sent');
+  assert.equal(session.input.status(randomUUID(), operationId).state, 'unknown');
+  ack.release();
+  assert.deepEqual(await original, await retry);
+  await assert.rejects(queued, { code: 'LEASE_REVOKED' });
+  await humanWrite;
+  assert.deepEqual(await agent(request), await original);
+  await assert.rejects(agent({ operationId, text: 'changed' }), { code: 'OPERATION_CONFLICT' });
+  assert.deepEqual(received, [action.text, 'human']);
+  const status = session.input.status(principal, operationId);
+  assert.ok(contract['operation-status'].result.safeParse(status).success);
+  assert.equal(status.state, 'submitted');
+  assert.equal(status.generation, action.generation);
+  assert.deepEqual(decisions.filter(e => e.operationId === operationId).map(e => e.outcome),
+    ['queued', 'duplicate', 'sent', 'submitted', 'duplicate', 'rejected']);
+  for (const value of [action.text, action.lease, 'must-not-reach-pty']) assert.ok(!JSON.stringify(decisions).includes(value));
+  session.input.records.get(principal + '/' + operationId).expires = 0;
+  assert.equal(session.input.status(principal, operationId).state, 'unknown');
+});
+
+test('uncertain backend receipt stays unknown on retry', async t => {
+  const { session, principal, agent, received } = fixture(t);
+  session.pty.write = async data => { received.push(data); throw Error('ack unavailable'); };
+  const operationId = randomUUID();
+  await assert.rejects(agent({ operationId }), { code: 'STATE_UNKNOWN' });
+  await assert.rejects(agent({ operationId }), { code: 'STATE_UNKNOWN' });
+  assert.equal(session.input.status(principal, operationId).state, 'unknown');
+  assert.equal(received.length, 1);
+});
+
+test('human view exclusion, disconnect recovery and partial-line handoff require a fresh read', async t => {
+  const { session, principal, person, view, human, agent, received } = fixture(t);
+  const second = randomUUID();
+  await human('partial');
+  assert.throws(() => human('another', second), { code: 'HUMAN_CONTROL' });
+  session.emit('state', 'detached', { viewId: view });
+  assert.ok(session.control.disconnected);
+  assert.throws(() => session.acquire('agent', principal), { code: 'HUMAN_CONTROL' });
+  session.takeover(person, second);
+  const typed = human(' line', second);
+  const grant = session.grant(person, second, () => {});
+  await Promise.all([typed, grant]);
+  const { lease, control } = session.acquire('agent', principal);
+  const input = { lease, generation: control.generation, text: '!' };
+  session.observed(person, control);
+  await assert.rejects(agent(input), { code: 'SCREEN_REQUIRED' });
+  assert.deepEqual(received, ['partial', ' line']);
+  session.observed(principal, (await session.snapshot()).control);
+  await agent(input);
+  assert.deepEqual(received, ['partial', ' line', '!']);
+});
+
+test('post-submit observation leaves the queue free and cannot write again', async t => {
+  const { session, agent, human, received } = fixture(t);
+  const submitted = once(session, 'decision');
+  const waiting = agent({ text: 'x', observe: { text: 'done' } });
+  await submitted;
+  await session.input.tail;
+  await human('y');
+  session.enqueueOutput('done');
+  assert.equal((await waiting).reason, 'matched');
+  assert.deepEqual(received, ['x', 'y']);
+});

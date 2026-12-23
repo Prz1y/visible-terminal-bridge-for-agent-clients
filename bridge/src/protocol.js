@@ -61,6 +61,7 @@ const info = object({
 });
 const control = object({
   owner: z.enum(['available', 'agent', 'human']), agent: string.nullable(), principalId: uuid.nullable(), generation: count,
+  expiresAt: timestamp.nullable(), viewId: uuid.nullable(), disconnected: flag,
 });
 const sessionInfo = object({
   id: uuid, name: label, pid: z.int().positive(), program: label, status: z.enum(['running', 'closing', 'exited', 'lost']),
@@ -85,7 +86,9 @@ const frame = sessionInfo.extend({
   revision: count, cursor, rows: strings,
   modes: object({ applicationCursorKeys: flag, applicationKeypad: flag, bracketedPaste: flag }),
 });
-const receipt = object({ submitted: z.literal(true), session: uuid, revision: count });
+const ttlMs = z.int().min(1000).max(3600000).optional();
+const receipt = object({ submitted: z.literal(true), session: uuid, revision: count, operationId: uuid.optional() });
+const operation = target.extend({ operationId: uuid });
 const observed = receipt.extend({
   beforeRevision: count, reason: z.enum(['matched', 'observed', 'quiet', 'session-exited', 'session-lost', 'timeout']), snapshot: full,
 });
@@ -93,7 +96,8 @@ const observation = z.union([
   object({ timeoutMs }), object({ text: label, timeoutMs }),
   object({ quietMs: z.int().positive(), timeoutMs }), object({ exit: z.literal(true), timeoutMs }),
 ]);
-const input = target.extend({ lease: uuid, expectRevision: count.optional(), observe: observation.optional() });
+const input = target.extend({ lease: uuid, generation: count.optional(), operationId: uuid.optional(),
+  expectRevision: count.optional(), observe: observation.optional() });
 export const inputFields = {
   ...input.shape, line: string.regex(/^[^\r\n]*$/).optional(), text: string.optional(), keys: z.array(label).min(1).optional(),
 };
@@ -133,9 +137,14 @@ export const contract = {
   snapshot: method(target.extend({ since: count.optional(), history: count.max(1000).optional() }), snapshot),
   wait: method(target.extend({ text: label, timeoutMs, afterRevision: count.optional() }),
     object({ matched: flag, reason: z.enum(['matched', 'timeout', 'exited', 'lost']), snapshot: full })),
-  acquire: method(target.extend({ agent: label }), object({ session: uuid, lease: uuid, control })),
+  acquire: method(target.extend({ agent: label, ttlMs }), object({ session: uuid, lease: uuid, control })),
+  renew: method(target.extend({ lease: uuid, generation: count, ttlMs }), control),
   release: method(target.extend({ lease: uuid }), control),
   input: method(action, z.union([receipt, observed])),
+  'operation-status': method(operation, operation.extend({
+    state: z.enum(['queued', 'sent', 'submitted', 'cancelled', 'rejected', 'unknown']),
+    reason: label.nullable(), revision: count.nullable(), generation: count.nullable(),
+  })),
   open: method(target.extend({ tabOf: uuid.optional(), requestId: label.max(128).optional() }), view),
   focus: method(viewTarget, object({ viewId: uuid, focused: flag, reason: label })),
   'close-view': method(viewTarget, view),

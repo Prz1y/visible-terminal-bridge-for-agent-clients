@@ -183,6 +183,8 @@ await isolated(async ({ file, env, cli, info, registration, peer, hello }) => {
   await adapter(envA, true, async call => {
     const { lease } = await call('acquire', { session });
     assert.ok(lease === cliOwner.lease);
+    await call('input', { session, lease, keys: ['left'] }, 'SCREEN_REQUIRED');
+    await call('snapshot', { session });
     const result = await call('input', { session, lease, keys: ['left'], observe: { text: 'BRIDGE_TUI_LEFT' } });
     assert.equal(result.reason, 'matched');
     assert.equal(result.snapshot.pid, first.pid);

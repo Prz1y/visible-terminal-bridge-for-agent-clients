@@ -50,8 +50,9 @@ line is discarded. Other transports must preserve object boundaries and order.
   through list before sending the exact ID. Forget and MCP close always require IDs.
 - `open.requestId` is a business operation key scoped to the session, surface
   kind and target window. It coalesces opening/attached views and defaults to
-  `default`. A transport ID never deduplicates input. No general operation ID,
-  durable receipt or command-completion claim exists here.
+  `default`. For agent input, generate a fresh UUID `operationId` per logical
+  action. See [input submission and retention](INPUT.md) for query semantics.
+  Transport request IDs do not deduplicate input.
 - Viewer events use `{event, runtimeId, brokerInstanceId, sessionId, viewId, sequence, ...}`.
   Sequence starts at 1 and increases per connection in send order. Correlate by
   view and session, including events during attach. `frame`, `control` and `exit`
@@ -86,8 +87,9 @@ session scope. A view grant never widens the session scope.
 | snapshot, wait | `read` on the session. Full screen, cached delta or literal wait. Nonzero history also needs `history` and forces a full screen. Wait defaults to 10 s, up to 300 s. |
 | create | `create`. Each env reference additionally requires `secret-use` and matching recipient. |
 | secret | Operator `secret`. Register via a trusted input channel for the operator or a specific authorized principal. |
-| acquire, release | `lease` on the session. Delegated labels come from the grant. Owner checks bind the authenticated principal, even with identical labels. |
-| input | `input` and current principal's lease. One of text, one line or named keys. Optional revision guard and one observation mode. Quiet must be shorter than timeout. |
+| acquire, renew, release | `lease` on the session. Delegated labels come from the grant. Renew requires the current lease and generation. Optional `ttlMs` applies on acquisition or renewal. |
+| input | `input` and current principal's lease. One of text, one line or named keys. Optional generation, operationId, revision guard and one observation mode. Quiet must be shorter than timeout. |
+| operation-status | `read` on the session. Query one input UUID for the authenticated principal. |
 | open | `open` permits launching an interactive local operator window. A tab also needs visibility of the host view and its session. Launch reuse respects view visibility. |
 | focus, close-view | `focus` or `close-view` on a visible view. Closing another principal's view additionally needs `close-others`. Check state and reason. Closing preserves the PTY. |
 | attach, view-ready, detach | `attach` on the session. Create a manual viewer, acknowledge rendering, release the connection's view. Omit viewerPid for an immediately ready manual view. Only the local operator can bind a pending desktop launch. |
@@ -110,7 +112,8 @@ Use machine codes. Messages are diagnostic and never an authorization signal.
 | UNSAFE_RUNTIME, INVALID_REGISTRATION, PRINCIPAL_NOT_FOUND | Failed private-path/IPC checks, bad discovery file or absent delegated identity. |
 | INVALID_REQUEST, UNKNOWN_METHOD, INVALID_PARAMS | Envelope, dispatch or schema failure. Domain checks may further return INVALID_WAIT, INVALID_ENV, INVALID_SECRET_REF, UNKNOWN_KEY and other specific diagnostics. |
 | SESSION_NOT_FOUND, VIEW_NOT_FOUND, NOT_ATTACHED, STALE_INSTANCE | Missing target, wrong binding or unverified instance. |
-| HUMAN_CONTROL, AGENT_CONTROL, LEASE_REVOKED, SCREEN_CHANGED | Conflicting owner, invalid lease or stale screen. Read current state. |
+| HUMAN_CONTROL, AGENT_CONTROL, LEASE_REVOKED, SCREEN_CHANGED, SCREEN_REQUIRED | Conflicting owner, invalid lease, stale screen or fresh read required after human handoff. |
+| OPERATION_CONFLICT, OPERATION_LIMIT | An input UUID changed meaning, or all receipt slots are still retained. No new input was sent. |
 | SESSION_EXITED, SESSION_ACTIVE, SESSIONS_RUNNING, CONFIRM_REQUIRED | Lifecycle or confirmation condition failed. |
 | SESSION_CLOSING, SESSION_LOST | Closure in progress or PTY owner lost without confirmed process exit. |
 | SESSION_LIMIT, VIEW_LIMIT | Inspect active sessions or the session's live views. No active resources are evicted. |

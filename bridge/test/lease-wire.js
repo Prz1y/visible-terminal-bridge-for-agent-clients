@@ -1,0 +1,97 @@
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { setTimeout as delay } from 'node:timers/promises';
+import { cwd, isolated } from './wire.js';
+
+// A raw PTY counter makes retries observable independently of broker receipts.
+const program = `
+  let count = 0;
+  process.stdin.setRawMode(true);
+  process.stdin.setEncoding('utf8');
+  process.stdin.on('data', data => {
+    for (const ch of data) {
+      if (/[A-Z]/.test(ch)) console.log('COUNT_' + (++count) + '_' + ch);
+    }
+  });
+  console.log('COUNTER_READY');
+`;
+await isolated(async ({ peer, hello, info }) => {
+  const login = async (role = 'agent') => {
+    const client = await peer();
+    const identity = await client.call('hello', { ...hello, role });
+    assert.equal(identity.brokerInstanceId, info.brokerInstanceId);
+    assert.equal(identity.pid, info.health.pid);
+    return client;
+  };
+  const first = await login(), second = await login();
+  const { id: session, pid } = await first.call('create', { program: process.execPath, args: ['-e', program], cwd });
+  console.log('broker', info.health.pid, info.brokerInstanceId, 'pty', pid);
+  const seen = async text => {
+    const { matched, snapshot } = await second.call('wait', { session, text, timeoutMs: 5000 });
+    assert.ok(matched, 'Missing ' + text);
+    assert.equal(snapshot.pid, pid);
+    return snapshot;
+  };
+  await seen('COUNTER_READY');
+  const owner = { session, agent: 'wire' };
+  const { lease, control } = await first.call('acquire', owner);
+  const generation = control.generation;
+  const operationId = randomUUID();
+  const request = { session, lease, generation, operationId, text: 'A' };
+  const receipts = await Promise.all([first.call('input', request), second.call('input', request)]);
+  assert.deepEqual(receipts[0], receipts[1]);
+  await seen('COUNT_1_A');
+  await first.denied('OPERATION_CONFLICT', 'input', { ...request, text: 'B' });
+  await first.denied('STALE_INSTANCE', 'input', { ...request, operationId: randomUUID() }, { brokerInstanceId: randomUUID() });
+  const dropped = { ...request, operationId: randomUUID(), text: 'B' };
+  first.socket.write(JSON.stringify({ id: 900, method: 'input', params: dropped }) + '\n');
+  await seen('COUNT_2_B');
+  first.socket.destroy(); // discard the unread receipt, then reconnect
+  const fresh = await login();
+  let status;
+  for (let i = 0; i < 100; ++i) {
+    status = await fresh.call('operation-status', { session, operationId: dropped.operationId });
+    if (status.state !== 'sent') break;
+    await delay(10);
+  }
+  assert.equal(status.state, 'submitted');
+  await fresh.call('input', dropped);
+  await fresh.call('input', { ...request, operationId: randomUUID(), text: 'C' });
+  await seen('COUNT_3_C');
+  console.log('PASS concurrent retry, lost reply, conflicting content and stale instance, exactly A B C');
+
+  const person = await login('human'), another = await login('human');
+  const view = async client => {
+    const { viewId } = await client.call('attach', { session, cols: 100, rows: 30 });
+    return { viewId };
+  };
+  const left = await view(person), right = await view(another);
+  assert.equal((await fresh.call('snapshot', { session })).control.generation, generation);
+  await person.call('human-input', { ...left, text: 'D' });
+  await another.denied('HUMAN_CONTROL', 'human-input', { ...right, text: 'X' });
+  await fresh.denied('LEASE_REVOKED', 'input', { session, lease, text: 'X' });
+  await person.call('detach', left);
+  assert.ok((await fresh.call('snapshot', { session })).control.disconnected);
+  await fresh.denied('HUMAN_CONTROL', 'acquire', owner);
+  await another.call('human-takeover', right);
+  await another.call('human-input', { ...right, text: 'E' });
+  await another.call('human-grant', right);
+  const next = await fresh.call('acquire', owner);
+  const updated = { session, lease: next.lease, generation: next.control.generation };
+  await fresh.denied('SCREEN_REQUIRED', 'input', { ...updated, text: 'X' });
+  const snapshot = await seen('COUNT_5_E');
+  await fresh.call('input', { ...updated, text: 'F', expectRevision: snapshot.revision });
+  await seen('COUNT_6_F');
+  process.kill(pid, 0);
+  console.log('PASS two real manual viewers, takeover, disconnect, explicit handoff and read before input');
+
+  await fresh.denied('LEASE_REVOKED', 'renew', { ...updated, generation });
+  const renewed = await fresh.call('renew', { ...updated, ttlMs: 1000 });
+  assert.equal(renewed.generation, updated.generation);
+  await delay(Math.max(0, Date.parse(renewed.expiresAt) - Date.now() + 1));
+  await fresh.denied('LEASE_REVOKED', 'input', { ...updated, text: 'X' });
+  const reacquired = await fresh.call('acquire', owner);
+  assert.notEqual(reacquired.lease, next.lease);
+  await fresh.call('release', { session, lease: reacquired.lease });
+  console.log('PASS actual expiry, stale generation, reacquire and release');
+});

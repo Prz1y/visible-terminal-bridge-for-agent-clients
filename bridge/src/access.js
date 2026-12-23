@@ -30,7 +30,8 @@ export function visibleView(context, view) {
 const required = {
   ping: null, info: null, list: null,
   grant: 'manage', rotate: 'manage', revoke: 'manage', secret: 'secret', stop: 'stop',
-  create: 'create', snapshot: 'read', wait: 'read', acquire: 'lease', release: 'lease',
+  create: 'create', snapshot: 'read', wait: 'read', acquire: 'lease', renew: 'lease', release: 'lease',
+  'operation-status': 'read',
   input: 'input', open: 'open', focus: 'focus', 'close-view': 'close-view',
   attach: 'attach', 'view-ready': 'attach', detach: 'attach', resize: 'resize',
   'human-input': 'human-input', 'human-grant': 'human-input', 'human-takeover': 'human-input',
