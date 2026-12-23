@@ -74,7 +74,9 @@ export async function isolated(test, settings = {}) {
   let started = false;
   const file = name => path.join(runtime, name);
   async function cli(...args) {
-    const { stdout } = await exec(process.execPath, [cliPath, ...args], { cwd, env, windowsHide: true, timeout: 20000 });
+    // Allow the initial PowerShell process to start before the ACL deadline.
+    const timeout = process.platform === 'win32' && args[0] === 'start' ? 50000 : 20000;
+    const { stdout } = await exec(process.execPath, [cliPath, ...args], { cwd, env, windowsHide: true, timeout });
     return JSON.parse(stdout);
   }
   try {

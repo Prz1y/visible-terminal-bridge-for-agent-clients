@@ -7,6 +7,12 @@ param(
     [string]$PipeName
 )
 $ErrorActionPreference = 'Stop'
+# Time Windows PowerShell initialization separately on a cold machine.
+# This marker only starts the check deadline. Success still requires exit 0.
+if ($Mode -eq 'Prepare') {
+    [Console]::Out.WriteLine('VTB_PREPARE')
+    [Console]::Out.Flush()
+}
 $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
 $user = $identity.User
 $sid = [Security.Principal.SecurityIdentifier]

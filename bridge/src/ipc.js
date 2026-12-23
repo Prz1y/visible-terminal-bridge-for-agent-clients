@@ -67,17 +67,32 @@ async function windowsSecurity(mode, credential) {
     '-PipeName', path.win32.basename(endpoint)];
   if (credential) args.push('-Credential', credential);
   if (mode === 'Check' && managed) args.push('-Binding', process.env.VTB_CREDENTIAL_FILE);
-  // Prepare is the first Windows PowerShell launch on a fresh host. Bound
-  // cold startup separately without extending routine connection checks.
-  const timeout = mode === 'Prepare' ? 10000 : 6000;
+  const preparing = mode === 'Prepare';
+  const controller = new AbortController();
+  const expire = () => controller.abort();
+  let phase = preparing ? 'PowerShell startup' : mode;
+  let timer = setTimeout(expire, preparing ? 30000 : 6000);
   try {
-    await exec(powershell, args, { windowsHide: true, timeout });
+    const command = exec(powershell, args, { windowsHide: true, signal: controller.signal });
+    // Reset the deadline once, at the first byte. Only the completed
+    // helper with a valid marker can authorize runtime preparation.
+    if (preparing) command.child.stdout?.once('data', () => {
+      if (controller.signal.aborted) return;
+      clearTimeout(timer);
+      phase = mode;
+      timer = setTimeout(expire, 6000);
+    });
+    const { stdout } = await command;
+    controller.signal.throwIfAborted();
+    if (preparing && stdout.trim() !== 'VTB_PREPARE') throw new Error('Missing preparation marker');
   } catch (error) {
-    if (error.killed && error.code !== 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') {
-      throw new BridgeError('UNSAFE_RUNTIME', `Windows ${mode} verification timed out after ${timeout} ms. Access denied.`);
+    if (controller.signal.aborted) {
+      throw new BridgeError('UNSAFE_RUNTIME', `Windows ${phase} timed out. Access denied.`);
     }
     if (error.code === 2) throw new BridgeError('BROKER_UNAVAILABLE', 'The local bridge is not running.');
     throw new BridgeError('UNSAFE_RUNTIME', `Windows ${mode} could not verify private runtime or named pipe access.`);
+  } finally {
+    clearTimeout(timer);
   }
 }
 

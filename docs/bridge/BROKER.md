@@ -45,10 +45,12 @@ service, elevation, sandbox change or job escape is involved.
 | `STALE_INSTANCE` | Discovery, selection or request guard disagrees with the endpoint. Recheck from an unpinned operator terminal. |
 | `UNSAFE_RUNTIME` or `INVALID_REGISTRATION` | Stop using this directory until ownership, file types, ACLs and the running instance are reconciled. Do not delete live files. |
 
-Windows reports the failed PowerShell verification stage. A timeout
-means the check could not finish. The broker allows up to 10 seconds
-for runtime preparation on a cold host and 6 seconds each for pipe
-sealing and client verification. Access remains blocked on failure.
+Windows reports the failed PowerShell verification stage. Runtime
+preparation allows up to 30 seconds for Windows PowerShell to start on
+a cold host. The script signals readiness before checking permissions.
+Preparation then has 6 seconds to finish, as do pipe sealing and client
+verification. The readiness signal grants no access. Any timeout or
+failed check blocks startup or the connection.
 
 ## Ownership and failure
 
