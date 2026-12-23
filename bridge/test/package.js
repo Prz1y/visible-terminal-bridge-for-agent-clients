@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { access, mkdtemp, readFile } from 'node:fs/promises';
+import { access, mkdtemp, readFile, realpath } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -25,7 +25,8 @@ const info = JSON.parse(await run(cli, 'info'));
 assert.equal(info.brokerRunning, false);
 assert.equal(info.runtimeDirectory, env.VTB_RUNTIME_DIR);
 assert.equal(info.version, pkg.version);
-assert.equal(info.cliPath, cli);
+// Node resolves the entry module through /var -> /private/var on macOS.
+assert.equal(await realpath(info.cliPath), await realpath(cli));
 assert.ok((await run(cli, '--help')).includes('renew'));
 await access(join(modules, '.bin', process.platform === 'win32' ? 'vt-bridge.cmd' : 'vt-bridge'));
 for (const name of ['examples/client.mjs', 'LICENSE', 'npm-shrinkwrap.json', 'README.md', 'README.zh-CN.md', 'PROTOCOL.md', 'RELEASE.md']) await access(join(installed, name));

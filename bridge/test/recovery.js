@@ -31,7 +31,7 @@ async function main() {
   });
   let report = '';
   broker.stdout.on('data', data => { report += data; });
-  let viewer, ended = false, kept, old, childEnv;
+  let viewer, ended = false, kept, old, childEnv, idle, unclaimed;
   try {
     await until(() => report.trimEnd().endsWith('}'));
     const initial = JSON.parse(report);
@@ -45,6 +45,8 @@ async function main() {
     ].join('');
     old = await cli('new', '--program', process.execPath, '--', '-e', code);
     assert.ok((await cli('wait', old.id, '--text', 'RUNNING_' + old.pid)).matched);
+    idle = await cli('new', '--program', process.execPath, '--', '-e', code);
+    assert.ok((await cli('wait', idle.id, '--text', 'RUNNING_' + idle.pid)).matched);
     const first = await cli('acquire', old.id, '--agent', 'previous');
     const write = exec(process.execPath, [cliPath, 'text', old.id, '--lease-stdin', '--text', 'A',
       '--until', 'SEEN_' + old.pid + '_1_A'], { cwd, env: original, windowsHide: true });
@@ -68,6 +70,11 @@ async function main() {
     assert.equal(kept.runtimeDirectory, join(root, 'recovery-' + old.id));
     console.log('PASS Windows PTY and process survived owner failure with a new private broker');
     childEnv = { ...isolatedEnvironment(kept.runtimeDirectory), VTB_BROKER_INSTANCE_ID: kept.brokerInstanceId };
+    unclaimed = await until(async () => (await cli('recover')).find(item => item.sourceSession === idle.id),
+      'the unclaimed sibling PTY');
+    assert.equal(unclaimed.pid, idle.pid);
+    assert.equal(unclaimed.runtimeDirectory, join(root, 'recovery-' + idle.id));
+    assert.notEqual(unclaimed.brokerInstanceId, kept.brokerInstanceId);
     const [entry] = await run(childEnv, 'list');
     assert.equal(entry.control.owner, 'human');
     assert.ok(entry.control.disconnected && entry.private);
@@ -85,8 +92,24 @@ async function main() {
     await until(() => stripVTControlCharacters(display).includes('SEEN_' + old.pid + '_2_B'), 'the original in-memory counter');
     await viewer.write('\x1dd');
     await until(() => ended);
-    assert.equal((await run(childEnv, 'list'))[0].pid, old.pid);
     console.log('PASS operator-only recovery of original PID and in-memory counter without replay');
+
+    // Cross both real deadlines. Only the acknowledged attachment cancels expiry.
+    const deadline = Math.max(Date.parse(kept.claimBy), Date.parse(unclaimed.claimBy));
+    assert.ok(Number.isFinite(deadline) && deadline <= Date.now() + Number(original.VTB_RECOVERY_MS));
+    assert.doesNotThrow(() => process.kill(idle.pid, 0));
+    await delay(Math.max(0, deadline - Date.now()));
+    await waitForExit(idle.pid);
+    await until(async () => !(await readdir(unclaimed.runtimeDirectory)).length, 'unclaimed broker shutdown');
+    await rmdir(unclaimed.runtimeDirectory);
+    const [remaining] = await run(childEnv, 'list');
+    assert.equal(remaining.pid, old.pid);
+    assert.equal(remaining.status, 'running');
+    console.log('PASS unclaimed PTY expired while the reclaimed PTY survived viewer detach');
+  } catch (error) {
+    // Preserve the failing assertion even if shutdown also reports leftover state.
+    console.error('Recovery fixture failed:', error.code ?? error.name, error.message);
+    throw error;
   } finally {
     if (viewer && !ended) await viewer.close().catch(() => {});
     if (childEnv) {
@@ -95,7 +118,9 @@ async function main() {
       await rmdir(kept.runtimeDirectory);
     }
     // Reclaim the dead original owner's registration via the stock operator path.
-    if (broker.exitCode === null && broker.signalCode === null && old) await cli('close', old.id);
+    if (broker.exitCode === null && broker.signalCode === null) {
+      for (const session of [old, idle]) if (session) await cli('close', session.id);
+    }
     const replacement = await cli('start');
     await cli('stop');
     await waitForExit(replacement.pid);
