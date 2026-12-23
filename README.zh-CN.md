@@ -1,6 +1,6 @@
 # Visible Terminal Bridge（VTB）
 
-> **本地开发版，测试暂缓。** [RC.3 之后的改动](docs/DEV-AFTER-RC3.zh-CN.md)涉及对话隔离、授权续签、可选的 Windows 会话恢复、窗口置前、日志导出和 macOS 启动。已发布的 RC.3 安装包未包含这些改动。
+> **开发分支。** [RC.3 之后的改动](docs/DEV-AFTER-RC3.zh-CN.md)涉及对话隔离、托管授权、可选的 Windows 会话恢复、窗口置前、日志导出和 macOS 启动。已发布的 RC.3 安装包未包含这些改动。[查看 dev 的 CI 结果](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/actions/workflows/vtb.yml?query=branch%3Adev)。
 
 [English](README.md) · **简体中文** · [下载 RC.3](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/releases/tag/v0.3.0-rc.3) · [Codex 接入](docs/codex/README.zh-CN.md) · [Antigravity 接入](docs/antigravity/README.zh-CN.md) · [CLI 与 MCP](docs/bridge/README.zh-CN.md) · [文档中心](docs/README.zh-CN.md)
 

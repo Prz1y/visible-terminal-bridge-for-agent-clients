@@ -2,7 +2,7 @@
 
 [English](DEV-AFTER-RC3.md) · [文档中心](README.zh-CN.md)
 
-本页只描述本地 `dev` 的开发改动。运行测试按要求暂缓，现用 RC.3 未更新。
+本页介绍 `dev` 分支的开发改动。[GitHub Actions](../.github/workflows/vtb.yml) 在 Windows、Linux 和 macOS 上运行隔离测试。Windows Terminal 桌面置前效果需要单独实测。
 
 | 场景 | 开发版处理方式 | 使用边界 |
 | --- | --- | --- |
@@ -11,7 +11,7 @@
 | 重启后凭据失效 | 本地操作者用 `grant --managed` 注册持久授权。新 Broker 启动时按原策略重新签发凭据。 | 首次需要换用 [bindingFile](bridge/BINDINGS.md)。固定绑定旧实例的客户端仍会拒绝切换。此功能不负责开机启动。 |
 | 窗口没有到前台 | 核对窗口、进程和原标签，等待窗口还原并确认选中，再请求置前。 | Windows 拒绝置前时可以在任务栏闪烁提醒。查看 [focused 和 reason](bridge/VIEWER.md#windows-focus)，不要把开窗当成置前。 |
 | 高速刷屏中多出回车 | 导出文本副本时，可使用 `output UUID --save NEW_FILE --follow --line-endings crlf`。 | [默认导出](bridge/OUTPUT.md#export-a-crlf-text-copy)保持 PTY 接收的字节。源程序有意输出的双回车也会被转换。原始证据应保留源端日志。 |
-| macOS 启动失败 | 对实际加载的 node-pty 1.1.0 预编译辅助文件检查版本、权限、归属和内容，仅为符合条件的文件补充所有者执行位。 | [适用条件与上游记录](bridge/PTY.md#macos-launch-helper)。尚未在 macOS 验证。 |
+| macOS 启动失败 | 对实际加载的 node-pty 1.1.0 预编译辅助文件检查版本、权限、归属和内容，仅为符合条件的文件补充所有者执行位。 | [适用条件与上游记录](bridge/PTY.md#macos-launch-helper)。 |
 
 ## 恢复时最重要的三点
 
@@ -19,4 +19,4 @@
 2. 接回后是新的私有运行目录和会话 UUID，旧凭据、租约、屏幕缓存和操作回执不会沿用。程序里可能还有未提交的文字，不要直接回车。先核对状态，按需安全重绘。
 3. 只有确认程序已清空敏感画面和历史，才能用 Ctrl+] 再按 P 申请恢复共享。明确交还控制权前，Agent 不会自动接手。
 
-恢复测试时使用全新的隔离运行目录。新增的 `test:bindings` 和 `test:recovery` 会模拟专属测试 Broker 异常退出。不要在日常会话上制造故障。
+CI 在三个平台运行 `test:bindings`，在 Windows 上额外运行 `test:recovery`。两组用例都会模拟专属测试 Broker 异常退出。自行测试时使用全新的隔离运行目录，避免影响日常会话。

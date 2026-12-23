@@ -1,6 +1,6 @@
 # Visible Terminal Bridge (VTB)
 
-> **Local dev build, validation deferred.** [Changes after RC.3](docs/DEV-AFTER-RC3.md) cover conversation isolation, authorized renewal, optional Windows recovery, viewer focus, export and macOS startup. The RC.3 download does not include these changes.
+> **Development branch.** [Changes after RC.3](docs/DEV-AFTER-RC3.md) cover conversation isolation, managed grants, optional Windows recovery, viewer focus, export and macOS startup. The RC.3 download does not include these changes. [Check CI for dev](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/actions/workflows/vtb.yml?query=branch%3Adev).
 
 **English** · [简体中文](README.zh-CN.md) · [Download RC.3](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/releases/tag/v0.3.0-rc.3) · [Codex](docs/codex/README.md) · [Antigravity](docs/antigravity/README.md) · [CLI and MCP](docs/bridge/README.md) · [Documentation](docs/README.md)
 
