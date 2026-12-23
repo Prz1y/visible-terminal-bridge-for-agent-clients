@@ -61,8 +61,9 @@ await isolated(async ({ info, registration, peer, hello, env, file }) => {
   const b = await create(options);
   assert.notEqual(a.pid, b.pid);
   for (const { id, pid } of [a, b]) {
-    process.kill(pid, 0);
+    // Show the fixture's own error if it exits before the READY marker.
     assert.equal((await wait(id, 'READY ' + pid + ' 90x25')).buffer, 'alternate');
+    process.kill(pid, 0);
   }
   const { viewId } = await call('attach', { session: a.id, cols: 90, rows: 25 });
   await call('resize', { viewId, cols: 112, rows: 32 });

@@ -3,7 +3,8 @@ import { realpathSync } from 'node:fs';
 
 const output = process.stdout;
 assert.ok(process.stdin.isTTY && output.isTTY);
-assert.equal(realpathSync('.'), realpathSync(process.env.VTB_RUNTIME_DIR));
+// The Windows temp root and the working directory may use short and long aliases.
+assert.equal(realpathSync.native('.'), realpathSync.native(process.env.VTB_RUNTIME_DIR));
 assert.deepEqual(process.argv.slice(2), ['two words', '', 'last']);
 assert.ok(process.env.VTB_TEST_INPUT === 'synthetic');
 process.stdin.setRawMode(true);

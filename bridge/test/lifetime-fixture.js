@@ -4,7 +4,7 @@ import path from 'node:path';
 
 const label = process.argv[2];
 assert.ok(['first', 'second', 'crash'].includes(label));
-assert.equal(realpathSync('.'), realpathSync(path.join(process.env.VTB_RUNTIME_DIR, label)));
+assert.equal(realpathSync.native('.'), realpathSync.native(path.join(process.env.VTB_RUNTIME_DIR, label)));
 assert.ok(process.env.VTB_FIXTURE_LABEL === label);
 console.log('READY', label, process.pid);
 const timer = setInterval(() => {
