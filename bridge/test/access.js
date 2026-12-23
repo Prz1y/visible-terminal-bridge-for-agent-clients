@@ -268,7 +268,8 @@ await isolated(async ({ file, env, cli, info, registration, peer, hello }) => {
   console.log('PASS documented wire example, client deadline and unknown outcome after forced disconnect');
 
   if (process.platform === 'win32') {
-    const ps = path.join(env.SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+    // Windows process.env is case-insensitive. A copied environment may only have SYSTEMROOT.
+    const ps = path.join(process.env.SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
     const command = async script => exec(ps, ['-NoProfile', '-NonInteractive', '-Command', script],
       { env: envRead, windowsHide: true });
     try {
