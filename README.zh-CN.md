@@ -4,7 +4,7 @@
 
 让人类和多个 Agent 客户端（如 Codex、Google Antigravity 以及其他支持 CLI / MCP 的客户端）共享同一个真实、可见的终端会话，支持持久 SSH 连接、实时围观、人工随时接管和无损交接。
 
-> **当前版本说明**：本文依据当前源码（`bridge` 包版本 `0.2.0-dev.0`）、CLI 帮助、文档与实测结果编写。Windows 11 后端已完成验证；Unix 后端代码路径已具备，但仍需单独进行端到端实测验证。
+> **候选版本 `0.3.0-rc.1`** 使用协议 2。Windows 11 是本机验收环境。Linux 与 macOS 按独立平台验收。跨版本升级前请先查看 [Broker 生命周期与升级](bridge/BROKER.md)。
 
 - [Agent 调用与交接](bridge/CLIENTS.md) · [SSH 转发](bridge/REMOTE.md) · [安装与兼容性验收](bridge/RELEASE.md)
 
@@ -117,13 +117,13 @@ node src/cli.js list --status active
 $lease = (node src/cli.js acquire demo --agent agent-a | ConvertFrom-Json).lease
 
 # 5) 执行命令并等待屏幕上出现唯一标记（用字符串拼接避免误匹配命令回显）
-node src/cli.js line demo --lease $lease --text "Get-Location; Write-Output ('DEMO_'+'DONE')" --until DEMO_DONE
+$lease | node src/cli.js line demo --lease-stdin --text "Get-Location; Write-Output ('DEMO_'+'DONE')" --until DEMO_DONE
 
 # 6) 只读查看屏幕、输入未回车的编辑文本、发送按键、最后释放租约
 node src/cli.js read demo
-node src/cli.js text demo --lease $lease --text 'Get-Loc'
-node src/cli.js key demo --lease $lease tab enter
-node src/cli.js release demo --lease $lease
+$lease | node src/cli.js text demo --lease-stdin --text 'Get-Loc'
+$lease | node src/cli.js key demo --lease-stdin tab enter
+$lease | node src/cli.js release demo --lease-stdin
 ```
 
 现在可以在可见窗口里试着交互：
@@ -448,7 +448,7 @@ node src/cli.js new --name console --program wsl.exe --env-ref "IPMITOOL_PASSWOR
 
 | 平台 / 组件 | 状态 | 说明 |
 | --- | --- | --- |
-| **Windows 11（`bridge/`）** | **已验证** | `npm test` 实测全部 12 组用例通过（覆盖离线/在线发现、只读默认值、独占租约、真实 `attach` 人类优先与让权、底部状态栏/前缀提示/缩放、全屏 TUI 与按键、观察模式与超时、一次性环境变量引用与日志/argv 防泄漏、官方 SDK stdio MCP、受限 Codex 配置拒绝、授权关闭/幂等重试/过滤/忘记、独立 CMD 会话与非零退出观察、分离保留 PTY 与停止清理）。Windows 11 桌面测试 `npm run test:windows`（含真实 Windows Terminal 双窗口、标签页、聚焦、断开重开、`LAUNCH_FAILED` 重试和前台 broker）也已在隔离运行目录通过验证。 |
+| **Windows 11（`bridge/`）** | 本机验收 | `npm test` 覆盖实际 PTY、CLI、MCP 和交接。`npm run test:windows` 增加真实窗口、标签页、聚焦结果和跨视图存活检查。其余原生平台请按[验收矩阵](bridge/RELEASE.md)分别记录。 |
 | **Windows Codex Desktop（`codex/scripts/terminal.py`）** | **仅限 Windows** | 针对 Codex Desktop 托管的 `powershell.exe` / `pwsh.exe` / `cmd.exe` 设计，使用 Windows 公开控制台 API。 |
 | **Unix（Linux / macOS）** | **待端到端验证** | 底层 `node-pty`、Unix domain socket 权限校验及代码路径已实现，但仍需要独立的实机端到端验收；`open`、`focus` 和 `--wsl` 目前仅限 Windows。 |
 
@@ -462,7 +462,7 @@ npm run test:windows  # 额外拉起真实 Windows Terminal 窗口与标签页�
 
 ### 7.2 当前功能限制
 
-- **渲染与交互范围**：人工视图渲染实时文本、颜色（默认 / 256 色 / RGB）、常见文本样式（粗体、斜体、下划线、反显等）和光标，并同步 `applicationCursorKeys`、`applicationKeypad`、`bracketedPaste` 三种输入模式。暂不支持**鼠标交互**、**图像/图形协议**、**人工视图回滚浏览滚动历史**（滚动历史目前仅供 Agent 通过 `--history` / `history` 查询，上限 1000 行）以及**完整终端录像**。
+- **渲染与交互范围**　支持文本、样式、光标、结构化网格、只读观察、历史浏览和受支持的 TUI 鼠标模式。图像协议不在当前能力内。审计和录制需要授权并单独开启，详见[客户端使用说明](bridge/CLIENTS.md)。
 - **Windows 路径限制**：`wt.exe` 会把分号 `;` 解析为命令分隔符；若 `node.exe`、`cli.js` 或 `VTB_RUNTIME_DIR` 路径中包含 `;`，`open` 会返回 `UNSUPPORTED_PATH`。
 - **平台限定能力**：自动开窗/标签页（`open` / `terminal_attach`）、`focus` 和 `--wsl` 仅在 Windows 可用；非 Windows 下 `info.capabilities` 会报告 `viewerHost: null`、`focus: false`、`wsl: false`，仍可使用手动 `attach`。
 - **操作系统前台限制**：`focus` 在 Windows 上可能返回 `foreground-denied` 或 `tab-selection-unsupported`，这是预期内的显式负结果，桥接不会模拟按键强行绕过。

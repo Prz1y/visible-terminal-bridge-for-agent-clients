@@ -1,6 +1,6 @@
 {
   "name": "visible-terminal-bridge",
-  "version": "0.2.0-dev.0",
+  "version": "0.3.0-rc.1",
   "license": "Apache-2.0",
   "private": true,
   "description": "Local shared PTY sessions for humans and agent clients",
@@ -24,6 +24,9 @@
     "test:viewer": "node test/viewer.js",
     "test:relay": "node test/relay.js",
     "test:adapters": "node test/adapters.js",
+    "test:reference": "node test/reference.js",
+    "test:package": "node test/package.js",
+    "package": "node scripts/package.js",
     "test:windows": "node test/smoke.js --windows"
   },
   "engines": {

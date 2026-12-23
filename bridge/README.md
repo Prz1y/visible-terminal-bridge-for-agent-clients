@@ -70,11 +70,11 @@ Use the JSON responses to locate the session and obtain an input lease. Use a di
 
 ```powershell
 $lease = (node src/cli.js acquire demo --agent agent-a | ConvertFrom-Json).lease
-node src/cli.js line demo --lease $lease --text "Get-Location; Write-Output ('DEMO_'+'DONE')" --until DEMO_DONE
+$lease | node src/cli.js line demo --lease-stdin --text "Get-Location; Write-Output ('DEMO_'+'DONE')" --until DEMO_DONE
 node src/cli.js read demo
-node src/cli.js text demo --lease $lease --text 'Get-Loc'
-node src/cli.js key demo --lease $lease tab enter
-node src/cli.js release demo --lease $lease
+$lease | node src/cli.js text demo --lease-stdin --text 'Get-Loc'
+$lease | node src/cli.js key demo --lease-stdin tab enter
+$lease | node src/cli.js release demo --lease-stdin
 ```
 
 Other operations:
@@ -158,6 +158,6 @@ For Google Antigravity, see the [Antigravity integration](../antigravity/README.
 
 ## Current capabilities and compatibility
 
-The native viewer renders the structured text screen, colors and cursor. It supports bounded history, host selection, SGR cell mouse events and bracketed paste. Image and graphics protocols are unsupported. Use command-specific evidence for completion and check session exit separately.
+The native viewer renders the structured text screen, colors and cursor. It supports bounded history, host selection, SGR cell mouse events and bracketed paste. Image and graphics protocols are unsupported. Use command-specific evidence for completion and check session exit separately. See [native viewer controls](VIEWER.md), [opt-in audit and recording](AUDIT.md), and [installation and acceptance](RELEASE.md).
 
 Run `npm run test:protocol` and `npm run test:access` for the independent wire and authorization suites. Run `npm test` for the CLI, real PTYs and manual viewers, status bars, leases, observations, synthetic environment delivery, filtering, closure and official SDK stdio MCP tests. `npm run test:windows` also opens actual Windows Terminal windows and a tab, checks focus, detach, reopening, failure handling and the foreground broker. Keep the desktop free during that test. Typing or scrolling in a test viewer can take control. Tests create private temporary runtimes and use no remote hardware.

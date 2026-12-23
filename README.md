@@ -4,7 +4,7 @@
 
 Share a single real, user-visible terminal session between a human operator and multiple agent clients (such as Codex, Google Antigravity, and other CLI / MCP clients), with persistent SSH sessions, live viewing, instant manual takeover, and lossless handoff.
 
-> **Current status**: Based on the current source (`bridge` package version `0.2.0-dev.0`), CLI help, documentation, and verified test results. The Windows 11 backend is verified; the Unix code paths are implemented and still need separate end-to-end validation.
+> **Candidate `0.3.0-rc.1`** uses protocol 2. Windows 11 is the local acceptance platform. Linux and macOS require independent native validation. Check [the broker upgrade procedure](bridge/BROKER.md) before switching versions.
 
 - [Agent workflow](bridge/CLIENTS.md) · [SSH relay](bridge/REMOTE.md) · [Installation and conformance](bridge/RELEASE.md)
 
@@ -117,13 +117,13 @@ You now see the shared PTY screen and bottom status bar. Try operating from the 
 $lease = (node src/cli.js acquire demo --agent agent-a | ConvertFrom-Json).lease
 
 # 5) Run a command and wait for a unique marker (string concatenation avoids matching command echo)
-node src/cli.js line demo --lease $lease --text "Get-Location; Write-Output ('DEMO_'+'DONE')" --until DEMO_DONE
+$lease | node src/cli.js line demo --lease-stdin --text "Get-Location; Write-Output ('DEMO_'+'DONE')" --until DEMO_DONE
 
 # 6) Read the screen, type partial text, press keys, and release the lease
 node src/cli.js read demo
-node src/cli.js text demo --lease $lease --text 'Get-Loc'
-node src/cli.js key demo --lease $lease tab enter
-node src/cli.js release demo --lease $lease
+$lease | node src/cli.js text demo --lease-stdin --text 'Get-Loc'
+$lease | node src/cli.js key demo --lease-stdin tab enter
+$lease | node src/cli.js release demo --lease-stdin
 ```
 
 Try human interaction inside the visible window:
@@ -448,7 +448,7 @@ Run `node src/cli.js --help` at any time for the complete CLI usage summary.
 
 | Platform / Component | Status | Notes |
 | --- | --- | --- |
-| **Windows 11 (`bridge/`)** | **Verified** | All 12 test groups in `npm test` pass (offline/online discovery, read-only defaults, exclusive leases, real `attach` human priority & handoff, status bar/prefix/resize, full-screen TUI & keys, observation & timeout, one-use secret env & argv/log leak checks, official SDK stdio MCP, restricted Codex profile rejection, authorized close/idempotent retry/filters/forget, independent CMD session & nonzero exit observation, detach persistence & clean shutdown). `npm run test:windows` (real Windows Terminal multi-window, tab, focus, detach/reopen, `LAUNCH_FAILED` retry, and foreground broker) has also been verified in isolated runtimes on Windows 11. |
+| **Windows 11 (`bridge/`)** | Local acceptance | `npm test` covers the real PTY, CLI, MCP and human handoff. `npm run test:windows` adds native windows, tabs, focus outcomes and viewer survival. Record other platforms separately in the [acceptance matrix](bridge/RELEASE.md). |
 | **Windows Codex Desktop (`codex/scripts/terminal.py`)** | **Windows only** | Targets Codex Desktop-hosted `powershell.exe`, `pwsh.exe`, and `cmd.exe` via public Windows console APIs. |
 | **Unix (Linux / macOS)** | **Needs E2E validation** | Underlying `node-pty`, Unix domain socket permission checks, and code paths are implemented, but still require separate end-to-end verification. `open`, `focus`, and `--wsl` are currently Windows-only. |
 
@@ -462,7 +462,7 @@ npm run test:windows  # Also launches real Windows Terminal windows/tabs (keep d
 
 ### 7.2 Current Limitations
 
-- **Rendering and interaction scope**: The human viewer renders live text, colors (default / 256-color / RGB), standard text attributes (bold, italic, underline, inverse, etc.), and cursor position, mirroring `applicationCursorKeys`, `applicationKeypad`, and `bracketedPaste` input modes. **Mouse interactions**, **image/graphics protocols**, **human viewer scrollback navigation** (scrollback is currently agent-readable via `--history` / `history` up to 1000 lines), and **full terminal recording** are not implemented yet.
+- **Rendering and interaction** includes text, styles, cursor state, structured grids, read-only viewing, history and supported TUI mouse modes. Graphics protocols are outside this release. Audit and recording require explicit opt-in and authorization. See [the client guide](bridge/CLIENTS.md).
 - **Windows semicolon path limit**: `wt.exe` treats `;` as a command separator. If `node.exe`, `cli.js`, or `VTB_RUNTIME_DIR` contains `;`, `open` fails with `UNSUPPORTED_PATH`.
 - **Platform-specific features**: Managed windows/tabs (`open` / `terminal_attach`), `focus`, and `--wsl` are Windows-only. Non-Windows `info.capabilities` reports `viewerHost: null`, `focus: false`, and `wsl: false`; manual `attach` remains available.
 - **OS foreground restrictions**: `focus` on Windows may return `foreground-denied` or `tab-selection-unsupported` as explicit negative results; the bridge never synthesizes input to force focus.

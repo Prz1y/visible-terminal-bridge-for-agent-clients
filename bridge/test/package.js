@@ -1,0 +1,62 @@
+import assert from 'node:assert/strict';
+import { access, mkdtemp, readFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+import { setTimeout as delay } from 'node:timers/promises';
+import { cwd, exec, isolatedEnvironment } from './wire.js';
+
+const npm = process.env.npm_execpath;
+assert.ok(npm, 'Run with npm run test:package');
+const root = await mkdtemp(join(tmpdir(), 'vtb-package-'));
+const stage = join(root, 'artifacts');
+const prefix = join(root, 'install');
+const env = isolatedEnvironment(join(root, 'runtime'));
+const run = async (entry, ...args) => {
+  const { stdout } = await exec(process.execPath, [entry, ...args],
+    { cwd, env, windowsHide: true, timeout: 180000, maxBuffer: 4 * 1024 * 1024 });
+  return stdout.trim();
+};
+const pkg = JSON.parse(await run('scripts/package.js', stage));
+await run(npm, 'install', '--prefix', prefix, '--no-audit', '--no-fund', '--prefer-offline', pkg.path);
+const modules = join(prefix, 'node_modules');
+const installed = join(modules, 'visible-terminal-bridge');
+const cli = join(installed, 'src', 'cli.js');
+const info = JSON.parse(await run(cli, 'info'));
+assert.equal(info.brokerRunning, false);
+assert.equal(info.runtimeDirectory, env.VTB_RUNTIME_DIR);
+assert.equal(info.version, pkg.version);
+assert.equal(info.cliPath, cli);
+assert.ok((await run(cli, '--help')).includes('renew'));
+await access(join(modules, '.bin', process.platform === 'win32' ? 'vt-bridge.cmd' : 'vt-bridge'));
+for (const name of ['examples/client.mjs', 'LICENSE', 'npm-shrinkwrap.json', 'RELEASE.md']) await access(join(installed, name));
+const schema = JSON.parse(await readFile(join(installed, 'protocol.schema.json'), 'utf8'));
+assert.ok(schema.$defs['request.hello'] && schema.$defs['request.subscribe']);
+assert.deepEqual(JSON.parse(await run(join(installed, 'src', 'schema.js'))), schema);
+console.log('PASS clean prefix install, CLI, export and public sample', pkg.version, pkg.files, 'files');
+await assert.rejects(access(env.VTB_RUNTIME_DIR), { code: 'ENOENT' });
+const started = JSON.parse(await run(cli, 'start'));
+assert.equal(started.runtimeId, info.runtimeId);
+env.VTB_BROKER_INSTANCE_ID = started.brokerInstanceId;
+let session;
+try {
+  session = JSON.parse(await run(cli, 'new', '--program', process.execPath, '--', '-e',
+    "console.log('PACKAGE_READY');setTimeout(()=>{},60000)"));
+  const ready = JSON.parse(await run(cli, 'wait', session.id, '--text', 'PACKAGE_READY'));
+  assert.equal(ready.matched, true);
+  assert.equal(ready.snapshot.pid, session.pid);
+  await assert.rejects(run(cli, 'stop'), error => JSON.parse(error.stderr).error.code === 'SESSIONS_RUNNING');
+  console.log('PASS installed PTY, guarded instance and active upgrade refusal');
+} finally {
+  if (session) await run(cli, 'close', session.id);
+  await run(cli, 'stop');
+}
+for (let attempt = 0; attempt < 100; attempt++) {
+  try { process.kill(started.pid, 0); }
+  catch (error) { if (error.code === 'ESRCH') break; throw error; }
+  await delay(50);
+}
+assert.throws(() => process.kill(started.pid, 0), { code: 'ESRCH' });
+await run(npm, 'uninstall', '--prefix', prefix, '--no-audit', '--no-fund', 'visible-terminal-bridge');
+await assert.rejects(access(cli), { code: 'ENOENT' });
+await assert.rejects(access(join(env.VTB_RUNTIME_DIR, 'broker.json')), { code: 'ENOENT' });
+console.log('PASS uninstall scoped to disposable prefix; package preserved in', stage);
