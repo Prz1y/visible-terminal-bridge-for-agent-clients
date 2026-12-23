@@ -1,109 +1,85 @@
-# Antigravity Integration
+# Use VTB with Google Antigravity
 
-Portable client configuration and skill for connecting Google Antigravity (App, IDE, or CLI) to the shared [Visible Terminal Bridge](../bridge/README.md). Antigravity, Codex, other MCP/CLI clients, and a human-visible terminal share the same managed PTY through the local broker while preserving human-priority input ownership.
+**English** · [简体中文](README.zh-CN.md) · [Project home](../README.md) · [Bridge guide](../bridge/README.md)
 
-## Layout
+Antigravity starts a local MCP adapter over standard input and output. The adapter connects to the same broker as your window and any other authorized client. It needs its own credential. You can test it with an **existing PowerShell session** before allowing it to create more.
 
-- `mcp_config.example.json`: Portable stdio MCP server entry to merge into Antigravity's `mcp_config.json`.
-- `visible-terminal-bridge/SKILL.md`: Antigravity skill teaching session discovery, lease lifecycle, and human handoff.
-- `rules/visible-terminal-bridge.example.md`: Optional rule snippet if you want the bridge selected by default for authorized interactive SSH operations.
+## 1. Generate the MCP entry
 
-## Prerequisites
+Follow the [Windows demo](../README.md#try-it-on-windows-11) through the handoff. Leave the window open. In the original operator PowerShell at the repository root, use the existing `$cli`, `$session` and `$info`.
 
-1. Install bridge dependencies once in `../bridge` with Node.js 20+:
-
-   ```powershell
-   cd bridge
-   npm ci
-   node src/cli.js --help
-   ```
-
-2. Run Antigravity and the bridge under the same OS user account and default runtime directory so all clients connect to the same local broker. Do not set a separate `VTB_RUNTIME_DIR` unless you intentionally want an isolated broker.
-
-## 1. Register the local stdio MCP server
-
-Back up your existing global Antigravity MCP configuration (`~/.gemini/config/mcp_config.json`, or `%USERPROFILE%\.gemini\config\mcp_config.json` on Windows) and merge the `visible-terminal-bridge` entry from [mcp_config.example.json](mcp_config.example.json) into its existing `mcpServers` object. Preserve all existing servers and settings.
-
-Replace the placeholder path with the absolute path to your local `bridge/src/cli.js`:
-
-```json
-{
-  "mcpServers": {
-    "visible-terminal-bridge": {
-      "command": "C:\\Program Files\\nodejs\\node.exe",
-      "args": [
-        "C:\\path\\to\\visible-terminal-bridge-for-agent-clients\\bridge\\src\\cli.js",
-        "mcp",
-        "--compact",
-        "--allow-write",
-        "--agent",
-        "antigravity"
-      ]
-    }
+```powershell
+$clientName = 'antigravity'
+$grant = node $cli grant --role agent --name $clientName --session $session.id --allow read --allow lease --allow input | ConvertFrom-Json
+if ($LASTEXITCODE) { throw 'Grant failed' }
+$credential = Join-Path $info.runtimeDirectory "client-$($grant.principalId).json"
+$entry = @{
+  command = $info.nodePath
+  args = @($info.cliPath, 'mcp', '--compact', '--allow-write', '--agent', $clientName)
+  env = @{
+    VTB_RUNTIME_DIR = $info.runtimeDirectory
+    VTB_CREDENTIAL_FILE = $credential
+    VTB_BROKER_INSTANCE_ID = $info.brokerInstanceId
+    VTB_AUTO_TAKEOVER = '1'
   }
 }
+@{ mcpServers = @{ 'visible-terminal-bridge' = $entry } } | ConvertTo-Json -Depth 6
 ```
 
-Notes:
+This prints JSON with the actual Node and CLI paths, broker pin and credential **path**. The credential value stays in its private file. The grant permits reading, acquiring a lease and typing in the demo only. It cannot create or close sessions.
 
-- On Windows, using the full path to `node.exe` avoids `PATH` resolution issues in GUI-launched Antigravity processes. On macOS/Linux, use `node` or the full path to your Node.js binary.
-- Use a distinct `--agent` value (for example `antigravity`) so the attached terminal status bar identifies which client holds the lease.
-- Omit `--allow-write` for read-only discovery and observation. Enable it only for approved creation, input and lifecycle operations.
+For read-only access, edit the block **before running it**. Replace `--role agent` with `--role observer`, keep only `--allow read` and remove `'--allow-write',` from `args`. The [portable example](mcp_config.example.json) shows the command format. Keep the generated `env` settings for a delegated client.
 
-### Reload and inspect in Antigravity
+## 2. Add the server
 
-- **Antigravity App (2.x)**: Open **Plugins > Installed > MCP Servers** in the left sidebar (switch **Settings > General > Interface Layout** to **Software Engineering** if **MCP Servers** is hidden under Knowledge Work layout). Antigravity also loads newly added stdio entries automatically on the next conversation turn; if it does not appear, use the server action menu to restart or reopen the app.
-- **Antigravity CLI**: Run `/mcp` inside the prompt to reload and inspect server status.
-- **Tool discovery**: By default Antigravity lazy-loads MCP tool schemas on disk. Verify that the server exposes the expected tools:
+1. Back up `~/.gemini/config/mcp_config.json`. On Windows this is `%USERPROFILE%\.gemini\config\mcp_config.json`.
+2. If the file is new, paste the complete JSON. Otherwise copy **only** the `visible-terminal-bridge` entry into the existing `mcpServers` object. Keep the other servers intact.
+3. Reload the server in Antigravity's MCP settings or restart the app. In Antigravity CLI, use `/mcp` to inspect the server.
 
-| Tool | Role | Requires `--allow-write` |
-| --- | --- | --- |
-| `terminal_info` | Discover runtime, capabilities and Node/CLI paths | No |
-| `terminal_list` | List sessions, owners and views, optionally filtered by status | No |
-| `terminal_snapshot` | Read active screen, cursor, and revision | No |
-| `terminal_wait` | Wait for literal screen text without sending input | No |
-| `terminal_events` | Read the current grid or wait for one screen or control change | No |
-| `terminal_operation_status` | Look up an input operation UUID on its exact session | No |
-| `terminal_secret_status` | Check an authorized reference and its expiry | No |
-| `terminal_logs` | Page through authorized audit metadata | No |
-| `terminal_output` | Page through [captured output](../bridge/OUTPUT.md) on an exact session UUID. Check gaps. | No |
-| `terminal_replay` | Retrieve an authorized recording page for offline playback | No |
-| `terminal_create` | Start an authorized PTY, optionally with `envRefs` | Yes |
-| `terminal_attach` | Open a verified Windows Terminal view or tab | Yes |
-| `terminal_focus` | Request and check focus by view ID | Yes |
-| `terminal_close_view` | Detach one viewer while retaining the PTY | Yes |
-| `terminal_acquire` | Obtain an input lease when available | Yes |
-| `terminal_renew` | Renew the current lease for its control generation | Yes |
-| `terminal_input` | Submit `line`, `text`, or `keys` with optional `observe` | Yes |
-| `terminal_release` | Release the lease without stopping the PTY | Yes |
-| `terminal_close` | End an explicitly authorized PTY under its current lease | Yes |
-| `terminal_forget` | Discard a selected exited session after evidence collection | Yes |
+The adapter exposes **10 read tools** by default and **20 total** with `--allow-write`. A visible tool can still return `FORBIDDEN`. The broker enforces the actual grant. See the [tool list](../bridge/README.md#mcp-tool-reference).
 
-## 2. Install the skill
+## 3. Install the optional skill
 
-Copy the `visible-terminal-bridge` folder into your Antigravity skills directory, keeping the folder name:
+The [skill](visible-terminal-bridge/SKILL.md) explains how to check the target, acquire a lease, wait for output and hand control back. For a first global installation, run this from the **source checkout**.
 
-- **Global**: `~/.gemini/config/skills/visible-terminal-bridge/SKILL.md` (`%USERPROFILE%\.gemini\config\skills\visible-terminal-bridge\SKILL.md` on Windows)
-- **Project-scoped**: `<workspace>/.agents/skills/visible-terminal-bridge/SKILL.md`
+```powershell
+$dest = Join-Path $HOME '.gemini\config\skills\visible-terminal-bridge'
+if (Test-Path $dest) { throw 'Skill already exists. Review local settings before updating.' }
+New-Item -ItemType Directory -Path $dest -Force | Out-Null
+Copy-Item -Path .\antigravity\visible-terminal-bridge\* -Destination $dest -Recurse
+Test-Path (Join-Path $dest 'SKILL.md')
+```
 
-Antigravity discovers skills in these directories automatically via progressive disclosure.
+For a project-only installation, put the same folder under `<workspace>/.agents/skills/`. To prefer VTB for authorized SSH work, review the [optional rule](rules/visible-terminal-bridge.example.md) before placing it in `~/.gemini/config/rules/`.
 
-## 3. Optional default rule
+## 4. Verify the connection
 
-If you want Antigravity to prefer `visible-terminal-bridge` by default for authorized interactive SSH operations on test machines, copy [rules/visible-terminal-bridge.example.md](rules/visible-terminal-bridge.example.md) to `~/.gemini/config/rules/visible-terminal-bridge.md` (or append it to your project `AGENTS.md` / `GEMINI.md`).
+For read-only access, ask only for the session list and screen. With the writer grant, try the following check.
 
-## 4. Verify end-to-end
+> Call `terminal_info`, then call `terminal_list` with `status: active`. Show the version, broker instance, granted name and demo session ID. Read the demo screen. If it is available at an empty PowerShell prompt, acquire the lease, read the screen again, print `$PID`, verify the output, and release. Leave the session open.
 
-1. Call `terminal_info` from Antigravity. Check `runtimeId`, `brokerRunning` and `writeEnabled`. Use `terminal_list` with `{"status":"active"}` for normal selection.
-2. Create a disposable local smoke session with `terminal_create` (for example `name: "antigravity-smoke"`, `program: "powershell.exe"`, `args: ["-NoLogo", "-NoProfile"]` on Windows, or your local shell on Unix).
-3. Call `terminal_acquire` and submit a benign command with `terminal_input`. For PowerShell use `line` set to `Write-Output ('AGY_'+'READY')` and `observe` set to `{"text":"AGY_READY"}`. Confirm `reason=matched`, the output and the PID in `snapshot`.
-4. Call `terminal_attach` for the session. Verify `state=attached`, then `terminal_focus` by `viewId`. Confirm the status bar shows `AGENT antigravity` for the assigned client name. Typing a key in that view switches the bar to `YOU` and revokes its lease. Press `Ctrl+]` then `g` to grant control and acquire a fresh lease.
-5. Detach the viewer with `terminal_close_view` and verify the PTY PID and lease persist. Release the lease to leave the session running. To end an explicitly authorized disposable session, keep its valid lease and pass it to `terminal_close` with the exact session UUID and `confirm: true`. Verify `status=exited` before `terminal_forget`. Leave shared brokers running.
+Compare the response with the original PowerShell.
 
-Read the [shared client workflow](../bridge/CLIENTS.md) for lease renewal, operation status and bounded observations. The [SSH relay](../bridge/REMOTE.md) uses target-side paths in discovery.
+| Check | Expected result |
+| --- | --- |
+| `health.status` and `access.displayName` | `ready` and `antigravity` |
+| `brokerInstanceId` | Same as `$info.brokerInstanceId` |
+| Session UUID and printed PID | Same as `$session.id` and `$session.pid` |
+| `compact` and `writeEnabled` | Both true with the writer entry above |
 
-## CLI fallback and boundaries
+The bottom row shows `AGENT antigravity` while the lease is held. Type to take over, then use `Ctrl+] g` to hand off. To require `Ctrl+] t` during agent control, set `VTB_AUTO_TAKEOVER` to `"0"` in the environment opening the view. Reload the adapter and open a new view. An existing view keeps its original setting.
 
-Use `nodePath`, `cliPath` and `runtimeDirectory` from `terminal_info`. Without MCP, use `vt-bridge info` if installed or `node <checkout>/bridge/src/cli.js info`. Never enumerate process command lines. If the client reclaims jobs, start the broker in an approved persistent operator terminal with `start --foreground` and use the broker's `open` command. Manual `attach SESSION` remains available in an interactive terminal.
+## Troubleshooting
 
-Respect Antigravity's permissions and sandbox. Keep credentials out of MCP, arguments and shell history. See the [bridge guide](../bridge/README.md) for one-use environment references, observation limits and viewer failure states.
+- **No server or outdated tools** — Check JSON syntax, absolute paths and the loaded server version. Verify that `terminal_output` is listed in RC.3.
+- **Empty session list** — Check the instance and grant scope. A listed session can have a viewer that the agent lacks permission to inspect.
+- **Need to open windows or manage sessions** — Issue a new grant with the approved permissions. Creating, opening a view and closing a session are separate operations. [Grant rules](../bridge/ACCESS.md#grant-rules)
+- **Broker restarted** — Old grants and pins expire. Select a current session, generate a new entry and reload. If the host reclaims background processes, start the broker in a persistent operator terminal with `node $cli start --foreground`.
+
+To remove access, revoke the correct principal with `node $cli revoke $grant.principalId` in the operator console, then remove just this server entry. Revocation leaves the underlying shell running.
+
+## Acknowledgments
+
+Thank you to [@saog0721](https://github.com/saog0721) for providing GPT API credits for this project.
+
+Built with Codex. Designed for humans. Claude is not officially supported.
