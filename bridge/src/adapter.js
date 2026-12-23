@@ -17,7 +17,7 @@ async function nextScreen(client, { session, since, generation, timeoutMs = 1000
   let timer;
   try {
     const { subscriptionId, snapshot } = await client.request('subscribe', { session, since });
-    if (since === undefined || since !== snapshot.revision || snapshot.status !== 'running' ||
+    if (!snapshot.incremental || since !== snapshot.revision || snapshot.status !== 'running' ||
         (generation !== undefined && generation !== snapshot.control.generation)) {
       return { reason: 'current', snapshot };
     }

@@ -95,6 +95,8 @@ target. A broker restart needs fresh grants and a newly verified selection.
 `npm run test:relay` uses isolated stdio and a real broker. The optional
 `python test/ssh-loopback.py` uses OpenSSH, Python 3.10+, Paramiko and
 cryptography, two private runtimes, ephemeral keys and a temporary
-127.0.0.1 listener. It exercises the encrypted transport on one machine.
+127.0.0.1 listener. It exercises the encrypted transport on one machine,
+deliberately loses an input receipt, verifies the original operation and
+tests a local human taking control from the SSH agent and handing it back.
 Site acceptance on two hosts additionally requires approved SSH identities,
 source restrictions and a real remote broker.

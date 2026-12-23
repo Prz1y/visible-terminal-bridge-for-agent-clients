@@ -30,6 +30,51 @@ def cli(env, *args, error=None, stdin=None):
     return json.loads(proc.stdout)
 
 
+def handoff(remote, agent, session, old_lease):
+    """An operator on the broker host and an agent connecting over SSH."""
+    actor = cli(remote, "grant", "--role", "human", "--name", "operator", "--session", session,
+                "--allow", "read", "--allow", "attach", "--allow", "human-input")
+    credential = Path(remote["VTB_RUNTIME_DIR"]) / ("client-" + actor["principalId"] + ".json")
+    with subprocess.Popen([NODE, str(CLI), "relay"], env={**remote, "VTB_CREDENTIAL_FILE": str(credential)},
+                          stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, encoding="utf-8") as viewer:
+        deadline = threading.Timer(30, viewer.kill)
+        deadline.start()
+
+        def exchange(number, method, **params):
+            viewer.stdin.write(json.dumps(dict(id=number, method=method, params=params,
+                                               brokerInstanceId=remote["VTB_BROKER_INSTANCE_ID"])) + "\n")
+            viewer.stdin.flush()
+            for line in viewer.stdout:
+                message = json.loads(line)
+                if "event" not in message:
+                    assert message["id"] == number and "error" not in message, method
+                    return message["result"]
+            raise RuntimeError("Lost the local viewer")
+
+        try:
+            exchange(1, "hello", minProtocol=2, maxProtocol=2, role="human")
+            view = exchange(2, "attach", session=session, cols=90, rows=25)
+            exchange(3, "human-input", viewId=view["viewId"], text="\t")
+            current = cli(agent, "wait", session, "--text", "BRIDGE_TUI_TAB")
+            assert current["matched"] and current["snapshot"]["control"]["owner"] == "human"
+            cli(agent, "key", session, "--lease-stdin", "left", stdin=old_lease, error="LEASE_REVOKED")
+            cli(agent, "acquire", session, "--agent", "remote", error="HUMAN_CONTROL")
+            exchange(4, "human-grant", viewId=view["viewId"])
+            exchange(5, "detach", viewId=view["viewId"])
+        finally:
+            viewer.stdin.close()
+            try:
+                viewer.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                viewer.kill()
+            deadline.cancel()
+    fresh = cli(agent, "acquire", session, "--agent", "remote")
+    assert fresh["lease"].encode() != old_lease
+    assert cli(agent, "read", session)["control"]["generation"] == fresh["control"]["generation"]
+    cli(agent, "release", session, "--lease-stdin", stdin=fresh["lease"].encode())
+    print("PASS local human priority, old SSH lease rejection and explicit handoff on the same target PTY")
+
+
 class Endpoint(paramiko.ServerInterface):
     def __init__(self, user_key):
         self.user_key = user_key
@@ -170,8 +215,8 @@ def run(root, listener):
         assert resumed["matched"] and resumed["snapshot"]["pid"] == target["pid"]
         assert sum("BRIDGE_TUI_LEFT" in line for line in resumed["snapshot"]["lines"]) == 1
         assert cli(env, "operation-status", target["id"], "--operation-id", operation)["state"] == "submitted"
-        cli(env, "release", target["id"], "--lease-stdin", stdin=lease)
         print("PASS interrupted encrypted channel after write, receipt query and no input replay")
+        handoff(remote, env, target["id"], lease)
         sample = CLI.parents[1] / "examples" / "client.mjs"
         reader = subprocess.run([NODE, str(sample), "list"], capture_output=True, env=env, timeout=25, check=True)
         assert json.loads(reader.stdout)["sessions"] == [{"id": target["id"], "name": "same", "status": "running"}]

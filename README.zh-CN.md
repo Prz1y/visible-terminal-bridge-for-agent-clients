@@ -22,7 +22,7 @@
 
 - Agent 打开一个你能直接看到的终端窗口，在里面连上测试机或跑交互式测试。
 - 你什么都不敲时，屏幕实时刷新，底部状态栏显示蓝色的 `Control: Agent (<名称>)`，你可以安心旁观，**不会**抢走 Agent 的控制权。
-- 需要输密码或临时操作时，你在窗口里直接敲任意键，控制权**立刻**切换为绿色的 `Control: Human`，Agent 原先的租约当场作废，只能继续看屏，不会再乱插命令。
+- 在交互视图中，按键会从 Agent 手中接管输入。遇到密码提示，先按 `Ctrl+] p`，等状态栏确认进入私密模式，并核对程序已关闭回显。恢复共享的条件见[私密交互说明](bridge/SECRETS.md)。
 - 你处理完后按 `Ctrl+]` 再按 `g`，状态栏变成黄色的 `Control: Available`，Agent 重新申请新租约、读最新屏幕后就能接着用同一个 Shell 和 SSH 连接继续工作。
 - 即使你断开窗口，甚至 Agent 客户端退出，底层的终端进程和正在跑的任务依然活着。
 
@@ -310,7 +310,7 @@ node src/cli.js close-view $tab.viewId
 关键规则：
 
 - **同一会话多开 vs 独立会话**：上面示例开的是“同一个 PTY 的多个视图”。如果你需要一个**独立的 Shell 和独立控制权**，请先 `new` 新会话，再对新会话执行 `open`。
-- **并发与重复打开自动去重**：相同的会话、视图类型（窗口或标签页）、目标窗口与 `requestId`（默认 `default`）会共享同一个 `opening` 或 `attached` 视图。确需再开一个副本时，传入不同的 `--request-id` / `requestId`。
+- **并发与重复打开自动去重**：相同的会话、视图类型（窗口或标签页）、只读模式、目标窗口与 `requestId`（默认 `default`）会共享同一个 `opening` 或 `attached` 视图。确需再开一个副本时，传入不同的 `--request-id` / `requestId`。
 - **`tabOf` 的目标要求**：必须是**已附加且由桥接启动**的视图 ID（手动 `attach` 的终端不能作为 `--tab-of` 宿主）。
 - **12 秒握手与失败隔离**：`open` 最多等待 12 秒完成认证附加与首帧渲染确认。请检查返回的 `state`；失败时返回 `state: "failed"` 及具体原因（如 `LAUNCH_FAILED`、`ATTACH_TIMEOUT`、`UNSUPPORTED_HOST`、`UNSUPPORTED_PATH`、`TAB_HOST_CHANGED`），底层 PTY 不会退出，过期握手也不会在之后偷偷连上。`list` 的 `views` 数组会保留 `opening`、`attached`、`failed`、`disconnected` 记录供排查。
 - **主视图（`primary`）决定尺寸**：多个视图同时附加同一会话时，按握手顺序第一个有调整尺寸权限的视图为 `primary`，PTY 窗口尺寸跟随它缩放；主视图断开时，下一个仍连接且有调整尺寸权限的视图会自动继任 `primary` 并同步 PTY 尺寸。
@@ -322,15 +322,15 @@ node src/cli.js close-view $tab.viewId
 每个会话有三种控制状态，每次切换时 `generation` 递增：
 
 - `available`（空闲）：没有控制者，任何授权 Agent 都可通过 `acquire` 申请租约。
-- `agent`（Agent 持有）：记录 `agent` 名称与一次性 UUID `lease`。其他 Agent 此时 `acquire` 会被拒绝（`AGENT_CONTROL`）。
-- `human`（人类接管）：Agent 此时 `acquire` 会被拒绝（`HUMAN_CONTROL`），原租约失效（`LEASE_REVOKED`），但仍可继续只读查看。
+- `agent` 按授权主体持有写租约，默认 5 分钟有效。续租需提交 `lease` 和当前 `generation`，过期后旧租约失效。详见[输入仲裁](bridge/INPUT.md)。
+- `human` 由一个人工视图持有。若该视图意外断开，另一授权人工视图可按 `Ctrl+] t` 取回控制。交还后 Agent 要重新申请租约、读取最新屏幕，再提交输入。
 
 **人类附着视图中的按键规则：**
 
 | 按键 | 行为 |
 | --- | --- |
-| 任意普通按键 | 立即接管控制权（吊销旧 Agent 租约），然后把按键发给 PTY |
-| `Ctrl+]` 然后 `g` | 将控制权让回 `available`，供 Agent 重新申请新租约 |
+| 实时交互视图中的普通按键 | 优先接管 Agent 并转发输入。其他人工视图已持有控制权时，先显式接管。 |
+| `Ctrl+] g` | 交还当前输入上下文，包括未提交的半行，不会自动按回车。 |
 | `Ctrl+]` 然后 `t` | 主动接管控制权，但**不**向 Shell 发送任何字符 |
 | `Ctrl+]` 然后 `d` | 仅断开当前视图，底层会话和进程继续运行 |
 | `Ctrl+]` 然后 `Ctrl+]` | 向底层程序发送字面上的 `Ctrl+]` |
@@ -359,17 +359,12 @@ node src/cli.js close-view $tab.viewId
 
 ### 6.1 底部状态栏与窗口标题
 
-人工附加的视图（`attach` / `open`）会在终端窗口最底部保留 **1 行**作为状态栏（终端高度至少 2 行时绘制），因此底层 PTY 实际拿到的行数是 `窗口行数 - 1`。例如窗口 35 行时，PTY 高度为 34 行：
+状态栏为终端底部保留一行。它显示当前控制权、会话和视图的短 ID、附加状态与快捷键。蓝色代表 Agent，绿色代表人工，黄色代表可申请控制。状态栏独立于程序屏幕。
 
-- 左侧彩色徽章显示当前控制权：
-  - 蓝底白字：`Control: Agent (<agent名称>)`
-  - 绿底黑字：`Control: Human`
-  - 黄底黑字：`Control: Available`
-  - 会话已退出：`Control: Exited`
-- 右侧显示会话名和快捷键提示；按下 `Ctrl+]` 后，会实时切换为前缀菜单 `Prefix: g Grant | t Take | d Detach | Ctrl+] Literal`。
-- 非 ASCII 字符按 2 列宽度估算截断，防止状态栏换行污染终端视口；窗口缩放时自动重绘。
-- 终端窗口标题也会同步显示 `Visible Terminal Bridge | <会话名> | <状态>`。
-- 状态栏仅绘制在人类视图里，**不会**进入 Agent 读取的 PTY 屏幕。
+- 旁观时用 `attach SESSION --read-only` 或 `open SESSION --read-only`。只读视图不写入或控制共享尺寸。
+- 按 `Ctrl+]` 后松开，再按 `c` 冻结以便使用宿主的复制功能，`u` 或 `j` 翻页，`l` 返回实时视图。
+- `p` 请求私密输入。确认状态栏已进入私密模式后再输入。`P` 请求恢复公开显示，屏幕或历史仍有残留时继续保密。详见[原生视图](bridge/VIEWER.md)和[私密交互](bridge/SECRETS.md)。
+- 观察时可使用 `terminal_events`。发出操作前保存唯一的 `operationId`。若回执丢失，用 `terminal_operation_status` 查询。结果未知时核实实际执行情况，避免重复操作。
 
 ### 6.2 敏感环境变量一次性注入（`secret --stdin`）
 

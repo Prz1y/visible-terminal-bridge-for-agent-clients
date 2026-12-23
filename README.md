@@ -22,7 +22,7 @@ When an AI agent operates remote servers or runs tests for you, three problems c
 
 - An agent opens a real terminal window you can see, connects to a test machine, or runs an interactive test.
 - While you simply watch, the screen updates live and the bottom status bar shows blue `Control: Agent (<name>)`. Passive viewing **never** steals the agent's lease.
-- Whenever you need to type a password or take over, press any ordinary key in the window. Ownership switches **immediately** to green `Control: Human`, revoking the agent's old lease so it can keep reading the screen without injecting unexpected commands.
+- In an interactive viewer, typing takes over from the agent. For a sensitive prompt press `Ctrl+] p` first, wait for private mode confirmation, and check that the program has disabled echo. See [private interaction](bridge/SECRETS.md) for the conditions to resume sharing.
 - When you are done, press `Ctrl+]` then `g`. The status bar turns yellow `Control: Available`, and an agent can acquire a fresh lease, read the latest screen, and resume inside the exact same shell and SSH connection.
 - Even if you detach the window—or an agent client exits—the underlying PTY process and any running job keep running.
 
@@ -310,7 +310,7 @@ node src/cli.js close-view $tab.viewId
 Key behaviors:
 
 - **Multiple views vs. independent sessions**: The example above opens multiple views of the same PTY. For an **independent shell and independent lease**, create a second session with `new` first and open that session ID.
-- **Deduplication on concurrent or repeated opens**: Opening the same session, surface kind (`window` or `tab`), target window, and `requestId` (default `default`) shares one `opening` or `attached` view. Pass a distinct `--request-id` / `requestId` to open an extra copy.
+- **Deduplication on concurrent or repeated opens**: Opening the same session, surface kind (`window` or `tab`), read-only mode, target window, and `requestId` (default `default`) shares one `opening` or `attached` view. Pass a distinct `--request-id` / `requestId` to open an extra copy.
 - **`tabOf` target**: Must be an **attached, bridge-launched** view ID (manual `attach` terminals cannot host `--tab-of`).
 - **12-second handshake and failure isolation**: `open` waits up to 12 seconds for authenticated attach and first-frame render acknowledgement. Always check `state`. Failed launches return `state: "failed"` with a reason (`LAUNCH_FAILED`, `ATTACH_TIMEOUT`, `UNSUPPORTED_HOST`, `UNSUPPORTED_PATH`, `TAB_HOST_CHANGED`) while keeping the PTY alive; expired handshakes cannot attach later. `list` retains `opening`, `attached`, `failed`, and `disconnected` view records for inspection.
 - **Primary view (`primary`) controls PTY size**: When multiple views attach to one session, the first resize-authorized viewer (in handshake order) is `primary` and sets PTY dimensions on resize. When the primary view disconnects, the next eligible viewer becomes `primary` and resizes the PTY.
@@ -322,15 +322,15 @@ Key behaviors:
 Each session tracks three control states with a monotonically increasing `generation`:
 
 - `available`: Unowned; any authorized agent can call `acquire`.
-- `agent`: Owned by one named agent with a one-time UUID `lease`. Other agents calling `acquire` receive `AGENT_CONTROL`.
-- `human`: Owned by the human operator. Agent `acquire` returns `HUMAN_CONTROL` and any prior lease fails with `LEASE_REVOKED`, while agents may keep observing read-only.
+- `agent` holds a principal-bound lease, valid for five minutes by default. Renew with the lease and current generation. See [input arbitration](bridge/INPUT.md).
+- `human` belongs to one interactive view. After a disconnect, another authorized human view can explicitly take over. After handoff the agent must acquire and read a fresh snapshot before writing.
 
 **Keyboard shortcuts in an attached human viewer:**
 
 | Input | Action |
 | --- | --- |
-| Any ordinary keystroke | Take control immediately (revoking any agent lease) and forward the input |
-| `Ctrl+]` then `g` | Grant the session back to `available` for an agent to acquire |
+| Ordinary key in a live interactive view | Take control from the agent and forward the key. Use explicit takeover if another person is writing. |
+| `Ctrl+] g` | Hand off the current context including unfinished input. No Enter is sent. |
 | `Ctrl+]` then `t` | Take control without sending any character to the shell |
 | `Ctrl+]` then `d` | Detach only this viewer; keep the underlying session and processes running |
 | `Ctrl+]` then `Ctrl+]` | Send a literal `Ctrl+]` to the underlying program |
@@ -359,17 +359,12 @@ Notes:
 
 ### 6.1 Bottom Status Bar and Window Title
 
-Attached human viewers reserve the **bottom 1 row** for the status bar (drawn when terminal height is at least 2 rows), giving the underlying PTY `terminal rows - 1` rows (for example, a 35-row window yields a 34-row PTY):
+The bottom row shows the active owner, short session and view IDs, attachment state and hints. It stays outside the program screen. Blue denotes an agent, green a human, and yellow available control.
 
-- Left color-coded badge shows active ownership:
-  - Blue background, white text: `Control: Agent (<agent-name>)`
-  - Green background, black text: `Control: Human`
-  - Yellow background, black text: `Control: Available`
-  - After exit: `Control: Exited`
-- Right section shows the session name and handoff hints; pressing `Ctrl+]` switches it live to the prefix bar `Prefix: g Grant | t Take | d Detach | Ctrl+] Literal`.
-- Non-ASCII characters reserve 2 columns to avoid wrapping into the PTY viewport, and window resizes redraw cleanly.
-- The terminal title mirrors `Visible Terminal Bridge | <session> | <status>`.
-- The status bar exists only in the human viewer and **never** appears in agent snapshots.
+- Use `attach SESSION --read-only` or `open SESSION --read-only` for observation without typing or resizing the shared PTY.
+- Press and release Ctrl+] then use `c` to freeze for host copy, `u` or `j` to page through history, and `l` to return live.
+- Use `p` for a private request. Wait for confirmation before typing. Use `P` to request disclosure after clearing both screens and scrollback. See [native views](bridge/VIEWER.md) and [privacy](bridge/SECRETS.md).
+- Observe via `terminal_events`. Save a unique `operationId` before writing and use `terminal_operation_status` after a lost response. Investigate an unknown outcome before taking another action.
 
 ### 6.2 One-Use Secret Environment References (`secret --stdin`)
 
