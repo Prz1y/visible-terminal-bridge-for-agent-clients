@@ -85,8 +85,9 @@ session scope. A view grant never widens the session scope.
 | ping, info, list | Authenticated. Ping and info include [health and retention limits](BROKER.md). Counts, sessions and views are filtered. List includes view owner IDs. |
 | grant, rotate, revoke | Operator `manage`. Issue or replace a private credential file, or remove authorization. Return public metadata only. |
 | snapshot, wait | `read` on the session. Full screen, cached delta or literal wait. Nonzero history also needs `history` and forces a full screen. Wait defaults to 10 s, up to 300 s. |
-| create | `create`. Each env reference additionally requires `secret-use` and matching recipient. |
-| secret | Operator `secret`. Register via a trusted input channel for the operator or a specific authorized principal. |
+| create | `create`. Each env reference additionally requires `secret-use` and matching recipient, variable and any bound creation UUID. |
+| secret, revoke-secret | Operator `secret`. Register through a trusted input channel, or invalidate a pending reference. |
+| secret-status | `read`, `secret-use` or `secret`. Status only, restricted to the recipient and local control role. |
 | acquire, renew, release | `lease` on the session. Delegated labels come from the grant. Renew requires the current lease and generation. Optional `ttlMs` applies on acquisition or renewal. |
 | input | `input` and current principal's lease. One of text, one line or named keys. Optional generation, operationId, revision guard and one observation mode. Quiet must be shorter than timeout. |
 | operation-status | `read` on the session. Query one input UUID for the authenticated principal. |
@@ -94,6 +95,7 @@ session scope. A view grant never widens the session scope.
 | focus, close-view | `focus` or `close-view` on a visible view. Closing another principal's view additionally needs `close-others`. Check state and reason. Closing preserves the PTY. |
 | attach, view-ready, detach | `attach` on the session. Create a manual viewer, acknowledge rendering, release the connection's view. Omit viewerPid for an immediately ready manual view. Only the local operator can bind a pending desktop launch. |
 | human-input, human-takeover, human-grant | `human-input` on the bound view. Actual input takes control. |
+| human-private | `private-input` on the bound human view. Enter or explicitly confirm the end of [private input](SECRETS.md). |
 | resize | `resize` on the bound view. Only resize-authorized viewers participate in primary election. |
 | close | `close` on the session. Agent close requires confirm and matching current lease on running PTYs. Local operator may explicitly close. |
 | forget, stop | `forget` on an exited or lost session. `stop` is operator-only and requires an idle broker. |
@@ -114,6 +116,8 @@ Use machine codes. Messages are diagnostic and never an authorization signal.
 | SESSION_NOT_FOUND, VIEW_NOT_FOUND, NOT_ATTACHED, STALE_INSTANCE | Missing target, wrong binding or unverified instance. |
 | HUMAN_CONTROL, AGENT_CONTROL, LEASE_REVOKED, SCREEN_CHANGED, SCREEN_REQUIRED | Conflicting owner, invalid lease, stale screen or fresh read required after human handoff. |
 | OPERATION_CONFLICT, OPERATION_LIMIT | An input UUID changed meaning, or all receipt slots are still retained. No new input was sent. |
+| PRIVATE_SESSION, PRIVATE_RESIDUE | Disclosure is restricted or safe resumption could not be established. Keep control private. |
+| INVALID_SECRET_SCOPE, INVALID_SECRET_REF, SECRET_LIMIT | Invalid grant, unavailable reference or registration capacity reached. |
 | SESSION_EXITED, SESSION_ACTIVE, SESSIONS_RUNNING, CONFIRM_REQUIRED | Lifecycle or confirmation condition failed. |
 | SESSION_CLOSING, SESSION_LOST | Closure in progress or PTY owner lost without confirmed process exit. |
 | SESSION_LIMIT, VIEW_LIMIT | Inspect active sessions or the session's live views. No active resources are evicted. |

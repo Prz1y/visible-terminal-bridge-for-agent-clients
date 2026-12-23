@@ -94,7 +94,7 @@ function styledLine(line, columns) {
 }
 
 export class TerminalSession extends EventEmitter {
-  constructor({ name, program, cols = 100, rows = 30 }) {
+  constructor({ name, program, cols = 100, rows = 30, envRecipient = null }) {
     super();
     validateSize(cols, rows);
     this.id = randomUUID();
@@ -105,8 +105,11 @@ export class TerminalSession extends EventEmitter {
     this.createdAt = new Date().toISOString();
     this.exitedAt = null;
     this.lostAt = null;
+    this.envRecipient = envRecipient;
+    this.privateView = null;
+    this.privacyEpoch = 0;
     this.control = { owner: 'available', agent: null, principalId: null, generation: 0,
-      expiresAt: null, viewId: null, disconnected: false };
+      expiresAt: null, viewId: null, disconnected: false, private: false };
     this.lease = null;
     this.input = new SessionInput(this);
     this.on('state', (transition, view) => {
@@ -154,6 +157,7 @@ export class TerminalSession extends EventEmitter {
   }
 
   enqueueOutput(data) {
+    if (this.privateView) this.privateView.freshOutput = true;
     const bytes = Buffer.byteLength(data);
     this.pendingBytes += bytes;
     if (!this.outputPaused && this.pendingBytes > MAX_PENDING_OUTPUT) {
@@ -178,7 +182,7 @@ export class TerminalSession extends EventEmitter {
     return {
       id: this.id, name: this.name, pid: this.pid, program: this.program,
       createdAt: this.createdAt, exitedAt: this.exitedAt, lostAt: this.lostAt,
-      sshConnection: 'unknown', remoteTask: 'unknown',
+      sshConnection: 'unknown', remoteTask: 'unknown', private: this.isPrivate(),
       status: this.status, exit: this.exit, size: { cols: this.terminal.cols, rows: this.terminal.rows },
       control: { ...this.control },
     };
@@ -190,6 +194,85 @@ export class TerminalSession extends EventEmitter {
     requireValue(this.status === 'running', 'SESSION_EXITED', 'The terminal session is no longer running.');
   }
 
+  isPrivate() {
+    return Boolean(this.privateView || this.envRecipient);
+  }
+
+  // Call with no context for recording, indexing and other public consumers.
+  // Even the operator cannot use snapshot/history during interactive privacy.
+  canDisclose(context, viewId) {
+    const access = context?.access;
+    if (this.privateView) {
+      return Boolean(access?.permissions.includes('private-input') &&
+        access.principalId === this.privateView.principalId && viewId === this.privateView.viewId &&
+        context.viewer?.viewId === viewId && !this.control.disconnected);
+    }
+    return !this.envRecipient || access?.principalId === this.envRecipient || access?.role === 'control';
+  }
+
+  requireDisclosure(context, viewId) {
+    requireValue(this.canDisclose(context, viewId), 'PRIVATE_SESSION', 'This session is restricted to a private viewer or recipient.');
+  }
+
+  async disclose(context, read) {
+    this.requireDisclosure(context);
+    const epoch = this.privacyEpoch;
+    const result = await read();
+    requireValue(this.privacyEpoch === epoch, 'PRIVATE_SESSION', 'Privacy changed while waiting. Read a fresh screen.');
+    this.requireDisclosure(context);
+    return result;
+  }
+
+  authorizeViewer(context, viewId) {
+    const { principalId, permissions, role } = context.access;
+    if (this.privateView && this.control.disconnected && permissions.includes('private-input') &&
+        (this.privateView.principalId === principalId || role === 'control')) {
+      Object.assign(this.privateView, { principalId, viewId });
+      this.setControl('human', { principalId, viewId });
+      this.decision('takeover', principalId, 'accepted', 'RECOVERED', viewId);
+    }
+    this.requireDisclosure(context, viewId);
+  }
+
+  async privacy(context, viewId, active, validate) {
+    const { principalId } = context.access;
+    this.ensureRunning();
+    this.requireDisclosure(context, viewId);
+    if (active) {
+      if (this.privateView) return { ...this.control };
+      this.takeover(principalId, viewId, false);
+      this.privateView = { principalId, viewId, freshOutput: false };
+    } else {
+      requireValue(this.privateView, 'PRIVATE_SESSION', 'Private input is not active.');
+      const { generation } = this.control;
+      // Acknowledging old keystrokes cannot prove the program has finished
+      // printing. Require explicit operator confirmation and a fresh, empty
+      // normal screen with no recoverable rows on either xterm buffer.
+      await this.input.tail;
+      await this.pending;
+      validate();
+      this.checkHuman(principalId, viewId, generation);
+      const { active: visible, normal, alternate } = this.terminal.buffer;
+      const empty = buffer => {
+        for (let i = 0; i < buffer.length; i++) {
+          if (buffer.getLine(i)?.translateToString(true)) return false;
+        }
+        return true;
+      };
+      requireValue(!this.pendingBytes && this.privateView.freshOutput &&
+        visible.type === 'normal' && empty(normal) && empty(alternate),
+      'PRIVATE_RESIDUE', 'Keep private mode until the trusted program has cleared both screens and history.');
+      this.privateView = null;
+    }
+    this.privacyEpoch++;
+    this.snapshots.clear();
+    this.setControl('human', { principalId, viewId });
+    this.emit('privacy', { active: this.isPrivate(), principalId, viewId });
+    this.decision('private', principalId, 'accepted', active ? 'START' : 'END', viewId);
+    this.scheduleFrame();
+    return { ...this.control };
+  }
+
   decision(action, principalId, outcome, reason = null, viewId = null, operationId = null,
     generation = this.control.generation) {
     this.emit('decision', { at: new Date().toISOString(), sessionId: this.id, action, principalId,
@@ -198,7 +281,7 @@ export class TerminalSession extends EventEmitter {
 
   setControl(owner, { agent = null, principalId = null, viewId = null, disconnected = false, ttlMs } = {}) {
     clearTimeout(this.leaseTimer);
-    this.control = { owner, agent, principalId, viewId, disconnected, expiresAt: null,
+    this.control = { owner, agent, principalId, viewId, disconnected, expiresAt: null, private: Boolean(this.privateView),
       generation: this.control.generation + 1 };
     this.lease = owner === 'agent' ? randomUUID() : null;
     if (this.lease) this.setDeadline(ttlMs);
@@ -267,6 +350,8 @@ export class TerminalSession extends EventEmitter {
 
   takeover(principalId, viewId, explicit = true) {
     this.ensureRunning();
+    requireValue(!this.privateView || this.privateView.viewId === viewId && this.privateView.principalId === principalId,
+      'PRIVATE_SESSION', 'Private input belongs to another viewer.');
     this.expire();
     const { owner, viewId: writer, principalId: previous } = this.control;
     if (owner === 'human' && writer === viewId && previous === principalId && !this.control.disconnected) {
@@ -287,6 +372,7 @@ export class TerminalSession extends EventEmitter {
   }
 
   grant(principalId, viewId, validate) {
+    requireValue(!this.privateView, 'PRIVATE_SESSION', 'End private input before handing off.');
     const { generation } = this.control;
     this.checkHuman(principalId, viewId, generation);
     // Preserve the input order of a final chunk followed by Ctrl+] g.
@@ -305,9 +391,10 @@ export class TerminalSession extends EventEmitter {
         control.generation === this.control.generation) this.observedGeneration = control.generation;
   }
 
-  humanInput(data, principalId, viewId, signal, validate) {
+  humanInput(data, principalId, viewId, signal, validate, privateInput = false) {
     requireValue(typeof data === 'string' && data.length > 0, 'INVALID_INPUT', 'Human input is empty.');
     try {
+      requireValue(privateInput === Boolean(this.privateView), 'PRIVATE_SESSION', 'Private input state changed. Confirm the viewer state.');
       this.takeover(principalId, viewId, false);
     } catch (error) {
       this.decision('human-input', principalId, 'rejected', error.code, viewId);
@@ -316,7 +403,10 @@ export class TerminalSession extends EventEmitter {
     return this.input.submit({}, principalId, viewId, generation => {
       validate();
       this.checkHuman(principalId, viewId, generation);
-    }, () => data, signal);
+    }, () => {
+      if (this.privateView && privateInput) this.privateView.freshOutput = false;
+      return data;
+    }, signal);
   }
 
   async agentInput(params, signal, principalId, validate) {
@@ -382,6 +472,7 @@ export class TerminalSession extends EventEmitter {
 
   async snapshot({ since, history = 0 } = {}) {
     await this.pending;
+    requireValue(!this.privateView, 'PRIVATE_SESSION', 'Private interaction cannot be captured in a snapshot.');
     requireValue(Number.isInteger(history) && history >= 0 && history <= 1000,
       'INVALID_HISTORY', 'History must be between 0 and 1000 lines.');
     const current = this.screen();
@@ -415,12 +506,14 @@ export class TerminalSession extends EventEmitter {
   }
 
   observeScreen({ text, timeoutMs = 10000, quietMs, exit }, afterRevision, signal) {
+    requireValue(!this.privateView, 'PRIVATE_SESSION', 'Private interaction cannot be observed.');
     return new Promise((resolve, reject) => {
       let timer, quietTimer;
       const cleanup = () => {
         clearTimeout(timer);
         clearTimeout(quietTimer);
         this.off('screen', check);
+        this.off('privacy', restricted);
         signal?.removeEventListener('abort', abort);
       };
       const finish = reason => {
@@ -445,7 +538,12 @@ export class TerminalSession extends EventEmitter {
         cleanup();
         reject(new BridgeError('DISCONNECTED', 'The client stopped waiting.'));
       };
+      const restricted = () => {
+        cleanup();
+        reject(new BridgeError('PRIVATE_SESSION', 'The session became private. Check input status separately.'));
+      };
       this.on('screen', check);
+      this.once('privacy', restricted);
       signal?.addEventListener('abort', abort, { once: true });
       timer = setTimeout(() => finish('timeout'), timeoutMs);
       if (signal?.aborted) abort();

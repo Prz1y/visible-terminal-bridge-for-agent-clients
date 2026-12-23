@@ -3,6 +3,7 @@ import { statSync } from 'node:fs';
 import os from 'node:os';
 import { createRequire } from 'node:module';
 import { BridgeError, requireValue } from './errors.js';
+import { userEnvironment } from './secrets.js';
 
 const windows = process.platform === 'win32';
 // Earlier builds silently select winpty and its PID-based kill fallback.
@@ -24,7 +25,7 @@ export function startPty({ program, args, cwd, env, cols, rows }, onData, onEnd)
   let stream, submit, started;
   if (windows) {
     const child = fork(new URL('./conpty.js', import.meta.url), [], {
-      stdio: ['ignore', 'pipe', 'ignore', 'ipc'], windowsHide: true, execArgv: [],
+      stdio: ['ignore', 'pipe', 'ignore', 'ipc'], windowsHide: true, execArgv: [], env: userEnvironment(),
     });
     stream = child.stdout.setEncoding('utf8');
     let exit = null;

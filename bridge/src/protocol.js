@@ -28,7 +28,7 @@ const ids = z.union([z.literal('*'), z.array(uuid)]);
 const scope = { sessions: ids, views: ids };
 export const rolePermissions = {
   observer: ['read', 'history', 'attach'],
-  human: ['read', 'history', 'attach', 'human-input', 'resize'],
+  human: ['read', 'history', 'attach', 'human-input', 'private-input', 'resize'],
   agent: ['read', 'history', 'create', 'secret-use', 'lease', 'input', 'open', 'focus',
     'close-view', 'close-others', 'close', 'forget'],
 };
@@ -61,12 +61,12 @@ const info = object({
 });
 const control = object({
   owner: z.enum(['available', 'agent', 'human']), agent: string.nullable(), principalId: uuid.nullable(), generation: count,
-  expiresAt: timestamp.nullable(), viewId: uuid.nullable(), disconnected: flag,
+  expiresAt: timestamp.nullable(), viewId: uuid.nullable(), disconnected: flag, private: flag,
 });
 const sessionInfo = object({
   id: uuid, name: label, pid: z.int().positive(), program: label, status: z.enum(['running', 'closing', 'exited', 'lost']),
   createdAt: timestamp, exitedAt: timestamp.nullable(), lostAt: timestamp.nullable(),
-  sshConnection: z.literal('unknown'), remoteTask: z.literal('unknown'),
+  sshConnection: z.literal('unknown'), remoteTask: z.literal('unknown'), private: flag,
   exit: object({ exitCode: z.int(), signal: z.int().optional() }).nullable(), size, control,
 });
 const view = object({
@@ -129,10 +129,16 @@ export const contract = {
   info: method(empty, info),
   list: method(object({ status: status.optional() }),
     z.array(sessionInfo.extend({ viewerCount: count, views: z.array(view) }))),
-  secret: method(object({ value: label.max(8192), principalId: uuid.optional() }), object({ ref: uuid, expiresAt: z.iso.datetime() })),
+  secret: method(object({ value: label.max(8192), principalId: uuid.optional(),
+    purpose: z.literal('create-env').optional(), name: label.optional(), operationId: uuid.optional(),
+    ttlMs: z.int().min(1000).max(300000).optional() }), object({ ref: uuid, expiresAt: timestamp })),
+  'secret-status': method(object({ ref: uuid }), object({
+    state: z.enum(['available', 'revoked', 'expired', 'consumed', 'unknown']), expiresAt: timestamp.nullable(),
+  })),
+  'revoke-secret': method(object({ ref: uuid }), object({ revoked: z.literal(true) })),
   create: method(object({
     name: label.optional(), program: label.optional(), args: strings.optional(), cwd: label.optional(),
-    ...size.partial().shape, envRefs: z.record(string, uuid).optional(), wsl: flag.optional(),
+    ...size.partial().shape, envRefs: z.record(string, uuid).optional(), wsl: flag.optional(), operationId: uuid.optional(),
   }), sessionInfo),
   snapshot: method(target.extend({ since: count.optional(), history: count.max(1000).optional() }), snapshot),
   wait: method(target.extend({ text: label, timeoutMs, afterRevision: count.optional() }),
@@ -151,7 +157,8 @@ export const contract = {
   attach: method(target.extend({ viewId: uuid.optional(), viewerPid: z.int().positive().optional(), ...size.shape }),
     object({ frame, primary: flag, viewId: uuid })),
   'view-ready': method(viewTarget, view),
-  'human-input': method(viewTarget.extend({ text: label }), object({ control })),
+  'human-input': method(viewTarget.extend({ text: label, private: flag.optional() }), object({ control })),
+  'human-private': method(viewTarget.extend({ active: flag }), control),
   'human-takeover': method(viewTarget, control),
   'human-grant': method(viewTarget, control),
   resize: method(viewTarget.extend(size.shape), size),

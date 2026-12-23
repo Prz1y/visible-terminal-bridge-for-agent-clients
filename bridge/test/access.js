@@ -195,7 +195,11 @@ await isolated(async ({ file, env, cli, info, registration, peer, hello }) => {
 
   const secret = randomBytes(24).toString('hex');
   secrets.push(secret);
-  const { ref } = await admin.call('secret', { value: secret, principalId: a.principalId });
+  const { ref } = await admin.call('secret', { value: secret, principalId: a.principalId, name: 'VTB_TEST_SECRET' });
+  const observerA = await login({ ...a, role: 'observer' });
+  assert.equal((await observerA.call('secret-status', { ref })).state, 'available');
+  assert.equal((await left.call('secret-status', { ref })).state, 'available');
+  assert.equal((await right.call('secret-status', { ref })).state, 'unknown');
   const program = { program: process.execPath, cwd, args: ['test/env-fixture.js', createHash('sha256').update(secret).digest('hex')],
     envRefs: { VTB_TEST_SECRET: ref }, wsl: process.platform === 'win32' };
   const noRefs = await login(await issue('agent', ['create']));

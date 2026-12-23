@@ -18,6 +18,7 @@
     "test:pty": "node test/pty.js",
     "test:broker": "node test/broker.js",
     "test:lease": "node --test test/lease.js && node test/lease-wire.js",
+    "test:secrets": "node --test test/secrets.js && node test/secrets-wire.js",
     "test:windows": "node test/smoke.js --windows"
   },
   "engines": {

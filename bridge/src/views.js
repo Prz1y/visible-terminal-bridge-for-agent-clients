@@ -153,7 +153,9 @@ export async function attachViewer(context, session, { viewId, viewerPid, cols, 
   requireValue(view.session === session && view.state === 'opening' && !view.context,
     'INVALID_VIEW', 'The view launch is stale, already bound or for a different session.');
   const listeners = {
-    frame: frame => context.notify(view, 'frame', { frame }),
+    frame: frame => {
+      if (session.canDisclose(context, view.viewId)) context.notify(view, 'frame', { frame });
+    },
     control: control => context.notify(view, 'control', { control }),
     exit: info => context.notify(view, 'exit', { info }),
     lost: info => context.notify(view, 'lost', { info }),
@@ -162,11 +164,13 @@ export async function attachViewer(context, session, { viewId, viewerPid, cols, 
   context.viewer = view;
   connected.add(view);
   try {
+    session.authorizeViewer(context, view.viewId);
     if (primary(session) === view && session.status === 'running') await session.resize(cols, rows);
     requireValue(context.viewer === view, 'DISCONNECTED', 'The viewer disconnected.');
     for (const [event, listener] of Object.entries(listeners)) session.on(event, listener);
     const frame = await session.currentFrame();
     requireValue(context.viewer === view, 'DISCONNECTED', 'The viewer disconnected.');
+    session.requireDisclosure(context, view.viewId);
     // Older manual attach clients have no rendering acknowledgement.
     if (viewerPid === undefined && !viewId) attached(view);
     return { frame, primary: primary(session) === view, viewId: view.viewId };

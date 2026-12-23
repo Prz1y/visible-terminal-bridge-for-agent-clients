@@ -72,7 +72,7 @@ the PTY ends its views. Closing one viewer has no such effect.
 | Role | Available permissions |
 | --- | --- |
 | observer | read, history, attach |
-| human | read, history, attach, human-input, resize |
+| human | read, history, attach, human-input, private-input, resize |
 | agent | read, history, create, secret-use, lease, input, open, focus, close-view, close-others, close, forget |
 | control | All of the above plus manage, secret and stop. Local operator only. |
 
@@ -81,15 +81,18 @@ the PTY ends its views. Closing one viewer has no such effect.
   to the local operator. There is no broker API for logs or persistent playback.
 - `attach` permits passive viewing. `human-input` and `resize` each require
   `attach`. Only the first eligible viewer can resize the shared PTY.
+  `private-input` requires `human-input`. Grant it only to an operator who
+  should control a [private interaction](SECRETS.md).
 - `open` allows a local interactive Windows Terminal launch. The operator's
   desktop viewer binds the pending view. The opener owns its view record but
   cannot send human input through that launch. Both the host view and its
   session must be visible for a tab. `close-others` requires `close-view`.
 - `secret-use` requires `create`. Register a one-use value for a specific
-  recipient with `secret --stdin --for PRINCIPAL_ID`. Without `--for` only the
+  recipient by specifying a principal ID and either a variable name or a
+  create operation UUID. Without `--for` only the
   operator identity can use it, including its write-enabled MCP adapter.
   Child programs may echo inputs or print their environment. Only launch
-  trusted programs with secrets.
+  trusted programs with secrets. See [secret scope, status and expiry](SECRETS.md).
 - The broker binds agent leases to principal ID. Delegated clients use the
   operator-assigned display name. Local operator aliases retain the existing
   `--agent` coordination check. For a running PTY, a delegated agent must use

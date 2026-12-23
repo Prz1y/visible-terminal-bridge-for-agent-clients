@@ -30,6 +30,7 @@ export function visibleView(context, view) {
 const required = {
   ping: null, info: null, list: null,
   grant: 'manage', rotate: 'manage', revoke: 'manage', secret: 'secret', stop: 'stop',
+  'secret-status': null, 'revoke-secret': 'secret', 'human-private': 'private-input',
   create: 'create', snapshot: 'read', wait: 'read', acquire: 'lease', renew: 'lease', release: 'lease',
   'operation-status': 'read',
   input: 'input', open: 'open', focus: 'focus', 'close-view': 'close-view',
@@ -43,6 +44,7 @@ const required = {
 export function authorize(context, method, params, findView) {
   const permission = required[method];
   if (permission !== null && !allowed(context, permission)) deny();
+  if (method === 'secret-status' && !allowed(context, 'read') && !allowed(context, 'secret-use') && !allowed(context, 'secret')) deny();
   if (params.session && !visibleSession(context, params.session)) deny();
   if (method === 'snapshot' && params.history && !allowed(context, 'history')) deny();
   if (method === 'create' && Object.keys(params.envRefs || {}).length && !allowed(context, 'secret-use')) deny();
@@ -82,6 +84,7 @@ export function grant(params) {
   const has = p => permissions.includes(p);
   requireValue((!has('history') && !has('attach') && !has('input') && !has('open') || has('read')) &&
     (!has('resize') && !has('human-input') || has('attach')) && (!has('secret-use') || has('create')) &&
+    (!has('private-input') || has('human-input')) &&
     (!has('close-others') || has('close-view')), 'INVALID_PARAMS', 'Missing prerequisite permission.');
   return publish({ principalId: randomUUID(), ...params });
 }

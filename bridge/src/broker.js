@@ -3,7 +3,7 @@ import path from 'node:path';
 import { BridgeError, requireValue } from './errors.js';
 import { TerminalSession, validateSize } from './session.js';
 import { unknownOperation } from './input.js';
-import { registerSecret, childEnvironment } from './secrets.js';
+import { registerSecret, childEnvironment, revokeRecipient, revokeSecret, secretStatus } from './secrets.js';
 import {
   findView, openView, focusView, closeView, listViews, endViews, attachViewer, detachViewer, viewerReady, resizeViewer,
 } from './views.js';
@@ -75,8 +75,10 @@ async function newSession(context, params) {
   requireValue(!name || ![...sessions.values(), ...starting].some(session => session.name === name),
     'NAME_EXISTS', 'A session with that name already exists.');
   validateSize(cols, rows);
-  const env = childEnvironment(params, context.access.principalId);
-  const session = new TerminalSession({ name, program, cols, rows });
+  const { principalId } = context.access;
+  const env = childEnvironment(params, principalId);
+  const envRecipient = Object.keys(params.envRefs ?? {}).length ? principalId : null;
+  const session = new TerminalSession({ name, program, cols, rows, envRecipient });
   starting.add(session);
   try {
     await session.start({ args, cwd, env, cols, rows });
@@ -91,6 +93,7 @@ async function newSession(context, params) {
   if (context.access.sessions !== '*') context.access.sessions.push(session.id);
   session.on('state', (transition, view) => lifecycle(session, transition, view));
   lifecycle(session, 'created');
+  if (envRecipient) session.decision('secret-use', principalId, 'accepted', null, null, params.operationId);
   session.once('end', () => {
     lifecycle(session, session.status);
     endViews(session, { keepManual: !session.closeRequested });
@@ -125,6 +128,7 @@ async function dispatch(context, method, params, brokerInstanceId) {
     case 'rotate':
     case 'revoke': {
       const result = invalidate(params.principalId, method === 'rotate');
+      revokeRecipient(params.principalId);
       for (const session of sessions.values()) session.revoke(params.principalId, method === 'rotate' ? 'ROTATED' : 'REVOKED');
       return result;
     }
@@ -139,32 +143,46 @@ async function dispatch(context, method, params, brokerInstanceId) {
         .map(session => ({ ...session.info(), ...listViews(context, session) }));
     }
     case 'secret':
-      return registerSecret(params.value, secretRecipient(context, params.principalId));
+      return registerSecret(params, secretRecipient(context, params.principalId), principalId);
+    case 'secret-status':
+      return secretStatus(params.ref, principalId, context.access.role === 'control');
+    case 'revoke-secret':
+      return revokeSecret(params.ref);
     case 'create':
       return newSession(context, params);
     case 'snapshot':
     case 'wait': {
       const session = sessionFor(params.session);
-      const result = method === 'snapshot' ? await session.snapshot(params) : await session.waitFor(params, context.abort.signal);
+      const result = await session.disclose(context, () =>
+        method === 'snapshot' ? session.snapshot(params) : session.waitFor(params, context.abort.signal));
       revalidate(session);
       session.observed(principalId, (result.snapshot ?? result).control);
       return result;
     }
-    case 'acquire':
-      return sessionFor(params.session).acquire(agentLabel(context, params.agent), principalId, params.ttlMs);
+    case 'acquire': {
+      const session = sessionFor(params.session);
+      if (session.envRecipient) session.requireDisclosure(context);
+      return session.acquire(agentLabel(context, params.agent), principalId, params.ttlMs);
+    }
     case 'renew':
       return sessionFor(params.session).renew(params, principalId);
     case 'release':
       return sessionFor(params.session).release(params.lease, principalId);
     case 'input': {
       const session = sessionFor(params.session);
-      return session.agentInput(params, context.abort.signal, principalId, () => revalidate(session));
+      const submit = () => session.agentInput(params, context.abort.signal, principalId, () => revalidate(session));
+      if (params.observe) return session.disclose(context, submit);
+      if (session.envRecipient) session.requireDisclosure(context);
+      return submit();
     }
     case 'operation-status':
       return sessions.get(params.session)?.input.status(principalId, params.operationId) ??
         unknownOperation(params.session, params.operationId);
-    case 'open':
-      return openView(context, sessionFor(params.session), params);
+    case 'open': {
+      const session = sessionFor(params.session);
+      session.requireDisclosure(context);
+      return openView(context, session, params);
+    }
     case 'focus':
       return focusView(params.viewId);
     case 'close-view':
@@ -175,8 +193,13 @@ async function dispatch(context, method, params, brokerInstanceId) {
       return viewerReady(attachedViewer(context, params.viewId));
     case 'human-input': {
       const { session } = attachedViewer(context, params.viewId);
-      await session.humanInput(params.text, principalId, params.viewId, context.abort.signal, () => revalidate(session));
+      await session.humanInput(params.text, principalId, params.viewId, context.abort.signal,
+        () => revalidate(session), params.private);
       return { control: session.info().control };
+    }
+    case 'human-private': {
+      const { session } = attachedViewer(context, params.viewId);
+      return session.privacy(context, params.viewId, params.active, () => revalidate(session));
     }
     case 'human-takeover':
       return attachedViewer(context, params.viewId).session.takeover(principalId, params.viewId);
@@ -184,8 +207,11 @@ async function dispatch(context, method, params, brokerInstanceId) {
       const { session } = attachedViewer(context, params.viewId);
       return session.grant(principalId, params.viewId, () => revalidate(session));
     }
-    case 'resize':
-      return resizeViewer(attachedViewer(context, params.viewId), params);
+    case 'resize': {
+      const view = attachedViewer(context, params.viewId);
+      view.session.requireDisclosure(context, params.viewId);
+      return resizeViewer(view, params);
+    }
     case 'detach':
       attachedViewer(context, params.viewId);
       detachViewer(context);
@@ -269,7 +295,7 @@ const server = net.createServer(socket => {
           result = await dispatch(context, message.method, params, brokerInstanceId);
         } catch (error) {
           const action = { acquire: 'acquire', renew: 'renew', release: 'release', close: 'close',
-            'human-takeover': 'takeover', 'human-grant': 'grant' }[message.method];
+            'human-takeover': 'takeover', 'human-grant': 'grant', 'human-private': 'private' }[message.method];
           const session = params.viewId ? context.viewer?.session : sessions.get(params.session);
           if (action && session && error instanceof BridgeError) {
             session.decision(action, context.access.principalId, 'rejected', error.code, params.viewId);
