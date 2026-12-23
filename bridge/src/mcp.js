@@ -3,7 +3,8 @@ import { parseArgs } from 'node:util';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import * as z from 'zod/v4';
-import { connectBridge, discoverBridge, implementation, resolveSession } from './ipc.js';
+import { implementation } from './ipc.js';
+import { invoke } from './adapter.js';
 import { contract, inputFields } from './protocol.js';
 
 export async function runMcp(args = []) {
@@ -17,24 +18,15 @@ export async function runMcp(args = []) {
   // Both CLI and MCP use the same broker. Disconnecting this adapter leaves
   // the PTY and its lease state intact, so the human can always take over.
   async function call(method, params = {}, options = {}) {
-    let client;
     try {
-      if (method === 'info') {
-        const info = { ...await discoverBridge(role), writeEnabled: values['allow-write'] };
-        return { content: [{ type: 'text', text: JSON.stringify(info) }] };
-      }
-      client = await connectBridge({ role, autoStart: options.autoStart ?? false });
-      if (params.session && !['close', 'forget'].includes(method)) {
-        params.session = await resolveSession(client, params.session);
-      }
-      const result = await client.request(method, params, options.timeoutMs);
+      const result = await invoke(method, params, { role, exact: method === 'close', ...options });
+      if (method === 'info') result.writeEnabled = values['allow-write'];
       return { content: [{ type: 'text', text: JSON.stringify(result) }] };
     } catch (error) {
       return { isError: true, content: [{ type: 'text', text: JSON.stringify({
-        code: error.code || 'BRIDGE_ERROR', message: error.message,
+        code: error.code || 'BRIDGE_ERROR', message: error.name === 'BridgeError' ? error.message : 'Terminal request failed.',
+        ...(method === 'input' && params.operationId ? { operationId: params.operationId } : {}),
       }) }] };
-    } finally {
-      client?.close();
     }
   }
 
@@ -57,7 +49,27 @@ export async function runMcp(args = []) {
   server.registerTool('terminal_wait', {
     description: 'Wait for literal text on the active terminal screen without sending input.',
     inputSchema: named('wait'), annotations: readOnly,
-  }, params => call('wait', params, { timeoutMs: (params.timeoutMs ?? 10000) + 3000 }));
+  }, (params, extra) => call('wait', params, { timeoutMs: (params.timeoutMs ?? 10000) + 3000, signal: extra.signal }));
+  server.registerTool('terminal_events', {
+    description: 'Get a structured snapshot. With since, wait for one screen or control change. Supply the last control generation to detect handoff.',
+    inputSchema: { ...named('subscribe'), generation: z.int().nonnegative().optional(), timeoutMs: contract.wait.params.shape.timeoutMs },
+    annotations: readOnly,
+  }, (params, extra) => call('events', params, { signal: extra.signal }));
+  server.registerTool('terminal_operation_status', {
+    description: 'Query your previously submitted operation UUID on the exact session. Unknown outcome requires inspection.',
+    inputSchema: contract['operation-status'].params.shape, annotations: readOnly,
+  }, params => call('operation-status', params));
+  server.registerTool('terminal_secret_status', {
+    description: 'Check the state of an authorized one-use reference. Never provide a secret value.',
+    inputSchema: contract['secret-status'].params.shape, annotations: readOnly,
+  }, params => call('secret-status', params));
+  for (const recording of [false, true]) {
+    server.registerTool(recording ? 'terminal_replay' : 'terminal_logs', {
+      description: recording ? 'Read one authorized recording page for offline replay. No terminal input.' :
+        'Read an authorized page of audit metadata. Use next as the following after cursor. Inspect gap.',
+      inputSchema: contract.logs.params.omit({ recording: true }).shape, annotations: readOnly,
+    }, params => call('logs', { ...params, recording }));
+  }
 
   // An operator must explicitly configure a write-capable MCP integration.
   // Client permissions and per-session human priority still apply.
@@ -80,12 +92,17 @@ export async function runMcp(args = []) {
     }, params => call('close-view', params));
     server.registerTool('terminal_acquire', {
       description: 'Obtain an input lease only when the session is available. If a human has control, wait for their explicit handoff.',
-      inputSchema: { session },
+      inputSchema: { session, ttlMs: contract.acquire.params.shape.ttlMs },
     }, params => call('acquire', { ...params, agent }));
+    server.registerTool('terminal_renew', {
+      description: 'Renew the current unexpired lease for its generation. On rejection stop writing and read control state.',
+      inputSchema: named('renew'),
+    }, params => call('renew', params));
     server.registerTool('terminal_input', {
-      description: 'Send one of text, line or keys under a lease. Optionally observe change ({}), literal text, quiet after change or exit. Check reason and snapshot. Echo or quiet cannot prove completion. Never resend automatically on timeout.',
+      description: 'Send one input under a current lease. Save an operationId UUID before submission and use terminal_operation_status on lost replies. Read a fresh screen after handoff. Observe output separately from command success.',
       inputSchema: { ...inputFields, session },
-    }, params => call('input', params, { timeoutMs: params.observe ? (params.observe.timeoutMs ?? 10000) + 3000 : undefined }));
+    }, (params, extra) => call('input', params, { signal: extra.signal,
+      timeoutMs: params.observe ? (params.observe.timeoutMs ?? 10000) + 3000 : undefined }));
     server.registerTool('terminal_release', {
       description: 'Release the agent input lease without closing or interrupting the terminal session.',
       inputSchema: named('release'),

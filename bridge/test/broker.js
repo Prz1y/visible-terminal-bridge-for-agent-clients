@@ -10,14 +10,12 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { startPty } from '../src/pty.js';
 import { TerminalSession } from '../src/session.js';
-import { cliPath, connect, cwd, exec } from './wire.js';
+import { cliPath, connect, cwd, exec, isolatedEnvironment } from './wire.js';
 
 const windows = process.platform === 'win32';
 const runtime = await fs.mkdtemp(path.join(os.tmpdir(), 'vtb-lifecycle-'));
-const env = { ...process.env, VTB_RUNTIME_DIR: runtime, VTB_MAX_SESSIONS: '2', VTB_MAX_VIEWS: '2',
+const env = { ...isolatedEnvironment(runtime), VTB_MAX_SESSIONS: '2', VTB_MAX_VIEWS: '2',
   VTB_RETAIN_SESSIONS: '1', VTB_RETAIN_VIEWS: '1' };
-delete env.VTB_CREDENTIAL_FILE;
-delete env.VTB_BROKER_INSTANCE_ID;
 const file = (...parts) => path.join(runtime, ...parts);
 const json = async name => JSON.parse(await fs.readFile(file(name), 'utf8'));
 const fixture = path.join(cwd, 'test', 'lifetime-fixture.js');

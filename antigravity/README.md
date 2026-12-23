@@ -61,11 +61,17 @@ Notes:
 | `terminal_list` | List sessions, owners and views, optionally filtered by status | No |
 | `terminal_snapshot` | Read active screen, cursor, and revision | No |
 | `terminal_wait` | Wait for literal screen text without sending input | No |
+| `terminal_events` | Read the current grid or wait for one screen or control change | No |
+| `terminal_operation_status` | Look up an input operation UUID on its exact session | No |
+| `terminal_secret_status` | Check an authorized reference and its expiry | No |
+| `terminal_logs` | Page through authorized audit metadata | No |
+| `terminal_replay` | Retrieve an authorized recording page for offline playback | No |
 | `terminal_create` | Start an authorized PTY, optionally with `envRefs` | Yes |
 | `terminal_attach` | Open a verified Windows Terminal view or tab | Yes |
 | `terminal_focus` | Request and check focus by view ID | Yes |
 | `terminal_close_view` | Detach one viewer while retaining the PTY | Yes |
 | `terminal_acquire` | Obtain an input lease when available | Yes |
+| `terminal_renew` | Renew the current lease for its control generation | Yes |
 | `terminal_input` | Submit `line`, `text`, or `keys` with optional `observe` | Yes |
 | `terminal_release` | Release the lease without stopping the PTY | Yes |
 | `terminal_close` | End an explicitly authorized PTY under its current lease | Yes |
@@ -91,6 +97,8 @@ If you want Antigravity to prefer `visible-terminal-bridge` by default for autho
 3. Call `terminal_acquire` and submit a benign command with `terminal_input`. For PowerShell use `line` set to `Write-Output ('AGY_'+'READY')` and `observe` set to `{"text":"AGY_READY"}`. Confirm `reason=matched`, the output and the PID in `snapshot`.
 4. Call `terminal_attach` for the session. Verify `state=attached`, then `terminal_focus` by `viewId`. Confirm the status bar shows `Agent (<agent-name>)`. Typing a key switches that session to `Human` and revokes its lease. Press `Ctrl+]` then `g` to grant control and acquire a fresh lease.
 5. Detach the viewer with `terminal_close_view` and verify the PTY PID and lease persist. Release the lease to leave the session running. To end an explicitly authorized disposable session, keep its valid lease and pass it to `terminal_close` with the exact session UUID and `confirm: true`. Verify `status=exited` before `terminal_forget`. Leave shared brokers running.
+
+Read the [shared client workflow](../bridge/CLIENTS.md) for lease renewal, operation status and bounded observations. The [SSH relay](../bridge/REMOTE.md) uses target-side paths in discovery.
 
 ## CLI fallback and boundaries
 

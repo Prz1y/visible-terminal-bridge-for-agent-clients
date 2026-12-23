@@ -6,6 +6,8 @@
 
 > **当前版本说明**：本文依据当前源码（`bridge` 包版本 `0.2.0-dev.0`）、CLI 帮助、文档与实测结果编写。Windows 11 后端已完成验证；Unix 后端代码路径已具备，但仍需单独进行端到端实测验证。
 
+- [Agent 调用与交接](bridge/CLIENTS.md) · [SSH 转发](bridge/REMOTE.md) · [安装与兼容性验收](bridge/RELEASE.md)
+
 ---
 
 ## 1. 它解决什么问题？
@@ -240,7 +242,7 @@ Codex 有两种工作方式，按需要选择（二者可并存）：
 ```
 
 - 省略 `--agent` 时，适配器会自动生成 `mcp-<8位随机字符>` 作为名称。
-- **默认不加 `--allow-write` 时只暴露 4 个只读工具**；显式加上 `--allow-write` 后才会注册其余 9 个写工具（共 13 个）：
+- MCP 默认提供 9 个只读工具。加上 `--allow-write` 后再开放 10 个工具。每次操作由 Broker 校验实际权限。
 
 | 工具名 | 作用 | 需要 `--allow-write` |
 | --- | --- | --- |
@@ -248,11 +250,17 @@ Codex 有两种工作方式，按需要选择（二者可并存）：
 | `terminal_list` | 列出会话、控制权和视图（可用 `status` 过滤 `active` / `exited` / `lost` / `all`） | 否 |
 | `terminal_snapshot` | 读取当前渲染屏幕、光标和版本号（支持 `since` 增量与 `history`） | 否 |
 | `terminal_wait` | 在不发送输入的情况下等待屏幕出现字面文本 | 否 |
+| `terminal_events` | 读取结构化屏幕或等待一次屏幕、控制权变化 | 否 |
+| `terminal_operation_status` | 按会话 UUID、操作 UUID 查询输入提交状态 | 否 |
+| `terminal_secret_status` | 查看获授权引用的状态和有效期 | 否 |
+| `terminal_logs` | 分页查询授权审计元数据 | 否 |
+| `terminal_replay` | 分页读取获授权的录制记录 | 否 |
 | `terminal_create` | 创建受权 PTY（支持 `envRefs` 与 Windows `wsl: true`） | 是 |
 | `terminal_attach` | 在 Windows Terminal 中打开窗口或标签页视图（`tabOf` / `requestId`） | 是 |
 | `terminal_focus` | 按 `viewId` 请求并验证前台聚焦 | 是 |
 | `terminal_close_view` | 仅断开指定视图，保留底层 PTY、其他视图和控制权 | 是 |
 | `terminal_acquire` | 在会话空闲时申请输入租约 | 是 |
+| `terminal_renew` | 配合当前租约和控制权代次续租 | 是 |
 | `terminal_input` | 在租约下发送 `line` / `text` / `keys`（三选一），可选 `observe` | 是 |
 | `terminal_release` | 释放租约，不关闭或中断会话 | 是 |
 | `terminal_close` | 在明确授权下结束指定会话（运行中需精确 UUID、`confirm: true` 和当前租约） | 是 |

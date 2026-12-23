@@ -23,6 +23,7 @@
     "test:audit": "node test/audit.js && node test/audit-wire.js",
     "test:viewer": "node test/viewer.js",
     "test:relay": "node test/relay.js",
+    "test:adapters": "node test/adapters.js",
     "test:windows": "node test/smoke.js --windows"
   },
   "engines": {

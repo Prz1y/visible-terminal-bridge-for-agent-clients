@@ -101,9 +101,8 @@ def serve(listener, host_key, user_key, env, stopped):
 def run(root, listener):
     envs = []
     for suffix in ("a", "b"):
-        env = {**os.environ, "VTB_RUNTIME_DIR": str(root / suffix)}
-        for name in ("VTB_CREDENTIAL_FILE", "VTB_SSH_HOST", "VTB_BROKER_INSTANCE_ID", "VTB_SSH_RUNTIME_ID"):
-            env.pop(name, None)
+        env = {k: v for k, v in os.environ.items() if not k.upper().startswith("VTB_")}
+        env["VTB_RUNTIME_DIR"] = str(root / suffix)
         envs.append(env)
 
     stopped = threading.Event()

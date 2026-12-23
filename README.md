@@ -6,6 +6,8 @@ Share a single real, user-visible terminal session between a human operator and 
 
 > **Current status**: Based on the current source (`bridge` package version `0.2.0-dev.0`), CLI help, documentation, and verified test results. The Windows 11 backend is verified; the Unix code paths are implemented and still need separate end-to-end validation.
 
+- [Agent workflow](bridge/CLIENTS.md) · [SSH relay](bridge/REMOTE.md) · [Installation and conformance](bridge/RELEASE.md)
+
 ---
 
 ## 1. What Problem Does It Solve?
@@ -240,7 +242,7 @@ The bridge includes a local stdio MCP adapter built on the official `@modelconte
 ```
 
 - If `--agent` is omitted, the adapter generates `mcp-<8-char-id>` automatically.
-- **Without `--allow-write`, only 4 read-only tools are exposed**; adding `--allow-write` registers the other 9 write tools (13 tools total):
+- MCP exposes 9 read-only tools by default and adds 10 tools with `--allow-write`. The broker enforces the effective grant for every call.
 
 | Tool | Role | Requires `--allow-write` |
 | --- | --- | --- |
@@ -248,11 +250,17 @@ The bridge includes a local stdio MCP adapter built on the official `@modelconte
 | `terminal_list` | List sessions, owners and views (filter by `active` / `exited` / `lost` / `all`) | No |
 | `terminal_snapshot` | Read the rendered screen, cursor, and revision (supports `since` diffs and `history`) | No |
 | `terminal_wait` | Wait for literal text on the active screen without sending input | No |
+| `terminal_events` | Read the current grid or wait for one screen or control change | No |
+| `terminal_operation_status` | Look up an input operation UUID on its exact session | No |
+| `terminal_secret_status` | Check an authorized reference and its expiry | No |
+| `terminal_logs` | Page through authorized audit metadata | No |
+| `terminal_replay` | Retrieve an authorized recording page for offline playback | No |
 | `terminal_create` | Start an authorized PTY (supports `envRefs` and Windows `wsl: true`) | Yes |
 | `terminal_attach` | Open a Windows Terminal window or tab view (`tabOf` / `requestId`) | Yes |
 | `terminal_focus` | Request and verify foreground focus by `viewId` | Yes |
 | `terminal_close_view` | Detach only the selected viewer while preserving the PTY, other views, and owner | Yes |
 | `terminal_acquire` | Obtain an input lease when the session is available | Yes |
+| `terminal_renew` | Renew the current lease for its control generation | Yes |
 | `terminal_input` | Submit `line`, `text`, or `keys` (exactly one) under a lease, with optional `observe` | Yes |
 | `terminal_release` | Release the lease without stopping or interrupting the session | Yes |
 | `terminal_close` | End an explicitly authorized PTY (running sessions require exact UUID, `confirm: true`, and current lease) | Yes |

@@ -10,15 +10,13 @@ import * as pty from 'node-pty';
 import xterm from '@xterm/headless';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
-import { connect } from './wire.js';
+import { connect, isolatedEnvironment } from './wire.js';
 
 const exec = promisify(execFile);
 const directory = fileURLToPath(new URL('../', import.meta.url));
 const cliPath = path.join(directory, 'src', 'cli.js');
 const runtime = await fs.mkdtemp(path.join(os.tmpdir(), 'vtb-smoke-'));
-const env = { ...process.env, VTB_RUNTIME_DIR: runtime };
-delete env.VTB_CREDENTIAL_FILE;
-delete env.VTB_BROKER_INSTANCE_ID;
+const env = isolatedEnvironment(runtime);
 const windows = process.platform === 'win32';
 const desktop = process.argv.includes('--windows');
 const shell = windows ? 'powershell.exe' : '/bin/sh';
@@ -282,7 +280,8 @@ try {
   assert.equal(offline.nodePath, process.execPath);
   mcp = await mcpStart(false);
   const readTools = (await mcp.listTools()).tools.map(tool => tool.name);
-  assert.deepEqual(readTools.sort(), ['terminal_info', 'terminal_list', 'terminal_snapshot', 'terminal_wait']);
+  assert.deepEqual(readTools.sort(), ['terminal_events', 'terminal_info', 'terminal_list', 'terminal_logs',
+    'terminal_operation_status', 'terminal_replay', 'terminal_secret_status', 'terminal_snapshot', 'terminal_wait']);
   assert.deepEqual(await mcpCall('terminal_info'), { ...offline, writeEnabled: false });
   const created = await cli('new', '--name', 'smoke-shell', '--program', shell, '--', ...(windows ? ['-NoLogo', '-NoProfile'] : []));
   const session = created.id;

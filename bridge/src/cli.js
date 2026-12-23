@@ -12,15 +12,22 @@ const HELP = `Visible Terminal Bridge
   grant --name NAME --role ROLE [--allow PERMISSION]... [--session ID]... [--view ID]...
   rotate PRINCIPAL_ID                    Replace a delegated credential
   revoke PRINCIPAL_ID                    Revoke a delegated credential
-  secret --stdin [--for PRINCIPAL_ID]      Register a one-use secret from a pipe
+  secret --stdin [--for PRINCIPAL_ID] [--env-name NAME] [--operation-id UUID] [--ttl-ms MS]
+                                         Delegation requires a name or operation ID
+  secret-status --stdin                  Read one reference from a pipe
+  revoke-secret --stdin                  Revoke one reference supplied by pipe
   list [--status active|exited|lost|all] List sessions and views (default all)
   open SESSION [--tab-of VIEW_ID] [--request-id ID] [--read-only]
   focus VIEW_ID                          Request and check foreground focus
   close-view VIEW_ID                     Detach only this viewer
   attach SESSION [--read-only]           Open a human view in this terminal
-  read SESSION [--since REV] [--history N]
+  read SESSION [--since REV] [--history N] [--structured]
+  events SESSION [--since REV] [--generation N] [--timeout MS]
+  logs SESSION_ID [--after N] [--limit N] [--recording] [--jsonl]
   wait SESSION --text TEXT [--timeout MS] [--after REV]
-  acquire SESSION --agent NAME           Obtain an input lease
+  acquire SESSION --agent NAME [--ttl-ms MS]
+  renew SESSION --lease-stdin --generation N [--ttl-ms MS]
+  operation-status SESSION_ID --operation-id UUID
   line SESSION --lease LEASE --text COMMAND [--expect REV]
   text SESSION --lease LEASE (--text TEXT | --stdin) [--expect REV]
   key SESSION --lease LEASE KEY... [--expect REV]
@@ -31,6 +38,9 @@ const HELP = `Visible Terminal Bridge
   stop                                   Stop the broker after sessions exit
   mcp [--allow-write] [--agent NAME]      Start the stdio MCP adapter
 
+Use --lease-stdin instead of --lease for piped leases. Input accepts
+--generation N and --operation-id UUID. Save the UUID before submitting.
+new also accepts --operation-id UUID and --env-refs-stdin (one JSON map).
 line, text and key optionally observe output after submission:
   [--observe | --until TEXT | --quiet MS | --until-exit] [--timeout MS]
 Observation is not proof of success. Never resend on timeout without checking.
@@ -73,16 +83,20 @@ async function stdinText(limit = Infinity) {
   return text;
 }
 
-async function call(method, params, { role, autoStart = false, timeoutMs } = {}) {
-  const { connectBridge, resolveSession } = await import('./ipc.js');
-  const client = await connectBridge({ role, autoStart });
-  try {
-    if (params.session && method !== 'forget' && !params.confirm) params.session = await resolveSession(client, params.session);
-    const result = await client.request(method, params, timeoutMs);
-    console.log(JSON.stringify(result, null, 2));
-  } finally {
-    client.close();
-  }
+async function getLease(values) {
+  requireValue(Boolean(values.lease) !== Boolean(values['lease-stdin']) && !(values['lease-stdin'] && values.stdin),
+    'INVALID_ARGUMENTS', 'Specify one lease source. Only one field can use stdin.');
+  return values.lease || (await stdinText(64)).trim();
+}
+
+async function call(method, params, options = {}) {
+  const { invoke } = await import('./adapter.js');
+  const result = await invoke(method, params, options);
+  if (options.jsonl) {
+    for (const entry of result.entries) console.log(JSON.stringify(entry));
+    const { entries, ...page } = result;
+    console.error(JSON.stringify(page));
+  } else console.log(JSON.stringify(result, null, 2));
 }
 
 async function main() {
@@ -139,18 +153,35 @@ async function main() {
       return;
     }
     case 'secret': {
-      const { values, positionals } = argumentsFor(args, { stdin: BOOLEAN, for: STRING });
+      const { values, positionals } = argumentsFor(args, {
+        stdin: BOOLEAN, for: STRING, 'env-name': STRING, 'operation-id': STRING, 'ttl-ms': STRING,
+      });
       requireValue(values.stdin && !positionals.length, 'INVALID_ARGUMENTS', 'Pipe the value to secret --stdin.');
       const value = (await stdinText(8194)).replace(/\r?\n$/, '');
-      await call('secret', { value, principalId: values.for }, { role: 'control', autoStart: true });
+      await call('secret', { value, principalId: values.for, name: values['env-name'],
+        operationId: values['operation-id'], ttlMs: integer(values['ttl-ms'], 'ttl-ms') },
+      { role: 'control', autoStart: true });
+      return;
+    }
+    case 'secret-status':
+    case 'revoke-secret': {
+      const { values, positionals } = argumentsFor(args, { stdin: BOOLEAN });
+      requireValue(values.stdin && !positionals.length, 'INVALID_ARGUMENTS', 'Pipe the reference to --stdin.');
+      await call(command, { ref: (await stdinText(64)).trim() });
       return;
     }
     case 'new': {
       const { values, positionals } = argumentsFor(args, {
         name: STRING, cwd: STRING, program: STRING, cols: STRING, rows: STRING,
-        'env-ref': { ...STRING, multiple: true }, wsl: BOOLEAN,
+        'env-ref': { ...STRING, multiple: true }, wsl: BOOLEAN, 'env-refs-stdin': BOOLEAN, 'operation-id': STRING,
       });
       const envRefs = Object.create(null);
+      if (values['env-refs-stdin']) {
+        requireValue(!values['env-ref'], 'INVALID_ARGUMENTS', 'Choose one reference source.');
+        const refs = JSON.parse(await stdinText(65536));
+        requireValue(refs && typeof refs === 'object' && !Array.isArray(refs), 'INVALID_ENV', 'Expected a reference map.');
+        Object.assign(envRefs, refs);
+      }
       for (const pair of values['env-ref'] || []) {
         const [key, ref, extra] = pair.split('=');
         requireValue(key && ref && extra === undefined && !Object.hasOwn(envRefs, key),
@@ -158,7 +189,8 @@ async function main() {
         envRefs[key] = ref;
       }
       await call('create', { name: values.name, cwd: values.cwd || (process.env.VTB_SSH_HOST ? undefined : process.cwd()), envRefs, wsl: values.wsl,
-        program: values.program, args: positionals, cols: integer(values.cols, 'cols'), rows: integer(values.rows, 'rows') },
+        operationId: values['operation-id'], program: values.program, args: positionals,
+        cols: integer(values.cols, 'cols'), rows: integer(values.rows, 'rows') },
       { autoStart: true });
       return;
     }
@@ -182,8 +214,26 @@ async function main() {
       return;
     }
     case 'read': {
-      const { values, positionals } = argumentsFor(args, { since: STRING, history: STRING });
-      await call('snapshot', { session: sessionArgument(positionals), since: integer(values.since, 'since'), history: integer(values.history, 'history') });
+      const { values, positionals } = argumentsFor(args, { since: STRING, history: STRING, structured: BOOLEAN });
+      await call('snapshot', { session: sessionArgument(positionals), since: integer(values.since, 'since'),
+        history: integer(values.history, 'history'), structured: values.structured });
+      return;
+    }
+    case 'events': {
+      const { values, positionals } = argumentsFor(args, { since: STRING, timeout: STRING, generation: STRING });
+      await call('events', { session: sessionArgument(positionals), since: integer(values.since, 'since'),
+        generation: integer(values.generation, 'generation'), timeoutMs: integer(values.timeout, 'timeout') });
+      return;
+    }
+    case 'logs': {
+      const { values, positionals } = argumentsFor(args, { after: STRING, limit: STRING, recording: BOOLEAN, jsonl: BOOLEAN });
+      await call(command, { session: sessionArgument(positionals), after: integer(values.after, 'after'),
+        limit: integer(values.limit, 'limit'), recording: values.recording }, { jsonl: values.jsonl });
+      return;
+    }
+    case 'operation-status': {
+      const { values, positionals } = argumentsFor(args, { 'operation-id': STRING });
+      await call(command, { session: sessionArgument(positionals), operationId: values['operation-id'] });
       return;
     }
     case 'wait': {
@@ -195,15 +245,23 @@ async function main() {
       return;
     }
     case 'acquire': {
-      const { values, positionals } = argumentsFor(args, { agent: STRING });
+      const { values, positionals } = argumentsFor(args, { agent: STRING, 'ttl-ms': STRING });
       requireValue(values.agent, 'INVALID_ARGUMENTS', 'Specify an agent name.');
-      await call('acquire', { session: sessionArgument(positionals), agent: values.agent });
+      await call('acquire', { session: sessionArgument(positionals), agent: values.agent,
+        ttlMs: integer(values['ttl-ms'], 'ttl-ms') });
+      return;
+    }
+    case 'renew': {
+      const { values, positionals } = argumentsFor(args, {
+        lease: STRING, 'lease-stdin': BOOLEAN, generation: STRING, 'ttl-ms': STRING,
+      });
+      await call(command, { session: sessionArgument(positionals), lease: await getLease(values),
+        generation: integer(values.generation, 'generation'), ttlMs: integer(values['ttl-ms'], 'ttl-ms') });
       return;
     }
     case 'release': {
-      const { values, positionals } = argumentsFor(args, { lease: STRING });
-      requireValue(values.lease, 'INVALID_ARGUMENTS', 'Specify the current input lease.');
-      await call('release', { session: sessionArgument(positionals), lease: values.lease });
+      const { values, positionals } = argumentsFor(args, { lease: STRING, 'lease-stdin': BOOLEAN });
+      await call('release', { session: sessionArgument(positionals), lease: await getLease(values) });
       return;
     }
     case 'line':
@@ -211,11 +269,13 @@ async function main() {
     case 'key': {
       const { values, positionals } = argumentsFor(args, {
         lease: STRING, text: STRING, stdin: BOOLEAN, expect: STRING,
+        'lease-stdin': BOOLEAN, generation: STRING, 'operation-id': STRING,
         observe: BOOLEAN, until: STRING, quiet: STRING, 'until-exit': BOOLEAN, timeout: STRING,
       });
       const session = command === 'key' ? positionals.shift() : sessionArgument(positionals);
-      requireValue(session && values.lease, 'INVALID_ARGUMENTS', 'Specify a session and its current input lease.');
-      const params = { session, lease: values.lease, expectRevision: integer(values.expect, 'expect') };
+      requireValue(session, 'INVALID_ARGUMENTS', 'Specify a session.');
+      const params = { session, lease: await getLease(values), expectRevision: integer(values.expect, 'expect'),
+        generation: integer(values.generation, 'generation'), operationId: values['operation-id'] };
       if (command === 'key') {
         requireValue(positionals.length && values.text === undefined && !values.stdin, 'INVALID_ARGUMENTS', 'Specify one or more named keys.');
         params.keys = positionals;
@@ -254,10 +314,11 @@ async function main() {
       const { values, positionals } = argumentsFor(args, { confirm: BOOLEAN, stdin: BOOLEAN });
       const session = sessionArgument(positionals);
       if (values.confirm || values.stdin) {
-        requireValue(values.confirm && values.stdin && process.env.VTB_CREDENTIAL_FILE !== undefined,
+        requireValue(values.confirm && values.stdin &&
+          (process.env.VTB_CREDENTIAL_FILE !== undefined || process.env.VTB_SSH_HOST !== undefined),
           'INVALID_ARGUMENTS', 'Delegated close requires --confirm and a piped lease.');
         const lease = (await stdinText(64)).trim();
-        await call('close', { session, confirm: true, lease }, { role: 'agent' });
+        await call('close', { session, confirm: true, lease }, { role: 'agent', exact: true });
       } else await call('close', { session });
       return;
     }

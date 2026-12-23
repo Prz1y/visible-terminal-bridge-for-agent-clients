@@ -131,7 +131,7 @@ After handoff, an agent obtains a new lease with `acquire` and reads the current
 
 ## MCP integration
 
-The official MCP SDK provides a stdio adapter. The default tools are `terminal_info`, `terminal_list`, `terminal_snapshot` and `terminal_wait`. Enable writes only in an approved client configuration.
+The official MCP SDK provides a stdio adapter. The nine default tools cover discovery, snapshots, events, waiting, operation and secret reference status, audit and playback. See [client examples](CLIENTS.md) and [SSH transport](REMOTE.md). Enable writes only in an approved client configuration.
 
 Example local MCP server configuration (adjust the absolute path to the checkout):
 
@@ -142,7 +142,7 @@ Example local MCP server configuration (adjust the absolute path to the checkout
 }
 ```
 
-Write mode adds `terminal_create`, `terminal_acquire`, `terminal_input`, `terminal_release`, `terminal_attach`, `terminal_focus`, `terminal_close_view`, `terminal_close` and `terminal_forget`. They use the same broker as the CLI and viewer.
+Write mode adds `terminal_create`, `terminal_acquire`, `terminal_renew`, `terminal_input`, `terminal_release`, `terminal_attach`, `terminal_focus`, `terminal_close_view`, `terminal_close` and `terminal_forget`. They use the same broker as the CLI and viewer.
 
 The [Codex visible terminal skill](../codex/SKILL.md) includes managed-session routing and retains the native Codex terminal workflow. The bridge can be invoked through the ordinary CLI or an explicitly configured MCP adapter.
 
