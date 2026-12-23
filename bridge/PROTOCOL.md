@@ -49,7 +49,7 @@ line is discarded. Other transports must preserve object boundaries and order.
   Display names only aid discovery. Adapters resolve supported name arguments
   through list before sending the exact ID. Forget and MCP close always require IDs.
 - `open.requestId` is a business operation key scoped to the session, surface
-  kind and target window. It coalesces opening/attached views and defaults to
+  kind, read-only mode and target window. It coalesces opening/attached views and defaults to
   `default`. For agent input, generate a fresh UUID `operationId` per logical
   action. See [input submission and retention](INPUT.md) for query semantics.
   Transport request IDs do not deduplicate input.
@@ -93,12 +93,12 @@ session scope. A view grant never widens the session scope.
 | acquire, renew, release | `lease` on the session. Delegated labels come from the grant. Renew requires the current lease and generation. Optional `ttlMs` applies on acquisition or renewal. |
 | input | `input` and current principal's lease. One of text, one line or named keys. Optional generation, operationId, revision guard and one observation mode. Quiet must be shorter than timeout. |
 | operation-status | `read` on the session. Query one input UUID for the authenticated principal. |
-| open | `open` permits launching an interactive local operator window. A tab also needs visibility of the host view and its session. Launch reuse respects view visibility. |
+| open | `open` permits a local operator window or tab. Pass `readOnly: true` for an observer. The default is interactive. A tab also needs visibility of the host view and its session. Every view descriptor reports its `readOnly` flag. See [native viewers](VIEWER.md). |
 | focus, close-view | `focus` or `close-view` on a visible view. Closing another principal's view additionally needs `close-others`. Check state and reason. Closing preserves the PTY. |
 | attach, view-ready, detach | `attach` on the session. Create a manual viewer, acknowledge rendering, release the connection's view. Omit viewerPid for an immediately ready manual view. Only the local operator can bind a pending desktop launch. |
 | human-input, human-takeover, human-grant | `human-input` on the bound view. Actual input takes control. |
 | human-private | `private-input` on the bound human view. Enter or explicitly confirm the end of [private input](SECRETS.md). |
-| resize | `resize` on the bound view. Only resize-authorized viewers participate in primary election. |
+| resize | `resize` on a bound interactive view. Only resize-authorized interactive viewers participate in primary election. |
 | close | `close` on the session. Agent close requires confirm and matching current lease on running PTYs. Local operator may explicitly close. |
 | forget, stop | `forget` on an exited or lost session. `stop` is operator-only and requires an idle broker. |
 

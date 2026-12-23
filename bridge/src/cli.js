@@ -13,10 +13,10 @@ const HELP = `Visible Terminal Bridge (development prototype)
   revoke PRINCIPAL_ID                    Revoke a delegated credential
   secret --stdin [--for PRINCIPAL_ID]      Register a one-use secret from a pipe
   list [--status active|exited|lost|all] List sessions and views (default all)
-  open SESSION [--tab-of VIEW_ID] [--request-id ID]  Open a window or tab
+  open SESSION [--tab-of VIEW_ID] [--request-id ID] [--read-only]
   focus VIEW_ID                          Request and check foreground focus
   close-view VIEW_ID                     Detach only this viewer
-  attach SESSION                         Open a human view in this terminal
+  attach SESSION [--read-only]           Open a human view in this terminal
   read SESSION [--since REV] [--history N]
   wait SESSION --text TEXT [--timeout MS] [--after REV]
   acquire SESSION --agent NAME           Obtain an input lease
@@ -35,9 +35,10 @@ line, text and key optionally observe output after submission:
 Observation is not proof of success. Never resend on timeout without checking.
 Pass secret references only to new. Never put credentials in command arguments.
 
-In an attached human terminal, any typed input takes control.
-The bottom status bar displays the owner and available handoff shortcuts.
-Ctrl+] g grants control, Ctrl+] t takes control, Ctrl+] d detaches.
+Use --read-only to watch without input or shared resize permission.
+Ctrl+] g hands off the current input context, t takes control, d detaches.
+Ctrl+] c freezes for host selection/copy, u/j page up/down, l returns live.
+Ctrl+] p starts private input, P requests safe disclosure again.
 Ctrl+] Ctrl+] sends a literal Ctrl+] to the underlying program.
 `;
 
@@ -160,8 +161,9 @@ async function main() {
       return;
     }
     case 'open': {
-      const { values, positionals } = argumentsFor(args, { 'tab-of': STRING, 'request-id': STRING });
-      await call('open', { session: sessionArgument(positionals), tabOf: values['tab-of'], requestId: values['request-id'] },
+      const { values, positionals } = argumentsFor(args, { 'tab-of': STRING, 'request-id': STRING, 'read-only': BOOLEAN });
+      await call('open', { session: sessionArgument(positionals), tabOf: values['tab-of'], requestId: values['request-id'],
+        readOnly: values['read-only'] },
         { timeoutMs: 16000 });
       return;
     }
@@ -226,14 +228,14 @@ async function main() {
     }
     case 'attach': {
       const { values, positionals } = argumentsFor(args, {
-        'view-id': STRING, 'runtime-dir': STRING, 'broker-instance': STRING,
+        'view-id': STRING, 'runtime-dir': STRING, 'broker-instance': STRING, 'read-only': BOOLEAN,
       });
       // WT can construct a fresh environment. Select the launching instance
       // before ipc.js resolves any paths or reads a registration.
       if (values['runtime-dir']) process.env.VTB_RUNTIME_DIR = values['runtime-dir'];
       if (values['broker-instance']) process.env.VTB_BROKER_INSTANCE_ID = values['broker-instance'];
       const { connectBridge, resolveSession } = await import('./ipc.js');
-      const client = await connectBridge();
+      const client = await connectBridge({ role: values['read-only'] ? 'observer' : undefined });
       try {
         await attachTerminal(client, await resolveSession(client, sessionArgument(positionals)), values['view-id']);
       } finally {

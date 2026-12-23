@@ -76,7 +76,7 @@ const sessionInfo = object({
 });
 const view = object({
   viewId: uuid, sessionId: uuid, ownerId: uuid, kind: z.enum(['manual', 'window', 'tab']),
-  state: z.enum(['opening', 'attached', 'failed', 'disconnected']), primary: flag,
+  state: z.enum(['opening', 'attached', 'failed', 'disconnected']), primary: flag, readOnly: flag,
   viewerPid: count.nullable(), windowId: label.optional(), windowHandle: count.optional(),
   windowPid: count.optional(), reason: label.optional(),
 });
@@ -206,7 +206,7 @@ export const contract = {
     state: z.enum(['queued', 'sent', 'submitted', 'cancelled', 'rejected', 'unknown']),
     reason: label.nullable(), revision: count.nullable(), generation: count.nullable(),
   })),
-  open: method(target.extend({ tabOf: uuid.optional(), requestId: label.max(128).optional() }), view),
+  open: method(target.extend({ tabOf: uuid.optional(), requestId: label.max(128).optional(), readOnly: flag.optional() }), view),
   focus: method(viewTarget, object({ viewId: uuid, focused: flag, reason: label })),
   'close-view': method(viewTarget, view),
   attach: method(target.extend({ viewId: uuid.optional(), viewerPid: z.int().positive().optional(), ...size.shape }),

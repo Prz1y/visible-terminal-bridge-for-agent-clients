@@ -40,7 +40,7 @@ node src/cli.js attach demo
 
 The attached terminal shows the actual shared PTY screen. Both the human and agent interact with the same shell, environment, and SSH process. For example, enter `ssh -tt user@host` in this shared shell and type the password manually if needed. Keep the normal host-key validation and the test machine's own authorization rules.
 
-The bottom status bar displays the active input owner, session name, and handoff shortcuts. The viewer reserves one row for it, so full-screen programs and the shell cursor remain within the PTY viewport. Pressing Ctrl+] highlights the available prefix commands.
+The bottom status bar displays the active input owner, short session and view IDs, and handoff shortcuts. The viewer reserves one row for it. Use `node src/cli.js attach demo --read-only` to watch without shared input or resize privileges. See [native viewers](VIEWER.md) for copy, local history, private input and host support.
 
 ## Discover and manage views
 
@@ -56,7 +56,7 @@ node src/cli.js focus $view.viewId
 node src/cli.js close-view $tab.viewId
 ```
 
-The corresponding MCP tools are `terminal_attach({session, tabOf?, requestId?})`, `terminal_focus({viewId})` and `terminal_close_view({viewId})`. Use an attached bridge-launched view for `tabOf`. Repeated opens for the same session, surface kind and target window share one opening or attached view. Supply a distinct `--request-id` / `requestId` for an additional view.
+The corresponding MCP tools are `terminal_attach({session, tabOf?, requestId?, readOnly?})`, `terminal_focus({viewId})` and `terminal_close_view({viewId})`. Use an attached bridge-launched view for `tabOf`. Repeated opens for the same session, surface kind, access mode and target window share one opening or attached view. Use `--read-only` or `readOnly: true` to request an observer. Supply a distinct `--request-id` / `requestId` for an additional view.
 
 - `list` and `terminal_list` return an array with all sessions by default. Filter with `--status active|exited|lost|all` or MCP `status`. Active includes closing sessions. Each entry adds `viewerCount` and `views` with stable `viewId`, `sessionId`, `kind`, `state`, `primary`, `viewerPid` and available window identity.
 - Open waits up to 12 seconds for an authenticated attach and renderer acknowledgement. Check `state`. A failed launch returns `failed` with a reason such as `LAUNCH_FAILED` or `ATTACH_TIMEOUT`. The PTY survives. An expired handshake cannot attach later. Inspect `opening`, `attached`, `failed` and `disconnected` records before retrying.
@@ -113,19 +113,21 @@ For MCP use `terminal_create` with `program`, a non-secret `args` array, `envRef
 
 ## Human priority
 
-Viewing the session leaves the current agent lease intact. Whenever actual human input arrives through `attach`, the broker switches the input owner to the human before forwarding the bytes. The former lease becomes invalid, and agents can continue observing the screen. Ownership never interrupts a process that is already running.
+Viewing the session leaves the current agent lease intact. Interactive input takes over from an agent and invalidates its lease. Moving control between two human views requires explicit takeover. Observation follows the broker's disclosure policy. Changing control leaves the running process intact.
 
 The attached user can use these keys:
 
 | Input | Action |
 | --- | --- |
 | Any ordinary keystroke | Take control and forward the input |
-| Ctrl+] then `g` | Grant the session to an agent again |
+| Ctrl+] then `g` | Hand off the current input context, including unfinished text |
 | Ctrl+] then `t` | Take control without sending a shell keystroke |
 | Ctrl+] then `d` | Detach from the session |
+| Ctrl+] then `c`, `u`, `j` or `l` | Freeze for host copy, page up, page down or resume live display |
+| Ctrl+] then `p` or `P` | Request private input or request safe disclosure |
 | Ctrl+] then Ctrl+] | Send the literal control key |
 
-After the user grants control, an agent obtains a new lease with `acquire`. A stale lease cannot be reused. Multiple agents may inspect a session, and one agent at a time holds an input lease. The first viewer authorized to resize controls the PTY window size. Passive viewers never enter this election.
+After handoff, an agent obtains a new lease with `acquire` and reads the current screen before sending input. The first interactive viewer authorized to resize controls the PTY window size. Passive viewers never enter this election.
 
 ## MCP integration
 
@@ -156,6 +158,6 @@ For Google Antigravity, see the [Antigravity integration](../antigravity/README.
 
 ## Current capabilities and compatibility
 
-The viewer renders the live text screen, colors, and cursor. The agent can request bounded scrollback. Mouse interactions, image/graphics protocols, human viewer scrollback navigation, and complete terminal recording are pending future development. A `line` response confirms input submission; use a screen marker, command-specific evidence, or the existing test runner for command completion and exit status. Session process exit is reported separately.
+The native viewer renders the structured text screen, colors and cursor. It supports bounded history, host selection, SGR cell mouse events and bracketed paste. Image and graphics protocols are unsupported. Use command-specific evidence for completion and check session exit separately.
 
 Run `npm run test:protocol` and `npm run test:access` for the independent wire and authorization suites. Run `npm test` for the CLI, real PTYs and manual viewers, status bars, leases, observations, synthetic environment delivery, filtering, closure and official SDK stdio MCP tests. `npm run test:windows` also opens actual Windows Terminal windows and a tab, checks focus, detach, reopening, failure handling and the foreground broker. Keep the desktop free during that test. Typing or scrolling in a test viewer can take control. Tests create private temporary runtimes and use no remote hardware.

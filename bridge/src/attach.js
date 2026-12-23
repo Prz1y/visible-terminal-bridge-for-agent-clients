@@ -1,24 +1,28 @@
 import { BridgeError, requireValue } from './errors.js';
+import { styledLine } from './screen.js';
+import { viewerInput } from './viewer-input.js';
 
 const PREFIX = '\x1d'; // Ctrl+]
-const RESET_VIEW = '\x1b[0m\x1b[?1l\x1b[?66l\x1b[?2004l\x1b[?7h\x1b[?25h\x1b[?1049l';
-const START_VIEW = '\x1b[?1049h\x1b[?1004l\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?7l\x1b[2J\x1b[H';
+const MOUSE_OFF = '\x1b[?9l\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l';
+const RESET_VIEW = MOUSE_OFF + '\x1b[0m\x1b[?1l\x1b[?66l\x1b[?2004l\x1b[?7h\x1b[?25h\x1b[?1049l';
+const START_VIEW = '\x1b[?1049h\x1b[?1004l\x1b[?2004h\x1b[?7l\x1b[2J\x1b[H';
+const MOUSE = { vt200: 1000, drag: 1002, any: 1003 };
 
-function safeTitle(value) {
-  return Array.from(String(value).replace(/[\x00-\x1f\x7f-\x9f]/g, '')).slice(0, 80).join('');
+function safeText(value) {
+  return String(value).replace(/[\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/g, '');
 }
 
 function viewportSize(output) {
-  return { cols: output.columns, rows: Math.max(1, output.rows - 1) };
+  return { cols: Math.max(2, Math.min(1000, output.columns)), rows: Math.max(1, Math.min(500, output.rows - 1)) };
 }
 
-function fitStatus(text, columns) {
+function fit(text, columns) {
   let result = '';
   let used = 0;
-  for (const character of text) {
-    // Reserve two cells for non-ASCII characters so status text cannot wrap
-    // into the shell viewport, even with wide session or agent names.
-    const width = character.codePointAt(0) > 0x7f ? 2 : 1;
+  for (const character of safeText(text)) {
+    // History and labels lack cell metadata. Reserve two cells for non-ASCII
+    // glyphs, keeping combining marks with the preceding glyph.
+    const width = /\p{Mark}/u.test(character) ? 0 : character.codePointAt(0) > 0x7f ? 2 : 1;
     if (used + width > columns) break;
     result += character;
     used += width;
@@ -27,132 +31,164 @@ function fitStatus(text, columns) {
 }
 
 class TerminalView {
-  constructor(output, interactive) {
-    this.interactive = interactive;
+  constructor(output, session, viewId, access, invalidateInput) {
     this.output = output;
+    this.identity = `S:${session.slice(0, 8)} V:${viewId.slice(0, 8)}`;
+    this.viewId = viewId;
+    this.access = access;
+    this.invalidateInput = invalidateInput;
+    this.interactive = access.permissions.includes('human-input');
     this.rows = [];
     this.revision = -1;
-    this.size = null;
-    this.modes = null;
-    this.session = '';
-    this.controlGeneration = -1;
-    this.currentControl = null;
-    this.prefix = false;
     this.message = '';
-    this.frame = null;
-    this.viewport = null;
   }
 
-  title(message) {
-    this.output.write(`\x1b]0;Visible Terminal Bridge | ${safeTitle(this.session)} | ${safeTitle(message)}\x07`);
+  get masked() {
+    return this.control?.private && this.control.viewId !== this.viewId;
   }
 
-  control(control) {
-    if (control.generation <= this.controlGeneration) return;
-    this.controlGeneration = control.generation;
-    this.currentControl = control;
+  get mouseMode() {
+    const modes = this.frame?.modes;
+    return this.interactive && !this.copy && !this.masked && modes?.sgrMouse && MOUSE[modes.mouseTracking];
+  }
+
+  setControl(control) {
+    const prior = this.control;
+    if (prior && control.generation < prior.generation) return;
+    if (prior && control.generation === prior.generation && control.expiresAt === prior.expiresAt &&
+        control.private === prior.private && control.viewId === prior.viewId) return;
+    this.control = control;
     this.message = '';
-    this.title(control.owner === 'agent' ? `Agent: ${control.agent}` :
-      control.owner === 'human' ? 'Human control | Ctrl+] g to grant' : 'Available for an agent');
-    this.redrawStatus();
+    if (prior?.owner === 'agent' && control.owner === 'available' &&
+        prior.expiresAt && Date.parse(prior.expiresAt) <= Date.now()) this.message = 'Agent lease expired';
+    if (prior && (control.private !== prior.private || control.private && control.viewId !== prior.viewId)) {
+      // Invalidate the frozen screen and any pending history result before
+      // drawing a disclosure boundary. Only a new broker frame may restore it.
+      this.copy = null;
+      this.prefix = false;
+      this.invalidateInput();
+      this.frame = null;
+      this.rows = [];
+      this.output.write('\x1b[?25l\x1b[0m\x1b[2J\x1b[H');
+    }
+    // Titles are metadata. Do not include command text, names or error text.
+    const owner = control.private ? 'Private' : control.owner;
+    this.output.write(`\x1b]0;VTB ${this.identity} | ${this.interactive ? owner : 'Read only'}\x07`);
   }
 
-  showMessage(message) {
+  show(message) {
     this.message = message;
-    this.title(message);
-    this.redrawStatus();
+    this.draw();
   }
 
-  setPrefix(active) {
-    this.prefix = active;
-    this.redrawStatus();
-  }
-
-  statusSequence() {
-    if (this.output.rows < 2 || !this.currentControl) return '';
-    const { owner, agent } = this.currentControl;
-    const label = this.frame?.status === 'lost' ? 'Lost' : this.frame?.status === 'exited' ? 'Exited' :
-      owner === 'agent' ? `Agent (${safeTitle(agent)})` : owner === 'human' ? 'Human' : 'Available';
-    const ownerStyle = owner === 'agent' ? '\x1b[1;97;44m' :
+  status() {
+    if (this.output.rows < 2) return '';
+    const { owner, agent, principalId, viewId, disconnected } = this.control;
+    const who = viewId === this.viewId ? fit(this.access.displayName, 24).text : principalId?.slice(0, 8);
+    let label = owner === 'agent' ? `Agent (${fit(agent, 32).text})` :
+      owner === 'human' ? `Human (${who ?? 'operator'})${disconnected ? ' disconnected' : ''}` : 'Available';
+    if (this.masked) label = 'Private - observation suspended';
+    else if (this.control.private || this.frame?.private) label = 'Private | ' + label;
+    if (this.ended) label = this.ended;
+    const style = owner === 'agent' ? '\x1b[1;97;44m' :
       owner === 'human' ? '\x1b[1;30;42m' : '\x1b[1;30;43m';
-    const barStyle = '\x1b[0;97;100m';
-    const ownerPart = fitStatus(` Control: ${label} `, this.output.columns);
-    const detail = !this.interactive ? ' | Read only | Ctrl+] d Detach' : this.prefix ? ' | Prefix: g Grant | t Take | d Detach | Ctrl+] Literal' :
-      ` | ${safeTitle(this.session)} | ${this.message ? safeTitle(this.message) : 'Ctrl+] g Grant | Ctrl+] t Take | Ctrl+] d Detach'}`;
-    const detailPart = fitStatus(detail, this.output.columns - ownerPart.columns);
-    return `\x1b[${this.output.rows};1H${barStyle}\x1b[2K${ownerStyle}${ownerPart.text}${barStyle}${detailPart.text}\x1b[K\x1b[0m`;
+    const bar = '\x1b[0;97;100m';
+    const header = fit(` ${this.interactive ? '' : 'Read only | '}Control: ${label} `, this.output.columns);
+    const hints = this.masked ? 'Ctrl+] d Detach' :
+      this.copy ? `Copy | ${this.copy.offset} lines back | PgUp/PgDn | Esc Live` :
+      !this.interactive ? 'Ctrl+] u History | c Copy | d Detach' :
+      this.prefix ? 'Prefix: g Grant | t Take | d Detach | c Copy | u Up | p/P Private | Ctrl+] Literal' :
+      this.control.private ? 'Ctrl+] P End private | d Detach' :
+      'Ctrl+] g Grant | Ctrl+] t Take | Ctrl+] d Detach | c Copy | u Up';
+    const state = this.ended ? '' : this.attached ? 'Attached | ' : 'Opening | ';
+    const detail = fit(` | ${this.identity} | ${state}${this.message || hints}`, this.output.columns - header.columns);
+    return `\x1b[${this.output.rows};1H${bar}\x1b[2K${style}${header.text}${bar}${detail.text}\x1b[0m`;
   }
 
-  cursorSequence() {
-    const size = viewportSize(this.output);
-    const cursor = this.frame.cursor;
-    const row = Math.min(cursor.row + 1, size.rows);
-    const col = Math.min(cursor.col + 1, size.cols);
-    return `\x1b[0m\x1b[${row};${col}H\x1b[?25h`;
-  }
-
-  redrawStatus() {
-    if (!this.frame) return;
-    const bar = this.statusSequence();
-    if (bar) this.output.write(`\x1b[?25l${bar}${this.cursorSequence()}`);
-  }
-
-  resize() {
-    if (this.frame) this.render(this.frame);
+  draw() {
+    const viewport = viewportSize(this.output);
+    const frame = this.frame;
+    const copy = this.copy;
+    const grid = copy?.grid || frame?.grid;
+    const history = copy?.history ?? [];
+    const start = Math.max(0, history.length - (copy?.offset ?? 0));
+    const count = Math.min(viewport.rows, history.length + (grid?.length ?? 0) - start);
+    let output = '\x1b[?25l';
+    if (this.cols !== viewport.cols || this.height !== viewport.rows) {
+      this.cols = viewport.cols;
+      this.height = viewport.rows;
+      this.rows = [];
+      output += '\x1b[0m\x1b[2J\x1b[H';
+    }
+    for (let row = 0; row < Math.max(count, this.rows.length); row++) {
+      const index = start + row;
+      const line = row >= count ? '' : index < history.length ?
+        fit(history[index], viewport.cols).text : styledLine(grid[index - history.length], viewport.cols);
+      if (line !== this.rows[row]) {
+        output += `\x1b[${row + 1};1H\x1b[0m\x1b[2K${line}`;
+        this.rows[row] = line;
+      }
+    }
+    this.rows.length = count;
+    const modes = frame && !copy && this.interactive ? frame.modes : {};
+    const mouse = this.mouseMode;
+    const inputModes = `\x1b[?1${modes.applicationCursorKeys ? 'h' : 'l'}\x1b[?66${modes.applicationKeypad ? 'h' : 'l'}` +
+      MOUSE_OFF + (mouse ? `\x1b[?1006h\x1b[?${mouse}h` : '');
+    if (this.inputModes !== inputModes) {
+      this.inputModes = inputModes;
+      output += inputModes;
+    }
+    output += this.status();
+    const cursor = frame?.cursor;
+    if (cursor && cursor.visible && !copy && cursor.row < viewport.rows && cursor.col < viewport.cols) {
+      output += `\x1b[${cursor.row + 1};${cursor.col + 1}H\x1b[?25h`;
+    }
+    this.output.write(output);
   }
 
   render(frame) {
-    if (frame.revision < this.revision) return;
-    this.session = frame.name;
+    if (frame.revision < this.revision || this.control && frame.control.generation < this.control.generation) return;
+    this.setControl(frame.control);
+    if (this.masked) return;
     this.frame = frame;
-    this.control(frame.control);
-    const { cols, rows } = frame.size;
-    const viewport = viewportSize(this.output);
-    let output = '\x1b[?25l';
-    if (!this.size || this.size.cols !== cols || this.size.rows !== rows ||
-      !this.viewport || this.viewport.cols !== viewport.cols || this.viewport.rows !== viewport.rows) {
-      this.rows = [];
-      this.size = frame.size;
-      this.viewport = viewport;
-      output += '\x1b[0m\x1b[2J\x1b[H';
-    }
-    for (let row = 0; row < frame.rows.length; row++) {
-      if (frame.rows[row] !== this.rows[row] && row < viewport.rows) {
-        output += `\x1b[${row + 1};1H\x1b[0m\x1b[2K${frame.rows[row]}`;
-      }
-    }
-    // Only input-related modes are mirrored to the outer terminal. Display
-    // modes and buffer operations belong to the headless terminal renderer.
-    if (JSON.stringify(frame.modes) !== JSON.stringify(this.modes)) {
-      const modes = frame.modes;
-      output += `\x1b[?1${modes.applicationCursorKeys ? 'h' : 'l'}`;
-      output += `\x1b[?66${modes.applicationKeypad ? 'h' : 'l'}`;
-      output += `\x1b[?2004${modes.bracketedPaste ? 'h' : 'l'}`;
-      this.modes = modes;
-    }
-    output += this.statusSequence() + this.cursorSequence();
-    this.output.write(output);
-    this.rows = frame.rows;
     this.revision = frame.revision;
+    if (!this.copy) this.draw();
+  }
+
+  async scroll(client, session, direction) {
+    if (direction === 'l') {
+      this.copy = null;
+      this.show('');
+      return;
+    }
+    if (!this.frame || this.control.private || this.frame.private) return this.show('History unavailable');
+    const copy = this.copy ??= { grid: this.frame.grid, offset: 0 };
+    this.show('');
+    if (direction === 'c') return;
+    if (!this.access.permissions.includes('history')) return this.show('History permission required | Esc Live');
+    if (!copy.history) {
+      copy.request ??= client.request('snapshot', { session, history: 1000, structured: true });
+      const snapshot = await copy.request;
+      if (this.copy !== copy || snapshot.private) return;
+      copy.history = snapshot.history ?? [];
+      copy.grid = snapshot.grid;
+    }
+    const amount = direction === 'u' ? this.height : -this.height;
+    copy.offset = Math.max(0, Math.min(copy.history.length, copy.offset + amount));
+    this.show('');
   }
 }
 
-export async function attachTerminal(client, session, viewId) {
-  const input = process.stdin;
-  const output = process.stdout;
+export async function attachTerminal(client, session, viewId, { input = process.stdin, output = process.stdout } = {}) {
   requireValue(input.isTTY && output.isTTY && typeof input.setRawMode === 'function',
     'TERMINAL_REQUIRED', 'Run attach in a real interactive terminal.');
 
-  const { permissions } = client.hello.access;
-  const interactive = permissions.includes('human-input');
-  const view = new TerminalView(output, interactive);
+  const { access } = client.hello;
   const queued = [];
-  let ready = false;
+  let view;
   let finished = false;
-  let exited = false;
-  let prefix = false;
-  let pendingEscape = '';
-  let escapeTimer;
+  let switchingPrivate = false;
+  let privateRequested = false;
   let finish;
   let failure;
   const done = new Promise(resolve => { finish = message => {
@@ -163,96 +199,129 @@ export async function attachTerminal(client, session, viewId) {
 
   function handleEvent(message) {
     if (finished) return;
-    if (!ready) {
+    if (!view) {
       queued.push(message);
       return;
     }
-    if (message.event === 'detach') finish('Detached by the bridge.');
+    if (message.sessionId !== session || message.viewId !== viewId) return;
+    if (message.event === 'detach') finish(view.ended || 'Detached by the bridge.');
     else if (message.event === 'frame') view.render(message.frame);
-    else if (message.event === 'control') view.control(message.control);
-    else if (message.event === 'lost') {
-      exited = true;
-      view.showMessage('PTY lost. Process outcome unknown. Press any key to detach.');
-    } else if (message.event === 'exit') {
-      exited = true;
-      view.showMessage(`Session exited (${message.info.exit?.exitCode ?? 'unknown'}). Press any key to detach.`);
+    else if (message.event === 'control') {
+      view.setControl(message.control);
+      view.draw();
+    } else if (message.event === 'lost' || message.event === 'exit') {
+      view.ended = message.event === 'lost' ? 'PTY lost. Outcome unknown.' :
+        `Exited (${message.info.exit?.exitCode ?? 'unknown'})`;
+      view.show('Press any key to detach.');
     }
   }
 
   function reportError(error) {
     if (finished) return;
-    if (error.code === 'DISCONNECTED') finish('Bridge connection closed.');
-    else if (error.code === 'SESSION_EXITED') {
-      exited = true;
-      view.showMessage('Session exited. Press any key to detach.');
-    } else view.showMessage(error.message);
+    if (error.code === 'DISCONNECTED') return handleClose();
+    if (['SESSION_EXITED', 'SESSION_LOST'].includes(error.code)) view.ended = error.code;
+    const message = {
+      PRIVATE_SESSION: 'Private session. Observation suspended.',
+      PRIVATE_RESIDUE: 'Still private. Clear the program screen before disclosing.',
+      HUMAN_CONTROL: 'Another person has control. Ctrl+] t to take over.',
+      LEASE_REVOKED: 'Lease revoked. Check control.',
+      STATE_UNKNOWN: 'Outcome unknown. Check before retrying.',
+      REQUEST_TIMEOUT: 'Timed out. Check before retrying.',
+    }[error.code];
+    view.show(message || (error instanceof BridgeError ? error.code : 'Viewer request failed'));
   }
 
   function request(method, params = {}) {
-    if (!interactive && method.startsWith('human-')) return;
-    client.request(method, { ...params, viewId }).catch(reportError);
+    if (finished || !view.interactive || view.masked || switchingPrivate) return;
+    switchingPrivate = method === 'human-private';
+    client.request(method, { ...params, viewId }).then(result => {
+      if (finished || method === 'resize') return;
+      const control = result.control ?? result;
+      if (control.generation < view.control.generation) return;
+      view.setControl(control);
+      if (method === 'human-grant') view.show('Current input handed off. No Enter sent.');
+      else if (method === 'human-takeover') view.show('You have control.');
+      else if (method === 'human-private') {
+        const confirmed = view.control.private === params.active && (!params.active || view.control.viewId === viewId);
+        if (confirmed) privateRequested = false;
+        view.show(confirmed ? params.active ? 'Private input active' : 'Private mode ended' : 'Private mode not confirmed');
+      }
+    }).catch(reportError).finally(() => {
+      if (method === 'human-private') switchingPrivate = false;
+    });
   }
 
-  function handleInput(chunk) {
-    if (exited) { finish('Detached.'); return; }
+  function send(text) {
+    if (!text || finished || view.copy) return;
+    if (!view.interactive) return view.show('Read only. Nothing sent.');
+    if (switchingPrivate) return view.show('Wait for private mode confirmation. Nothing sent.');
+    if (privateRequested) return view.show('Private input unconfirmed. Ctrl+] p retry, P cancel.');
+    request('human-input', { text, ...(view.control.private ? { private: true } : {}) });
+  }
+
+  function keys(chunk) {
+    if (finished) return;
+    if (view.ended) return finish(view.ended);
+    if (view.copy && !view.prefix && chunk[0] !== PREFIX) {
+      const direction = { '\x1b[5~': 'u', '\x1b[6~': 'j', '\x1b': 'l' }[chunk];
+      if (direction) view.scroll(client, session, direction).catch(reportError);
+      return;
+    }
     let text = '';
-    const flush = () => {
-      if (text) request('human-input', { text });
-      text = '';
-    };
     for (const character of chunk) {
-      if (!prefix) {
+      if (!view.prefix) {
         if (character === PREFIX) {
-          flush();
-          prefix = true;
-          view.setPrefix(true);
+          send(text);
+          text = '';
+          view.prefix = true;
+          view.show('');
         } else text += character;
         continue;
       }
-      prefix = false;
-      view.setPrefix(false);
-      if (character === 'd') {
-        flush();
-        finish('Detached. The shared session remains available.');
-        return;
-      }
-      if (character === 'g') request('human-grant');
+      view.prefix = false;
+      view.show('');
+      if (character === 'd') return finish('Detached. The shared session remains available.');
+      if ('cujl'.includes(character)) view.scroll(client, session, character).catch(reportError);
+      else if (character === 'g' && view.control.private) view.show('End private mode before handoff.');
+      else if (character === 'g') request('human-grant');
       else if (character === 't') request('human-takeover');
-      else if (character === PREFIX) text += PREFIX;
+      else if (character === 'p' || character === 'P') {
+        if (switchingPrivate || !view.interactive || view.masked) return;
+        if (character === 'P' && privateRequested && !view.control.private) {
+          privateRequested = false;
+          return view.show('Private request cancelled. Normal input active.');
+        }
+        privateRequested = character === 'p';
+        if (access.permissions.includes('private-input')) request('human-private', { active: character === 'p' });
+        else view.show('Private input permission required');
+        // Do not submit text typed in the same chunk as a privacy transition,
+        // including when the operator lacks permission or the request fails.
+        return;
+      } else if (character === PREFIX) text += PREFIX;
       else text += PREFIX + character;
     }
-    flush();
+    send(text);
   }
 
-  function handleTerminalInput(chunk) {
-    clearTimeout(escapeTimer);
-    // Focus reports can already be queued by the outer terminal when attach
-    // disables focus tracking. They are terminal events, not human keystrokes.
-    let text = (pendingEscape + chunk).replace(/\x1b\[[IO]/g, '');
-    pendingEscape = '';
-    if (text.endsWith('\x1b[')) {
-      pendingEscape = '\x1b[';
-      text = text.slice(0, -2);
-    } else if (text.endsWith('\x1b')) {
-      pendingEscape = '\x1b';
-      text = text.slice(0, -1);
-    }
-    if (text) handleInput(text);
-    if (pendingEscape) {
-      escapeTimer = setTimeout(() => {
-        const remaining = pendingEscape;
-        pendingEscape = '';
-        if (!finished) handleInput(remaining);
-      }, 20);
-    }
-  }
-
+  const parser = viewerInput({
+    keys,
+    paste(text) {
+      send(view.frame?.modes.bracketedPaste ? `\x1b[200~${text}\x1b[201~` : text);
+    },
+    mouse(sequence, button, col, row) {
+      const size = viewportSize(output);
+      if (!view.mouseMode || (button & 32) && (button & 3) === 3) return;
+      if (col > 0 && col <= Math.min(size.cols, view.frame.size.cols) &&
+          row > 0 && row <= Math.min(size.rows, view.frame.size.rows)) send(sequence);
+    },
+    warning: message => view.show(message),
+  });
   const handleResize = () => {
-    view.resize();
-    if (permissions.includes('resize')) request('resize', viewportSize(output));
+    view.draw();
+    if (access.permissions.includes('resize')) request('resize', viewportSize(output));
   };
   const handleSignal = () => finish('Detached. The shared session remains available.');
-  const handleClose = () => finish('Bridge connection closed.');
+  const handleClose = () => finish(`Disconnected. Outcome unknown. Reattach to ${session} if still running.`);
   const originalRawMode = input.isRaw;
 
   client.on('event', handleEvent);
@@ -265,29 +334,40 @@ export async function attachTerminal(client, session, viewId) {
     input.setRawMode(true);
     input.setEncoding('utf8');
     output.write(START_VIEW);
-    ready = true;
+    view = new TerminalView(output, session, viewId, access, parser.invalidate);
     view.render(frame);
-    if (frame.status === 'lost') handleEvent({ event: 'lost', info: frame });
-    if (frame.status === 'exited') handleEvent({ event: 'exit', info: frame });
+    if (frame.status === 'lost' || frame.status === 'exited') {
+      handleEvent({ event: frame.status === 'lost' ? 'lost' : 'exit', info: frame, sessionId: session, viewId });
+    }
     for (const message of queued) handleEvent(message);
     queued.length = 0;
+    if (finished) {
+      failure = await done;
+      return;
+    }
 
-    input.on('data', handleTerminalInput);
+    input.on('data', parser.write);
     input.resume();
     output.on('resize', handleResize);
     process.on('SIGINT', handleSignal);
     process.on('SIGTERM', handleSignal);
-    if (registered && !finished) request('view-ready');
+    const ready = await client.request('view-ready', { viewId });
+    if (ready.state !== 'attached') finish(`Viewer ${ready.state}: ${ready.reason}`);
+    else if (!finished) {
+      view.attached = true;
+      view.draw();
+    }
     failure = await done;
   } catch (error) {
-    failure = error instanceof BridgeError ? error.message : 'The visible viewer failed.';
+    failure = error instanceof BridgeError ? error.code : 'The visible viewer failed.';
     throw error;
   } finally {
     finished = true;
-    clearTimeout(escapeTimer);
-    input.off('data', handleTerminalInput);
+    parser.dispose();
+    input.off('data', parser.write);
     input.pause();
-    if (ready) {
+    if (view) {
+      view.copy = null;
       input.setRawMode(originalRawMode);
       output.write(RESET_VIEW);
     }
@@ -296,6 +376,6 @@ export async function attachTerminal(client, session, viewId) {
     process.off('SIGTERM', handleSignal);
     client.off('event', handleEvent);
     client.off('closed', handleClose);
-    if (failure && ready) output.write(`${failure}\n`);
+    if (failure && view) output.write(`${failure}\n`);
   }
 }

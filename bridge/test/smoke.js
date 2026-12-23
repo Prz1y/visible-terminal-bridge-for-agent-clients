@@ -229,6 +229,24 @@ async function exerciseWindows(first, second, lease, witness, hello) {
     assert.equal(item.control.generation, before.control.generation);
   }
   console.log('PASS simultaneous open, two persistent WT windows, tab, primary succession, detach and reopen');
+  const watching = await cli('open', session, '--read-only');
+  assert.equal(watching.state, 'attached');
+  assert.equal(watching.readOnly, true);
+  assert.equal(watching.primary, false);
+  assert.ok(watching.windowHandle && reopened.windowHandle);
+  assert.notEqual(watching.viewId, reopened.viewId);
+  assert.notEqual(watching.windowHandle, reopened.windowHandle);
+  assert.equal(gone(watching.viewerPid), false);
+  const observed = await witness.call('list');
+  const observedA = observed.find(item => item.id === session);
+  assert.equal(observedA.views.find(view => view.viewId === reopened.viewId).primary, true);
+  assert.equal(observedA.control.generation, after.find(item => item.id === session).control.generation);
+  await cli('close-view', watching.viewId);
+  await eventually(() => gone(watching.viewerPid), 'WT observer exits on its own');
+  assert.equal(gone(reopened.viewerPid), false);
+  assert.equal(gone(tab.viewerPid), false);
+  assert.equal(gone(first.pid) || gone(second.pid), false);
+  console.log('PASS separate read-only WT viewer leaves both sessions, primary and control intact');
   return { reopened, tab };
 }
 
@@ -337,6 +355,45 @@ try {
   await new Promise(resolve => setTimeout(resolve, 200));
   assert.equal((await cli('read', session)).control.owner, 'agent');
 
+  // Exercise the real CLI and a second native terminal. A read-only view
+  // keeps a local copy/scroll position, even on a much smaller display.
+  const observer = new xterm.Terminal({ cols: 94, rows: 28, allowProposedApi: true });
+  const watchText = () => Array.from({ length: observer.rows }, (_, row) =>
+    observer.buffer.active.getLine(observer.buffer.active.baseY + row)?.translateToString(true) || '').join('\n');
+  otherViewer = pty.spawn(process.execPath, [cliPath, 'attach', session, '--read-only'],
+    { cols: 94, rows: 28, cwd: directory, env, useConptyDll: windows });
+  otherViewer.onData(data => observer.write(data));
+  let watchExited = false;
+  otherViewer.onExit(() => { watchExited = true; });
+  await eventually(() => watchText().includes('Read only | Control: Agent (smoke-cli-a)') &&
+    watchText().includes('Attached |'), 'read-only status');
+  const watched = (await cli('list')).find(item => item.id === session);
+  const watch = watched.views.find(view => view.readOnly);
+  assert.equal(watch.primary, false);
+  assert.equal(watch.state, 'attached');
+  assert.ok(watchText().includes(`S:${session.slice(0, 8)} V:${watch.viewId.slice(0, 8)}`));
+  assert.deepEqual(watched.size, { cols: 120, rows: 34 });
+  await cli('line', session, '--lease', leaseA, '--text', windows
+    ? "1..56 | ForEach-Object { 'VTB_HISTORY_' + $_ }"
+    : 'i=1; while [ "$i" -le 56 ]; do echo VTB_HISTORY_$i; i=$((i+1)); done', '--until', 'VTB_HISTORY_56');
+  otherViewer.write('FORBIDDEN\r\x1dt\x1dg\x1dc');
+  await eventually(() => watchText().includes('Copy | 0'), 'frozen native view');
+  otherViewer.write('\x1b[5~');
+  await eventually(() => watchText().includes('VTB_HISTORY_12'), 'historical output in the observer');
+  observer.resize(90, 26);
+  otherViewer.resize(90, 26);
+  otherViewer.write('\x1dl');
+  await eventually(() => watchText().includes('Ctrl+] u'), 'return to live display');
+  const stillControlled = await cli('read', session);
+  assert.equal(stillControlled.control.generation, watched.control.generation);
+  assert.deepEqual(stillControlled.size, watched.size);
+  assert.ok(!stillControlled.lines.join('\n').includes('FORBIDDEN'));
+  otherViewer.write('\x1dd');
+  await eventually(() => watchExited, 'read-only viewer detach');
+  otherViewer = undefined;
+  observer.dispose();
+  console.log('PASS native read-only viewer, local history, copy freeze, resize isolation and live return');
+
   let secondOutput = '';
   let secondExited = false;
   otherViewer = pty.spawn(process.execPath, [cliPath, 'attach', secondSession], { cols: 120, rows: 35, cwd: directory, env, useConptyDll: windows });
@@ -369,6 +426,7 @@ try {
   await eventually(() => statusLine().includes('Control: Available'), 'the status bar displays the available state');
   const leaseB = (await cli('acquire', session, '--agent', 'smoke-cli-b')).lease;
   assert.notEqual(leaseA, leaseB);
+  assert.equal((await cli('read', session)).control.agent, 'smoke-cli-b');
   await eventually(() => statusLine().includes('Control: Agent (smoke-cli-b)'), 'the status bar displays the new agent');
   await cli('line', session, '--lease', leaseB, '--text', windows
     ? "Write-Output ('BRIDGE_RESUMED_'+($bridgeValue+1))"

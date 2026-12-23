@@ -17,12 +17,12 @@ export function launch(view, fail) {
   }
   if (!process.env.LOCALAPPDATA) return fail('LAUNCH_FAILED');
   const wt = path.join(process.env.LOCALAPPDATA, 'Microsoft', 'WindowsApps', 'wt.exe');
-  const title = `VTB ${view.session.name.replace(/[^a-zA-Z0-9_.-]/g, '_').slice(0, 32)} ${view.viewId}`;
+  const title = `VTB ${view.session.id.slice(0, 8)} ${view.viewId}${view.readOnly ? ' [read only]' : ''}`;
   view.title = title;
   const launcher = spawn(wt, [
     '-w', view.windowId, 'new-tab', '--title', title, '--suppressApplicationTitle',
     process.execPath, cliPath, 'attach', view.session.id, '--view-id', view.viewId, '--runtime-dir', runtimeDirectory,
-    '--broker-instance', identity.brokerInstanceId,
+    '--broker-instance', identity.brokerInstanceId, ...(view.readOnly ? ['--read-only'] : []),
   ], { stdio: 'ignore' });
   launcher.once('error', () => fail('LAUNCH_FAILED'));
   launcher.once('exit', code => { if (code !== 0) fail('LAUNCH_FAILED'); });

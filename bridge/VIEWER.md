@@ -1,0 +1,108 @@
+# Native terminal views
+
+Run these commands from the bridge package with an approved credential and
+the same runtime as the session. Use matching protocol 2 candidate builds.
+The viewer consumes the broker's [structured screen](SCREEN.md), input
+arbitration and disclosure policy. Older candidates lack required grid,
+control and view metadata.
+
+```powershell
+node src/cli.js attach demo --read-only
+node src/cli.js attach demo
+```
+
+Each command runs in its own interactive terminal. A manual attachment
+also works in an existing interactive host, including a local agent
+client's terminal. On Windows, a caller with `open` permission can request
+a dedicated Windows Terminal window or a tab there.
+
+```powershell
+$a = node src/cli.js open demo | ConvertFrom-Json
+if ($a.state -ne 'attached') { throw $a.reason }
+$watch = node src/cli.js open demo --tab-of $a.viewId --read-only | ConvertFrom-Json
+node src/cli.js list
+node src/cli.js focus $watch.viewId
+node src/cli.js close-view $watch.viewId
+```
+
+## Identity and size
+
+- For a manual observer, request `role: "observer"` at `hello`, then
+  `attach` with the exact session ID. The broker intersects the credential
+  grant with observer permissions. A viewer needs `read` and `attach`.
+  Local history also requires `history`. A viewer without `human-input`
+  cannot become primary, resize, take over or grant control.
+- For a desktop observer use `open({session, readOnly: true})`. The host
+  binds the resulting launch with an observer connection. A pending launch
+  rejects a mismatched mode. The default is interactive. Reuse keys include
+  mode, session, surface kind, target window and request ID.
+- Match session and view IDs in the status bar to `list`. Titles contain only
+  identity and fixed labels. The broker binds the Windows host using a
+  unique initial title, HWND, process and available tab identity. Check
+  `focused` and `reason` even when opening succeeded. The OS may deny focus.
+- The first connected interactive viewer with `resize` controls the PTY.
+  It reserves one row for status. A successor takes over with its own last
+  dimensions. Other terminals show the upper left of the same grid,
+  clipped at cell boundaries or padded. A clipped or hidden cursor stays
+  hidden. An observer cannot set the shared size even if it is the only view.
+- `opening` lasts through the render handshake. `attached` means the viewer
+  acknowledged rendering. Check `reason` on `failed` or `disconnected`.
+  A lost connection leaves the outcome unknown. Check the broker instance
+  and session ID, then attach again if the session is alive. No input is
+  replayed. Explicit process exit and loss of PTY ownership are distinct.
+
+## Keyboard and disclosure
+
+Press **Ctrl+]**, release it, then press one key.
+
+| Key | Effect |
+| --- | --- |
+| `c` | Freeze locally and disable mouse reporting. Select text and use the host's copy command. |
+| `u`, `j` | Page up or down through up to 1,000 permitted scrollback lines. Page Up and Page Down also work while frozen. |
+| `l` | Resume live display. Escape does the same while frozen. |
+| `d` | Detach just this view. |
+| `t` | Take human control without typing into the PTY. |
+| `g` | Hand off the current input context, including any partially edited line. The next agent must acquire and read the screen. |
+| Ctrl+] | Send a literal Ctrl+] to the program. |
+| `p` | Request private input with the `private-input` permission. Wait for confirmation before typing. |
+| `P` | Request safe disclosure or cancel an unconfirmed private request. |
+
+Watching, copying and paging leave the agent lease intact. While frozen,
+ordinary typing stays local. In an interactive live view, actual keyboard
+input or a deliberate supported mouse event takes control from the agent.
+Another human writer requires an explicit takeover. A handoff sends no
+Enter, interrupt or line editing commands. The status bar reports ownership,
+a disconnected writer, expiry and private mode.
+
+Private input is marked on each submission and checked by the broker
+against the active view. A failed entry request holds further typing until
+retry or explicit cancellation. A disclosure boundary clears the viewer's
+local copy and invalidates outstanding history. Existing observers see a
+suspension notice. The broker may deny a fresh attachment during privacy.
+Exit requires a trusted program to clear the screens and history. A
+`PRIVATE_RESIDUE` result keeps access restricted. The viewer never copies
+text to the OS clipboard itself. Host clipboard history, logs, screen
+recordings and data already disclosed outside the viewer remain under
+the operator's control.
+
+## Terminal support
+
+- The screen uses structured glyphs, widths, colors and styles. Scrollback
+  is text. The host font and Unicode support determine final glyph appearance.
+- Tab, Enter, Escape, Ctrl+C and arrows follow the current application's
+  input modes. Host shortcuts can intercept key combinations. Focus reports
+  and device replies do not take control. Only the broker answers application
+  terminal queries.
+- A host supporting bracketed paste encloses each paste. The viewer preserves
+  the markers only when requested by the application. Embedded prefix bytes
+  remain data. Pastes over 1,048,576 UTF-16 code units are rejected. A host
+  that sends plain keystrokes cannot distinguish a paste from typing.
+- Supported mouse reports use SGR cell coordinates in VT200, drag or any-event
+  tracking. The viewer ignores idle pointer motion and the status row.
+  Legacy byte mouse encoding, pixel reporting, image protocols, graphics
+  and extended keyboard negotiation are outside this viewer's support.
+  No forwarding of arbitrary application OSC strings occurs.
+
+Run `node test/viewer.js` for isolated renderer and controller checks,
+`npm test` for the native PTY and CLI path and `npm run test:windows` on a
+free Windows desktop for real window and tab lifetime checks.

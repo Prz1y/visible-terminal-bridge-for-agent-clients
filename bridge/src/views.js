@@ -10,13 +10,13 @@ const records = new Map();
 const connected = new Set();
 
 function primary(session) {
-  return [...connected].find(view => view.session === session && allowed(view.context, 'resize'));
+  return [...connected].find(view => view.session === session && !view.readOnly && allowed(view.context, 'resize'));
 }
 
 function describe(view) {
   return {
     viewId: view.viewId, sessionId: view.session.id, ownerId: view.ownerId, kind: view.kind, state: view.state,
-    primary: primary(view.session) === view, viewerPid: view.viewerPid ?? null,
+    primary: primary(view.session) === view, readOnly: view.readOnly, viewerPid: view.viewerPid ?? null,
     windowId: view.windowId, windowHandle: view.identity?.hwnd, windowPid: view.identity?.pid,
     reason: view.reason,
   };
@@ -27,11 +27,11 @@ export function listViews(context, session) {
   return { viewerCount: views.filter(view => view.state === 'attached').length, views };
 }
 
-function record(context, session, kind) {
+function record(context, session, kind, readOnly) {
   const active = [...records.values()].filter(view => view.session === session &&
     (view.state === 'opening' || view.state === 'attached'));
   requireValue(active.length < context.limits.activeViews, 'VIEW_LIMIT', 'Active view capacity reached for this session.');
-  const view = { viewId: randomUUID(), ownerId: context.access.principalId, session, kind, state: 'opening',
+  const view = { viewId: randomUUID(), ownerId: context.access.principalId, session, kind, readOnly, state: 'opening',
     retention: context.limits.retainedViews };
   records.set(view.viewId, view);
   view.timer = setTimeout(() => {
@@ -59,7 +59,7 @@ function attached(view) {
   view.session.emit('state', 'attached', view);
 }
 
-export function openView(context, session, { tabOf, requestId = 'default' }) {
+export function openView(context, session, { tabOf, requestId = 'default', readOnly = false }) {
   session.ensureRunning();
   requireValue(typeof requestId === 'string' && requestId.length > 0 && requestId.length <= 128,
     'INVALID_REQUEST_ID', 'Use a nonempty request ID of at most 128 characters.');
@@ -69,12 +69,12 @@ export function openView(context, session, { tabOf, requestId = 'default' }) {
   const kind = host ? 'tab' : 'window';
   for (const view of records.values()) {
     if (view.session === session && visibleView(context, view) && view.kind === kind && view.requestId === requestId &&
-        (!host || host.windowId === view.windowId)) {
+        view.readOnly === readOnly && (!host || host.windowId === view.windowId)) {
       if (view.state === 'opening') return view.opening;
       if (view.state === 'attached') return describe(view);
     }
   }
-  const view = record(context, session, kind);
+  const view = record(context, session, kind, readOnly);
   view.requestId = requestId;
   view.windowId = host?.windowId || `vtb-${view.viewId}`;
   view.expectedHandle = host?.identity?.hwnd;
@@ -149,9 +149,12 @@ export async function focusView(viewId) {
 export async function attachViewer(context, session, { viewId, viewerPid, cols, rows }) {
   requireValue(!context.viewer, 'ALREADY_ATTACHED', 'This viewer is already attached.');
   validateSize(cols, rows);
-  const view = viewId === undefined ? record(context, session, 'manual') : findView(viewId);
+  const readOnly = !allowed(context, 'human-input');
+  const view = viewId === undefined ? record(context, session, 'manual', readOnly) : findView(viewId);
   requireValue(view.session === session && view.state === 'opening' && !view.context,
     'INVALID_VIEW', 'The view launch is stale, already bound or for a different session.');
+  requireValue(view.readOnly === readOnly && (!viewId || !readOnly || context.access.role === 'observer'),
+    'FORBIDDEN', 'The viewer must use the access mode selected at launch.');
   const listeners = {
     frame: frame => {
       if (session.canDisclose(context, view.viewId)) context.notify(view, 'frame', { frame });
@@ -160,7 +163,7 @@ export async function attachViewer(context, session, { viewId, viewerPid, cols, 
     exit: info => context.notify(view, 'exit', { info }),
     lost: info => context.notify(view, 'lost', { info }),
   };
-  Object.assign(view, { cols, rows, viewerPid, context, listeners });
+  Object.assign(view, { cols, rows, viewerPid, context, listeners, principalId: context.access.principalId });
   context.viewer = view;
   connected.add(view);
   try {
@@ -196,6 +199,7 @@ export async function viewerReady(view) {
 }
 
 export async function resizeViewer(view, { cols, rows }) {
+  requireValue(!view.readOnly, 'FORBIDDEN', 'A read-only view cannot resize the shared terminal.');
   validateSize(cols, rows);
   Object.assign(view, { cols, rows });
   if (primary(view.session) === view && view.session.status === 'running') {
