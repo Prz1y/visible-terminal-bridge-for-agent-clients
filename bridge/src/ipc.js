@@ -55,7 +55,8 @@ const delegated = process.env.VTB_CREDENTIAL_FILE !== undefined;
 
 export function requireLocalOperator() {
   checkPermissionProfile();
-  requireValue(!delegated, 'FORBIDDEN', 'Delegated clients cannot start a broker.');
+  requireValue(!delegated && process.env.VTB_SSH_HOST === undefined,
+    'FORBIDDEN', 'Only a local operator can start a broker.');
 }
 
 async function windowsSecurity(mode, credential) {
@@ -223,7 +224,11 @@ export class BridgeClient extends EventEmitter {
     super();
     this.peer = peer;
     this.registration = registration;
-    const current = message => message.runtimeId === instance && message.brokerInstanceId === registration.brokerInstanceId;
+    // Local discovery pins the PID before hello. An SSH peer supplies its
+    // remote identity at hello, after OpenSSH authenticates the host.
+    const current = message => this.registration &&
+      message.runtimeId === this.registration.runtimeId &&
+      message.brokerInstanceId === this.registration.brokerInstanceId;
     this.requests = new Map();
     this.nextId = 1;
     peer.on('message', message => {
@@ -239,7 +244,8 @@ export class BridgeClient extends EventEmitter {
       if (pending.method === 'hello' && message.result && message.result.protocol !== protocol) {
         pending.reject(new BridgeError('UNSUPPORTED_VERSION', 'Upgrade the broker to protocol 2.'));
       } else if (message.result && ['hello', 'info', 'ping'].includes(pending.method) &&
-        (!current(message.result) || (pending.method === 'hello' ? message.result.pid : message.result.health?.pid) !== registration.pid)) {
+        !(pending.method === 'hello' && !this.registration) &&
+        (!current(message.result) || (pending.method === 'hello' ? message.result.pid : message.result.health?.pid) !== this.registration.pid)) {
         pending.reject(new BridgeError('STALE_INSTANCE', 'The broker does not match its registration.'));
         peer.socket.destroy();
       } else if (message.error ? !failure.safeParse(message).success :
@@ -247,7 +253,13 @@ export class BridgeClient extends EventEmitter {
         pending.reject(new BridgeError('STATE_UNKNOWN', 'Invalid broker response. Check the session before retrying.'));
         peer.socket.destroy();
       } else if (message.error) pending.reject(new BridgeError(message.error.code, message.error.message));
-      else pending.resolve(message.result);
+      else {
+        if (pending.method === 'hello' && !this.registration) {
+          const { runtimeId, brokerInstanceId, pid } = message.result;
+          this.registration = { runtimeId, brokerInstanceId, pid };
+        }
+        pending.resolve(message.result);
+      }
     });
     peer.on('closed', () => {
       for (const request of this.requests.values()) {
@@ -267,7 +279,7 @@ export class BridgeClient extends EventEmitter {
         reject(new BridgeError('REQUEST_TIMEOUT', 'The bridge did not respond in time. Read the session before retrying input.'));
       }, timeoutMs);
       this.requests.set(id, { method, resolve, reject, timer });
-      if (!this.peer.send({ id, method, params, brokerInstanceId: this.registration.brokerInstanceId })) {
+      if (!this.peer.send({ id, method, params, brokerInstanceId: this.registration?.brokerInstanceId })) {
         clearTimeout(timer);
         this.requests.delete(id);
         reject(new BridgeError('DISCONNECTED', 'The bridge could not accept the request.'));
@@ -280,7 +292,7 @@ export class BridgeClient extends EventEmitter {
   }
 }
 
-async function connectExisting(role) {
+async function connectExisting(role, lifecycleEvents = false) {
   const { credential, registration } = await readCredentials();
   const socket = net.createConnection(endpoint);
   try {
@@ -295,7 +307,7 @@ async function connectExisting(role) {
     const client = new BridgeClient(new JsonPeer(socket), registration);
     client.hello = await client.request('hello', {
       minProtocol: protocol, maxProtocol: protocol,
-      ...credential, role, permissionProfile: process.env.CODEX_PERMISSION_PROFILE ?? null,
+      ...credential, role, lifecycleEvents, permissionProfile: process.env.CODEX_PERMISSION_PROFILE ?? null,
     }, 2000);
     requireValue(client.hello.access.principalId === credential.principalId && client.hello.runtimeId === instance, 'STALE_INSTANCE', 'Unexpected bridge runtime.');
     return client;
@@ -305,7 +317,7 @@ async function connectExisting(role) {
   }
 }
 
-async function startBroker(role) {
+async function startBroker(role, lifecycleEvents) {
   await prepareRuntimeDirectory();
   const logPath = path.join(runtimeDirectory, 'broker.log');
   const log = openSync(logPath, 'a', 0o600);
@@ -326,7 +338,7 @@ async function startBroker(role) {
   const deadline = Date.now() + 8000;
   while (!failed && Date.now() < deadline) {
     try {
-      return await connectExisting(role);
+      return await connectExisting(role, lifecycleEvents);
     } catch (error) {
       if (error.code !== 'BROKER_UNAVAILABLE') throw error;
       await new Promise(resolve => setTimeout(resolve, 100));
@@ -335,13 +347,23 @@ async function startBroker(role) {
   throw new BridgeError('BROKER_START_FAILED', 'No healthy broker. Check the private broker.log and run start --foreground in an approved persistent operator terminal.');
 }
 
-export async function connectBridge({ role, autoStart = false } = {}) {
+export async function runRelay() {
   checkPermissionProfile();
+  const { serveRelay } = await import('./ssh.js');
+  return serveRelay(process.stdin, process.stdout, connectExisting);
+}
+
+export async function connectBridge({ role, autoStart = false, lifecycleEvents = false } = {}) {
+  checkPermissionProfile();
+  if (process.env.VTB_SSH_HOST !== undefined) {
+    const { connectSsh } = await import('./ssh.js');
+    return connectSsh(role, lifecycleEvents);
+  }
   try {
-    return await connectExisting(role);
+    return await connectExisting(role, lifecycleEvents);
   } catch (error) {
     if (delegated || process.env.VTB_BROKER_INSTANCE_ID !== undefined || !autoStart || error.code !== 'BROKER_UNAVAILABLE') throw error;
-    return startBroker(role);
+    return startBroker(role, lifecycleEvents);
   }
 }
 
@@ -357,9 +379,10 @@ export async function discoverBridge(role) {
   let client;
   try {
     client = await connectBridge({ role });
-    return await client.request('info');
+    const info = await client.request('info');
+    return client.sshHost ? { ...info, sshHost: client.sshHost } : info;
   } catch (error) {
-    if (error.code === 'BROKER_UNAVAILABLE') {
+    if (error.code === 'BROKER_UNAVAILABLE' && process.env.VTB_SSH_HOST === undefined) {
       const registration = await readRegistration();
       if (!registration) return bridgeInfo();
       return bridgeInfo(null, {

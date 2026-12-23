@@ -65,7 +65,7 @@ export async function runMcp(args = []) {
     server.registerTool('terminal_create', {
       description: 'Create an authorized PTY. For trusted programs use one-use refs from local secret --stdin. Never send secret values in tool arguments.',
       inputSchema: contract.create.params.shape,
-    }, params => call('create', { ...params, cwd: params.cwd || process.cwd() }, { autoStart: true }));
+    }, params => call('create', { ...params, cwd: params.cwd || (process.env.VTB_SSH_HOST ? undefined : process.cwd()) }, { autoStart: true }));
     server.registerTool('terminal_attach', {
       description: 'Open a Windows Terminal view. Check state=attached. Reuses the current launch unless given a distinct requestId.',
       inputSchema: named('open'),

@@ -19,6 +19,10 @@
     "test:broker": "node test/broker.js",
     "test:lease": "node --test test/lease.js && node test/lease-wire.js",
     "test:secrets": "node --test test/secrets.js && node test/secrets-wire.js",
+    "test:screen": "node test/screen.js && node test/screen-wire.js",
+    "test:audit": "node test/audit.js && node test/audit-wire.js",
+    "test:viewer": "node test/viewer.js",
+    "test:relay": "node test/relay.js",
     "test:windows": "node test/smoke.js --windows"
   },
   "engines": {

@@ -3,10 +3,11 @@ import { parseArgs } from 'node:util';
 import { attachTerminal } from './attach.js';
 import { BridgeError, requireValue } from './errors.js';
 
-const HELP = `Visible Terminal Bridge (development prototype)
+const HELP = `Visible Terminal Bridge
 
   info                                   Discover the broker, runtime and CLI
   start [--foreground]                   Start the local broker
+  relay                                  Serve an authorized SSH stdio connection
   new [--name NAME] [--cwd DIR] [--program FILE] [--env-ref NAME=REF]... [--wsl] [-- ARG ...]
   grant --name NAME --role ROLE [--allow PERMISSION]... [--session ID]... [--view ID]...
   rotate PRINCIPAL_ID                    Replace a delegated credential
@@ -92,6 +93,12 @@ async function main() {
     case '-h':
       process.stdout.write(HELP);
       return;
+    case 'relay': {
+      requireValue(!args.length, 'INVALID_ARGUMENTS', 'The SSH relay takes no arguments.');
+      const { runRelay } = await import('./ipc.js');
+      await runRelay();
+      return;
+    }
     case 'info': {
       const { discoverBridge } = await import('./ipc.js');
       console.log(JSON.stringify(await discoverBridge(), null, 2));
@@ -150,7 +157,7 @@ async function main() {
           'INVALID_ENV', 'Specify each --env-ref NAME=REF once.');
         envRefs[key] = ref;
       }
-      await call('create', { name: values.name, cwd: values.cwd || process.cwd(), envRefs, wsl: values.wsl,
+      await call('create', { name: values.name, cwd: values.cwd || (process.env.VTB_SSH_HOST ? undefined : process.cwd()), envRefs, wsl: values.wsl,
         program: values.program, args: positionals, cols: integer(values.cols, 'cols'), rows: integer(values.rows, 'rows') },
       { autoStart: true });
       return;
