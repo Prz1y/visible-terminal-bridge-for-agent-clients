@@ -54,6 +54,7 @@ export async function isolated(test) {
   const runtime = await fs.mkdtemp(path.join(os.tmpdir(), 'vtb-wire-'));
   const env = { ...process.env, VTB_RUNTIME_DIR: runtime };
   delete env.VTB_CREDENTIAL_FILE;
+  delete env.VTB_BROKER_INSTANCE_ID;
   const sockets = [];
   const file = name => path.join(runtime, name);
   async function cli(...args) {
@@ -69,6 +70,8 @@ export async function isolated(test) {
     assert.ok(info.brokerRunning && info.runtimeDirectory === runtime);
     assert.equal(info.runtimeId, offline.runtimeId);
     assert.equal(registration.pid, pid);
+    assert.equal(info.brokerInstanceId, registration.brokerInstanceId);
+    assert.equal(info.health.pid, pid);
     async function peer() {
       const client = await connect(registration.endpoint);
       sockets.push(client.socket);
@@ -82,8 +85,8 @@ export async function isolated(test) {
       for (const { id } of await cli('list')) await cli('close', id);
       await cli('stop');
     }
-    for (let i = 0; i < 100 && (await fs.readdir(runtime)).includes('broker.json'); ++i) await delay(50);
-    assert.ok(!(await fs.readdir(runtime)).includes('broker.json'));
+    for (let i = 0; i < 100 && (await fs.readdir(runtime)).some(name => name !== 'broker.log'); ++i) await delay(50);
+    assert.deepEqual(await fs.readdir(runtime), ['broker.log']);
     await fs.rm(file('broker.log'), { force: true, maxRetries: 5 });
     await fs.rmdir(runtime);
   }

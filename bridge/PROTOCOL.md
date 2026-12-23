@@ -34,9 +34,16 @@ line is discarded. Other transports must preserve object boundaries and order.
   New clients reject a v1 hello response.
   Unknown methods and fields are rejected. Negotiate new optional methods first.
   Incompatible envelope, field or semantic changes require a new protocol version.
-- `runtimeId` identifies a location. `brokerInstanceId` identifies a process,
-  currently null pending M04. Supplying a UUID guard in the request envelope fails
-  closed with `STALE_INSTANCE` while the instance cannot be verified.
+- `runtimeId` identifies a location. A fresh UUID `brokerInstanceId` identifies
+  each broker start. The broker publishes both IDs and its PID in `broker.json`,
+  `hello`, `ping` and `info` (PID under `health` for info). Include the optional
+  top-level `brokerInstanceId` on **every** request including hello. The broker
+  checks it before dispatch and returns `STALE_INSTANCE` on mismatch. Omitted
+  guards target the connected broker. Always compare discovery with hello.
+  First-party clients pin the connection to discovery and check incoming events.
+  A registration without an instance UUID from the earlier protocol 2 candidate
+  needs a coordinated [upgrade](BROKER.md). Use matching candidate adapters
+  because strict schemas now require the identity and health fields.
 - A session UUID appears as `id` in session records, `session` in method parameters
   and receipts, and `sessionId` on views and events. A view UUID is `viewId`.
   Display names only aid discovery. Adapters resolve supported name arguments
@@ -50,8 +57,15 @@ line is discarded. Other transports must preserve object boundaries and order.
   view and session, including events during attach. `frame`, `control` and `exit`
   carry respectively `frame`, `control` and `info`. `detach` has no payload.
   Screen revision tracks parsed output and resize, control generation tracks
-  handoffs. Neither counts events. Reconnect with a fresh snapshot. Subscriptions
-  and persistence belong to M07 and M08.
+  handoffs. Neither counts events. Reconnect with a fresh snapshot.
+- A reader can opt into `hello.params.lifecycleEvents: true` on that connection.
+  Each `lifecycle` event uses the same envelope and sequence, plus ISO timestamp
+  `at` and `transition`. Session events (`created`, `closing`, `close-failed`,
+  `exited`, `lost`, `forgotten`) carry a null view ID. View events (`attached`,
+  `detached`, `view-failed`) require visibility of both session and view. No
+  screen, input, credential or lease is included. Delivery is live only.
+  A broker crash can prevent any final event. Check health and instance on
+  reconnect. Use `list` to reconstruct current membership.
 
 ## Methods and authorization
 
@@ -67,7 +81,7 @@ session scope. A view grant never widens the session scope.
 
 | Methods | Required authority and behavior |
 | --- | --- |
-| ping, info, list | Authenticated. Counts, sessions and views are filtered. List includes view owner IDs. |
+| ping, info, list | Authenticated. Ping and info include [health and retention limits](BROKER.md). Counts, sessions and views are filtered. List includes view owner IDs. |
 | grant, rotate, revoke | Operator `manage`. Issue or replace a private credential file, or remove authorization. Return public metadata only. |
 | snapshot, wait | `read` on the session. Full screen, cached delta or literal wait. Nonzero history also needs `history` and forces a full screen. Wait defaults to 10 s, up to 300 s. |
 | create | `create`. Each env reference additionally requires `secret-use` and matching recipient. |
@@ -80,7 +94,7 @@ session scope. A view grant never widens the session scope.
 | human-input, human-takeover, human-grant | `human-input` on the bound view. Actual input takes control. |
 | resize | `resize` on the bound view. Only resize-authorized viewers participate in primary election. |
 | close | `close` on the session. Agent close requires confirm and matching current lease on running PTYs. Local operator may explicitly close. |
-| forget, stop | `forget` on an exited session. `stop` is operator-only and requires an idle broker. |
+| forget, stop | `forget` on an exited or lost session. `stop` is operator-only and requires an idle broker. |
 
 See [local authorization](ACCESS.md) for grant ceilings, credential lifecycle and OS boundaries.
 No method reads diagnostic logs or recordings. Future persistence belongs to M08.
@@ -99,6 +113,8 @@ Use machine codes. Messages are diagnostic and never an authorization signal.
 | HUMAN_CONTROL, AGENT_CONTROL, LEASE_REVOKED, SCREEN_CHANGED | Conflicting owner, invalid lease or stale screen. Read current state. |
 | SESSION_EXITED, SESSION_ACTIVE, SESSIONS_RUNNING, CONFIRM_REQUIRED | Lifecycle or confirmation condition failed. |
 | SESSION_CLOSING, SESSION_LOST | Closure in progress or PTY owner lost without confirmed process exit. |
+| SESSION_LIMIT, VIEW_LIMIT | Inspect active sessions or the session's live views. No active resources are evicted. |
+| BROKER_RUNNING, BROKER_STOPPING, BROKER_START_FAILED, INVALID_LIMIT | Runtime claimed, shutdown in progress, failed startup or invalid operator capacity settings. |
 | SPAWN_FAILED, PTY_WRITE_FAILED, PTY_RESIZE_FAILED, PTY_CLOSE_FAILED | Native start failed or the named operation could not be confirmed. Inspect the session before further action. |
 | BROKER_UNAVAILABLE, DISCONNECTED, REQUEST_TIMEOUT, STATE_UNKNOWN | Local connection unavailable, failed send, client deadline or lost/invalid reply. Check actual state before further action. |
 
@@ -128,14 +144,14 @@ if (permissionProfile !== undefined && !/^:?danger-full-access$/.test(permission
   throw Error('Restricted profile');
 }
 const file = name => join(process.env.VTB_RUNTIME_DIR, name);
-const { endpoint, protocol } = JSON.parse(await readFile(file('broker.json'), 'utf8'));
-if (protocol !== 2) throw Error('Upgrade required');
+const { endpoint, protocol, runtimeId, brokerInstanceId, pid } = JSON.parse(await readFile(file('broker.json'), 'utf8'));
+if (protocol !== 2 || !brokerInstanceId) throw Error('Upgrade required');
 const { principalId, token } = JSON.parse(await readFile(process.env.VTB_CREDENTIAL_FILE, 'utf8'));
 const socket = createConnection(endpoint);
 const lines = createInterface({ input: socket })[Symbol.asyncIterator]();
 let id = 0;
 async function call(method, params = {}) {
-  socket.write(JSON.stringify({ id: ++id, method, params }) + '\n');
+  socket.write(JSON.stringify({ id: ++id, method, params, brokerInstanceId }) + '\n');
   const reply = JSON.parse((await lines.next()).value);
   if (reply.id !== id || reply.error) throw Error(reply.error?.code || 'Invalid response');
   return reply.result;
@@ -144,6 +160,7 @@ try {
   const hello = await call('hello', { minProtocol: 2, maxProtocol: 2,
     principalId, token, permissionProfile, role: 'observer', requireCapabilities: ['list', 'snapshot'] });
   if (hello.protocol !== 2) throw Error('Unsupported version');
+  if (hello.runtimeId !== runtimeId || hello.brokerInstanceId !== brokerInstanceId || hello.pid !== pid) throw Error('Stale instance');
   const [first] = await call('list');
   if (first) console.log((await call('snapshot', { session: first.id })).revision);
 } finally {

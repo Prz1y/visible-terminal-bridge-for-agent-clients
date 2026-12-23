@@ -100,6 +100,9 @@ export class TerminalSession extends EventEmitter {
     this.program = program;
     this.status = 'running';
     this.exit = null;
+    this.createdAt = new Date().toISOString();
+    this.exitedAt = null;
+    this.lostAt = null;
     this.control = { owner: 'available', agent: null, principalId: null, generation: 0 };
     this.lease = null;
     this.revision = 0;
@@ -118,6 +121,9 @@ export class TerminalSession extends EventEmitter {
     this.pty = startPty({ program: this.program, args, cwd, env, cols, rows }, data => this.enqueueOutput(data), exit => {
       if (!this.pid) return;
       this.ended = true;
+      if (exit) this.exitedAt = new Date().toISOString();
+      else this.lostAt = new Date().toISOString();
+      if (this.status !== 'closing') this.emit('state', 'closing');
       this.status = 'closing';
       this.setControl('available');
       this.pending.then(() => {
@@ -156,6 +162,8 @@ export class TerminalSession extends EventEmitter {
   info() {
     return {
       id: this.id, name: this.name, pid: this.pid, program: this.program,
+      createdAt: this.createdAt, exitedAt: this.exitedAt, lostAt: this.lostAt,
+      sshConnection: 'unknown', remoteTask: 'unknown',
       status: this.status, exit: this.exit, size: { cols: this.terminal.cols, rows: this.terminal.rows },
       control: { ...this.control },
     };
@@ -388,19 +396,23 @@ export class TerminalSession extends EventEmitter {
         const finish = error => {
           clearTimeout(timer);
           this.off('end', finish);
+          this.off('closeError', finish);
           if (error) reject(error);
           else resolve();
         };
         const timer = setTimeout(finish, 5000);
         this.once('end', finish);
+        this.once('closeError', finish);
         if (this.status === 'running') {
           this.closeRequested = true;
           this.status = 'closing';
+          this.emit('state', 'closing');
           this.pty.close().catch(error => {
             if (this.ended) return;
             this.status = 'running';
             this.closeRequested = false;
-            finish(error);
+            this.emit('state', 'close-failed');
+            this.emit('closeError', error);
           });
         }
       });

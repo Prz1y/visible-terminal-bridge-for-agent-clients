@@ -143,7 +143,7 @@ node src/cli.js stop
 
 ### Discovery and Persistent Broker Tip
 
-- `node src/cli.js info` (and MCP `terminal_info`) reports `name`, `version`, `protocol`, `platform`, `nodePath`, `cliPath`, `runtimeId`, `runtimeDirectory`, `brokerRunning`, and `capabilities` (MCP also adds `writeEnabled`). It **never** exposes the authentication token and **never** starts a broker when offline.
+- `node src/cli.js info` and MCP `terminal_info` report version, platform, paths, capabilities, `runtimeId`, `brokerInstanceId`, `brokerRunning` and `health`. MCP adds `writeEnabled`. Discovery never exposes a token or starts a broker. See [startup, retention and recovery](bridge/BROKER.md).
 - Every human viewer and agent client sharing a session must run under the **same OS user account** and the **same `VTB_RUNTIME_DIR`** (or the default private runtime directory).
 - If a short-lived client environment reclaims child processes when a command exits (which could also terminate an auto-started broker), start the broker first in an approved persistent operator terminal and keep it open:
 
@@ -245,7 +245,7 @@ The bridge includes a local stdio MCP adapter built on the official `@modelconte
 | Tool | Role | Requires `--allow-write` |
 | --- | --- | --- |
 | `terminal_info` | Discover runtime ID, version, Node/CLI paths, capabilities, and MCP write mode | No |
-| `terminal_list` | List sessions, owners, and views (filter with `status`: `active` / `exited` / `all`) | No |
+| `terminal_list` | List sessions, owners and views (filter by `active` / `exited` / `lost` / `all`) | No |
 | `terminal_snapshot` | Read the rendered screen, cursor, and revision (supports `since` diffs and `history`) | No |
 | `terminal_wait` | Wait for literal text on the active screen without sending input | No |
 | `terminal_create` | Start an authorized PTY (supports `envRefs` and Windows `wsl: true`) | Yes |
@@ -256,7 +256,7 @@ The bridge includes a local stdio MCP adapter built on the official `@modelconte
 | `terminal_input` | Submit `line`, `text`, or `keys` (exactly one) under a lease, with optional `observe` | Yes |
 | `terminal_release` | Release the lease without stopping or interrupting the session | Yes |
 | `terminal_close` | End an explicitly authorized PTY (running sessions require exact UUID, `confirm: true`, and current lease) | Yes |
-| `terminal_forget` | Discard an exited session and its retained final screen (refused while running) | Yes |
+| `terminal_forget` | Discard an exited or lost session and its last screen | Yes |
 
 #### Generic CLI Integration
 
@@ -340,8 +340,8 @@ Notes:
 | **Close one view** | `close-view VIEW_ID` / `terminal_close_view` / `Ctrl+] d` | **No** | **No** | **Unchanged** | Detaches only that viewer. A manual viewer returns to its caller; a dedicated WT window/tab closes on normal viewer exit per WT close-on-exit settings. The bridge never kills Windows Terminal itself. |
 | **Release lease** | `release SESSION --lease LEASE` / `terminal_release` | **No** | **No** | Becomes `available` | Hands back input control without closing views or stopping processes. |
 | **Close session** | `close SESSION` / `terminal_close` | **Yes (terminates)** | **Yes (closes)** | Becomes `available` on exit | Waits up to 5 seconds and returns `status`, `exit`, and `pending` (if still `pending`, inspect or retry by ID). CLI accepts name or UUID; MCP on a running session requires **exact UUID**, `confirm: true`, and **that agent's own valid lease**. Retrying an already exited ID is safe and idempotent. |
-| **Forget exited session** | `forget SESSION_ID` / `terminal_forget` | Exited sessions only | Clears records | — | Final snapshots remain in memory after exit; preserve required evidence before calling `forget`. A forgotten UUID cannot match a new session reusing the same name. |
-| **Stop broker** | `stop` (CLI only) | Refuses while active | — | — | Refuses if any session is not `exited`; removes `broker.json` on clean shutdown. |
+| **Forget session** | `forget SESSION_ID` / `terminal_forget` | Exited or lost only | Clears records | — | Save evidence before forgetting, eviction or shutdown. The last 32 ended sessions are retained by default. |
+| **Stop broker** | `stop` (CLI only) | Refuses while active | — | — | Starting, running and closing sessions block stop. Clean shutdown removes registration and credentials. |
 
 > **Exit detail**: When the underlying process exits naturally, the bridge keeps any manual `attach` viewer open and displays the exit code in the status bar (press any key to exit). When a session is terminated via explicit `close` and finishes exiting, all views (including manual ones) are detached.
 
@@ -469,7 +469,7 @@ npm run test:windows  # Also launches real Windows Terminal windows/tabs (keep d
 - **Role ceilings** limit the permissions the operator can delegate. `observer` supports reading and passive attachment, `human` adds interactive input and sizing, and `agent` supports explicit PTY and view operations. The local `control` identity also manages credentials, secret registration and shutdown. An authenticated client may only narrow its authority. See the [grant table](bridge/ACCESS.md).
 - **No elevation or sandbox bypass**: The broker and PTY inherit the launching user's privileges and never request elevation. If `CODEX_PERMISSION_PROFILE` is set to anything other than `danger-full-access` (ignoring a leading `:`), both the CLI and broker reject access with `RESTRICTED_PROFILE`. Never use the bridge to circumvent denied sandbox operations.
 - **Cooperative leases, not OS isolation**: Input leases coordinate cooperative clients running under the same authorized OS user; they are not OS-level security isolation against arbitrary processes running as that user.
-- **Destructive-action guards**: Write-capable MCP tools require explicit `--allow-write`; `terminal_close` on a running session requires the exact session UUID, `confirm: true`, and the calling MCP agent's valid lease; `stop` refuses while active sessions exist; `forget` accepts exited sessions only.
+- Write-capable MCP tools require explicit `--allow-write`. Closing a running session requires the exact session UUID, `confirm: true` and the calling MCP agent's valid lease. Only ended sessions can be forgotten.
 
 ---
 

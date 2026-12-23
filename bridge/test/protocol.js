@@ -22,20 +22,28 @@ await isolated(async ({ cli, info, registration, peer, hello }) => {
   await c.denied('INVALID_PARAMS', 'hello', { ...hello, requireCapabilities: Array(65).fill('list') });
   await c.denied('AUTHENTICATION_FAILED', 'ping');
   const params = { ...hello, minProtocol: 1, maxProtocol: 3, requireCapabilities: ['snapshot', 'list'] };
-  conforms('request.hello', { id: 8, method: 'hello', params });
-  const reply = await c.request('hello', params);
+  const guard = { brokerInstanceId: registration.brokerInstanceId };
+  await c.denied('STALE_INSTANCE', 'hello', params, { brokerInstanceId: randomUUID() });
+  conforms('request.hello', { id: 8, method: 'hello', params, ...guard });
+  const reply = await c.request('hello', params, guard);
   conforms('success.hello', reply);
   assert.equal(reply.result.protocol, 2);
   assert.equal(reply.result.runtimeId, info.runtimeId);
+  assert.equal(reply.result.brokerInstanceId, info.brokerInstanceId);
   assert.ok(reply.result.capabilities.includes('snapshot'));
   await c.denied('ALREADY_AUTHENTICATED', 'hello', hello);
   const discovery = await c.request('info');
   conforms('success.info', discovery);
   assert.deepEqual(discovery.result.capabilities.methods, reply.result.capabilities);
-  assert.equal((await c.call('ping')).pid, registration.pid);
+  const ping = await c.request('ping', {}, guard);
+  conforms('success.ping', ping);
+  assert.equal(ping.result.pid, registration.pid);
+  assert.deepEqual(ping.result.health, info.health);
   console.log('PASS protocol negotiation, explicit v1 refusal, capabilities and portable schema');
 
   const name = 'wire-终端';
+  const monitor = await peer();
+  await monitor.call('hello', { ...hello, lifecycleEvents: true });
   const { id: session, pid } = await cli('new', '--name', name, '--program', process.execPath, '--', 'test/tui-fixture.js');
   process.kill(pid, 0);
   assert.ok((await cli('wait', name, '--text', 'BRIDGE_TUI_READY')).matched);
@@ -88,6 +96,7 @@ await isolated(async ({ cli, info, registration, peer, hello }) => {
     conforms('event', event);
     assert.equal(event.sequence, index + 1);
     assert.equal(event.runtimeId, info.runtimeId);
+    assert.equal(event.brokerInstanceId, info.brokerInstanceId);
     assert.equal(event.sessionId, session);
     assert.equal(event.viewId, viewId);
   }
@@ -113,4 +122,14 @@ await isolated(async ({ cli, info, registration, peer, hello }) => {
   }
   console.log('PASS malformed JSON, UTF-8, byte limit, duplicate in-flight ID and isolation');
   await cli('close', name);
+  await monitor.call('ping');
+  assert.deepEqual(monitor.events.map(item => item.transition), ['created', 'attached', 'detached', 'closing', 'exited']);
+  for (const [index, item] of monitor.events.entries()) {
+    conforms('event', item);
+    assert.equal(item.sequence, index + 1);
+    assert.equal(item.brokerInstanceId, info.brokerInstanceId);
+    assert.equal(item.sessionId, session);
+    assert.equal(item.viewId, ['attached', 'detached'].includes(item.transition) ? viewId : null);
+  }
+  console.log('PASS guarded hello and ping, opt-in lifecycle order, instance and view identity');
 });

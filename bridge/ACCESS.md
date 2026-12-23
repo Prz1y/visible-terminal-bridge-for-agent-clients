@@ -12,7 +12,7 @@ Start the broker under the authorized local OS account. With
 `VTB_CREDENTIAL_FILE` **unset**, the CLI uses the private local operator
 credential, `operator.json`. Treat this default as full local operator access.
 Use it only for authorized local collaboration. Use a separate grant per client.
-The discovery file `broker.json` contains endpoint, PID, protocol and runtime ID.
+The discovery file `broker.json` contains endpoint, PID, protocol, runtime ID and broker instance ID.
 There is no shared token login or protocol 1 fallback.
 
 In an operator terminal, with the shared private runtime selected and
@@ -55,7 +55,10 @@ removes the issued file. To change scope, revoke and issue a new grant. Neither
 action kills an existing PTY, cancels submitted input or silently grants another
 agent control. If a revoked agent held a lease, use an authorized human handoff.
 Clean shutdown removes issued credentials. After a crash, stale credentials
-cannot authenticate to a new broker. Reissue grants after restart.
+cannot authenticate to a new broker. The private `broker.owner` record binds
+issued filenames to principal IDs for [instance-specific cleanup](BROKER.md).
+Reissue grants after restart. The live lifecycle feed requires `read` and
+enforces the same session and view visibility as inventory.
 
 ## Grant rules
 

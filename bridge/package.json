@@ -16,6 +16,7 @@
     "test:access": "node test/access.js",
     "test:protocol": "node test/protocol.js",
     "test:pty": "node test/pty.js",
+    "test:broker": "node test/broker.js",
     "test:windows": "node test/smoke.js --windows"
   },
   "engines": {

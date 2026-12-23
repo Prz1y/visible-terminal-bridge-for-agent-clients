@@ -28,8 +28,15 @@ export function listViews(context, session) {
 }
 
 function record(context, session, kind) {
-  const view = { viewId: randomUUID(), ownerId: context.access.principalId, session, kind, state: 'opening' };
+  const active = [...records.values()].filter(view => view.session === session &&
+    (view.state === 'opening' || view.state === 'attached'));
+  requireValue(active.length < context.limits.activeViews, 'VIEW_LIMIT', 'Active view capacity reached for this session.');
+  const view = { viewId: randomUUID(), ownerId: context.access.principalId, session, kind, state: 'opening',
+    retention: context.limits.retainedViews };
   records.set(view.viewId, view);
+  view.timer = setTimeout(() => {
+    if (view.state === 'opening') disconnect(view, 'ATTACH_TIMEOUT');
+  }, 12000);
   return view;
 }
 
@@ -44,6 +51,12 @@ function settle(view) {
   view.resolve?.(describe(view));
   delete view.resolve;
   delete view.opening;
+}
+
+function attached(view) {
+  view.state = 'attached';
+  settle(view);
+  view.session.emit('state', 'attached', view);
 }
 
 export function openView(context, session, { tabOf, requestId = 'default' }) {
@@ -70,7 +83,6 @@ export function openView(context, session, { tabOf, requestId = 'default' }) {
   const fail = reason => {
     if (view.state === 'opening') disconnect(view, reason);
   };
-  view.timer = setTimeout(() => fail('ATTACH_TIMEOUT'), 12000);
   try {
     launch(view, fail);
   } catch {
@@ -93,6 +105,12 @@ function disconnect(view, reason) {
   view.state = view.state === 'opening' ? 'failed' : 'disconnected';
   view.reason = reason || 'DISCONNECTED';
   settle(view);
+  session.emit('state', view.state === 'failed' ? 'view-failed' : 'detached', view);
+  // Retain completed views by disconnect order. Opening or attached views
+  // never enter this queue.
+  session.pastViews ??= [];
+  session.pastViews.push(view.viewId);
+  if (session.pastViews.length > view.retention) records.delete(session.pastViews.shift());
   const successor = wasPrimary && primary(session);
   if (successor && session.status === 'running') {
     session.resize(successor.cols, successor.rows).catch(() => {});
@@ -112,7 +130,9 @@ export function closeView(viewId) {
 export function endViews(session, { forget = false, keepManual = false } = {}) {
   for (const view of records.values()) {
     if (view.session !== session || keepManual && view.kind === 'manual') continue;
-    if (view.state === 'attached' || view.state === 'opening') disconnect(view, 'SESSION_EXITED');
+    if (view.state === 'attached' || view.state === 'opening') {
+      disconnect(view, session.status === 'lost' ? 'SESSION_LOST' : 'SESSION_EXITED');
+    }
     if (forget) records.delete(view.viewId);
   }
 }
@@ -146,11 +166,12 @@ export async function attachViewer(context, session, { viewId, viewerPid, cols, 
     requireValue(context.viewer === view, 'DISCONNECTED', 'The viewer disconnected.');
     for (const [event, listener] of Object.entries(listeners)) session.on(event, listener);
     const frame = await session.currentFrame();
+    requireValue(context.viewer === view, 'DISCONNECTED', 'The viewer disconnected.');
     // Older manual attach clients have no rendering acknowledgement.
-    if (viewerPid === undefined && !viewId) view.state = 'attached';
+    if (viewerPid === undefined && !viewId) attached(view);
     return { frame, primary: primary(session) === view, viewId: view.viewId };
   } catch (error) {
-    detachViewer(context);
+    if (context.viewer === view) detachViewer(context);
     throw error;
   }
 }
@@ -166,8 +187,7 @@ export async function viewerReady(view) {
       return describe(view);
     }
   }
-  view.state = 'attached';
-  settle(view);
+  attached(view);
   return describe(view);
 }
 

@@ -18,6 +18,8 @@ See [local authorization](ACCESS.md) for scoped credentials, permission ceilings
 
 See [PTY behavior and platform tests](PTY.md) for process ownership, output flow and exit evidence.
 
+See [running a persistent broker](BROKER.md) for user-level startup, instance checks, retention and recovery.
+
 ## Install and run
 
 Use Node.js 20 or newer and npm. Install dependencies in this directory with `npm ci`. Windows uses the ConPTY DLL shipped by `node-pty`. Its `useConptyDll` option is marked experimental by upstream. It closes the PTY by handle and avoids the default backend's delayed console enumeration and PID fallback. Review native package installation scripts under your local npm policy.
@@ -150,7 +152,7 @@ For Google Antigravity, see the [Antigravity integration](../antigravity/README.
 - The broker and PTY inherit the launching user's privileges and request no elevation. Known restricted Codex profiles are rejected. A write-capable MCP integration requires explicit operator configuration and must comply with the client's actual permissions. The bridge must never be used to route around denied sandbox operations.
 - The input lease coordinates cooperative clients under the same authorized user. It is not OS-level isolation against arbitrary processes running as that user.
 - `close demo` is the authorized local operator path. For a running PTY, `terminal_close` requires explicit user authorization, the exact session UUID, `confirm: true` and the current lease held by that MCP agent. Never use local control to override another owner. Close ends the PTY and its views. It waits up to five seconds and returns `status`, `exit` and `pending`. If pending, inspect the session or repeat the same close by ID. Already exited IDs are safe to retry.
-- `stop` refuses active sessions. Final snapshots remain available until broker shutdown or explicit `forget SESSION_ID` / `terminal_forget({session})`. Preserve required evidence before forgetting. Only exited sessions can be forgotten, and a forgotten ID cannot resolve to a new session with the same name.
+- `stop` refuses active sessions. Preserve evidence before eviction, shutdown or explicit `forget SESSION_ID` / `terminal_forget({session})`. By default the broker retains the last 32 ended sessions. Only exited or lost sessions can be forgotten. Reusing a name never reuses an ID.
 
 ## Current capabilities and compatibility
 

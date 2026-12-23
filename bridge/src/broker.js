@@ -8,20 +8,51 @@ import {
 } from './views.js';
 import {
   JsonPeer, secureEndpoint, bridgeInfo, checkPermissionProfile, endpoint, prepareRuntimeDirectory,
-  publishRegistration, removeRegistration,
 } from './ipc.js';
+import { claimRuntime, identity, publishRegistration, releaseRuntime } from './ownership.js';
 import { capabilities, maxPending, negotiate, protocol, requestId, validateRequest } from './protocol.js';
 import {
-  agentLabel, authenticate, authorize, bootstrap, grant, invalidate, removeCredentials, secretRecipient, visibleSession,
+  agentLabel, authenticate, authorize, bootstrap, forgetScope, grant, invalidate, secretRecipient, visibleSession, visibleView,
 } from './access.js';
 
 let ready = false;
+let claimed = false;
+const health = {
+  status: 'ready', pid: process.pid, startedAt: new Date().toISOString(),
+  launch: process.argv[2] === '--auto' ? 'auto' : 'foreground',
+};
 const sessions = new Map();
 const starting = new Set();
+const retained = new Set();
+const watchers = new Set();
 const active = session => ['running', 'closing'].includes(session.status);
 const busy = () => starting.size > 0 || [...sessions.values()].some(active);
 const peers = new Set();
 let stopping = false;
+
+function limit(key, fallback) {
+  const value = Number(process.env[key] ?? fallback);
+  requireValue(Number.isSafeInteger(value) && value > 0, 'INVALID_LIMIT', 'Expected a positive integer for ' + key);
+  return value;
+}
+
+function lifecycle(session, transition, view) {
+  for (const context of watchers) {
+    if (view ? visibleView(context, view) : visibleSession(context, session.id)) {
+      context.notify({ session, viewId: view?.viewId ?? null }, 'lifecycle', { transition, at: new Date().toISOString() });
+    }
+  }
+}
+
+function forget(session) {
+  requireValue(!active(session), 'SESSION_ACTIVE', 'Active sessions cannot be forgotten.');
+  endViews(session, { forget: true });
+  retained.delete(session);
+  sessions.delete(session.id);
+  lifecycle(session, 'forgotten');
+  forgetScope(session.id);
+  session.dispose();
+}
 
 function sessionFor(identifier) {
   const session = sessions.get(identifier);
@@ -30,6 +61,8 @@ function sessionFor(identifier) {
 }
 
 async function newSession(context, params) {
+  requireValue(starting.size + sessions.size - retained.size < health.limits.activeSessions,
+    'SESSION_LIMIT', 'Active session capacity reached. Inspect active sessions.');
   const { name, args = [], cols = 100, rows = 30 } = params;
   const program = params.program || (process.platform === 'win32' ? 'powershell.exe' : process.env.SHELL || '/bin/sh');
   const cwd = path.resolve(params.cwd || process.cwd());
@@ -55,7 +88,14 @@ async function newSession(context, params) {
   }
   sessions.set(session.id, session);
   if (context.access.sessions !== '*') context.access.sessions.push(session.id);
-  session.once('end', () => endViews(session, { keepManual: !session.closeRequested }));
+  session.on('state', (transition, view) => lifecycle(session, transition, view));
+  lifecycle(session, 'created');
+  session.once('end', () => {
+    lifecycle(session, session.status);
+    endViews(session, { keepManual: !session.closeRequested });
+    retained.add(session);
+    if (retained.size > health.limits.retainedSessions) forget(retained.values().next().value);
+  });
   return session.info();
 }
 
@@ -77,9 +117,9 @@ async function dispatch(context, method, params) {
     case 'revoke':
       return invalidate(params.principalId, method === 'rotate');
     case 'ping':
-      return { running: true, pid: process.pid, sessions: [...sessions.values()].filter(visible).length };
+      return { running: true, ...identity, health, pid: process.pid, sessions: [...sessions.values()].filter(visible).length };
     case 'info':
-      return { ...bridgeInfo(true), access: context.access };
+      return { ...bridgeInfo(identity.brokerInstanceId, health), access: context.access };
     case 'list': {
       const { status = 'all' } = params;
       return [...sessions.values()].filter(visible)
@@ -137,12 +177,8 @@ async function dispatch(context, method, params) {
       return result;
     }
     case 'forget': {
-      const session = sessions.get(params.session);
-      requireValue(session, 'SESSION_NOT_FOUND', 'Specify an existing session ID.');
-      requireValue(!active(session), 'SESSION_ACTIVE', 'Active sessions cannot be forgotten.');
-      endViews(session, { forget: true });
-      sessions.delete(session.id);
-      session.dispose();
+      const session = sessionFor(params.session);
+      forget(session);
       return { session: session.id, forgotten: true };
     }
     case 'stop':
@@ -164,9 +200,9 @@ const server = net.createServer(socket => {
     return;
   }
   const peer = new JsonPeer(socket);
-  const context = { peer, access: null, viewer: null, abort: new AbortController() };
+  const context = { peer, access: null, viewer: null, abort: new AbortController(), limits: health.limits };
   const pending = new Set();
-  const { runtimeId, brokerInstanceId } = bridgeInfo();
+  const { runtimeId, brokerInstanceId } = identity;
   let sequence = 0;
   context.notify = (view, event, data) => peer.send({
     event, runtimeId, brokerInstanceId, sessionId: view.session.id, viewId: view.viewId, sequence: ++sequence, ...data,
@@ -177,6 +213,7 @@ const server = net.createServer(socket => {
   }, 3000);
   peer.on('closed', () => {
     clearTimeout(handshake);
+    watchers.delete(context);
     context.abort.abort();
     detachViewer(context);
     peers.delete(peer);
@@ -190,15 +227,16 @@ const server = net.createServer(socket => {
     try {
       requireValue(context.access || message.method === 'hello',
         'AUTHENTICATION_FAILED', 'Authenticate before requesting terminal operations.');
-      const params = validateRequest(message);
+      const params = validateRequest(message, brokerInstanceId);
       let result;
       if (message.method === 'hello') {
         requireValue(!context.access, 'ALREADY_AUTHENTICATED', 'This connection is already authenticated.');
         negotiate(params);
         checkPermissionProfile(params.permissionProfile);
         const access = authenticate(context, params);
+        if (params.lifecycleEvents) watchers.add(context);
         clearTimeout(handshake);
-        result = { authenticated: true, protocol, capabilities, access, runtimeId, brokerInstanceId };
+        result = { authenticated: true, protocol, capabilities, access, runtimeId, brokerInstanceId, pid: process.pid };
       } else {
         result = await dispatch(context, message.method, params);
       }
@@ -217,12 +255,7 @@ const server = net.createServer(socket => {
 });
 
 async function shutdown() {
-  // Remove our registration while the listener is still bound, so a later
-  // broker cannot publish its own registration before this cleanup completes.
-  for (const cleanup of [removeRegistration, removeCredentials]) {
-    try { await cleanup(); }
-    catch (error) { console.error('Could not remove private runtime file:', error.code || error.name); }
-  }
+  ready = false;
   for (const peer of peers) peer.close();
   const timer = setTimeout(() => {
     for (const peer of peers) peer.socket.destroy();
@@ -231,23 +264,40 @@ async function shutdown() {
     await new Promise(resolve => server.close(resolve));
     await Promise.all([...sessions.values()].map(session => session.pending));
     for (const session of sessions.values()) session.dispose();
+    await releaseRuntime();
+  } catch (error) {
+    console.error('Runtime cleanup failed:', error.code || error.name);
+    process.exitCode = 1;
   } finally {
     clearTimeout(timer);
-    process.exit(0);
+    process.exit(process.exitCode ?? 0);
   }
 }
 
 try {
   checkPermissionProfile();
+  health.limits = {
+    activeSessions: limit('VTB_MAX_SESSIONS', 32), retainedSessions: limit('VTB_RETAIN_SESSIONS', 32),
+    activeViews: limit('VTB_MAX_VIEWS', 16), retainedViews: limit('VTB_RETAIN_VIEWS', 16),
+  };
   await prepareRuntimeDirectory();
-  await new Promise((resolve, reject) => {
-    server.once('error', reject);
-    server.listen({ path: endpoint, readableAll: false, writableAll: false }, resolve);
-  });
-  await secureEndpoint();
+  const bind = async () => {
+    await new Promise((resolve, reject) => {
+      server.once('error', reject);
+      server.listen({ path: endpoint, readableAll: false, writableAll: false }, resolve);
+    });
+    await secureEndpoint();
+  };
+  // A Windows named pipe dies with its owner. Use its exclusive first bind
+  // to serialize crash cleanup before touching any previous owner's files.
+  // Unix socket files can survive a crash, so claim before unlink and bind.
+  if (process.platform === 'win32') await bind();
+  health.lostBrokerInstanceId = await claimRuntime();
+  claimed = true;
+  if (process.platform !== 'win32') await bind();
   bootstrap();
-  ready = true;
   publishRegistration();
+  ready = true;
   for (const signal of ['SIGINT', 'SIGTERM']) {
     process.on(signal, () => {
       if (stopping) return;
@@ -260,6 +310,12 @@ try {
     });
   }
 } catch (error) {
-  console.error('Could not start the local bridge:', error.code || error.name);
-  process.exit(1);
+  if (server.listening) await new Promise(resolve => server.close(resolve));
+  if (claimed) await releaseRuntime().catch(() => console.error('Runtime cleanup failed.'));
+  const occupied = error.code === 'BROKER_RUNNING' || error.code === 'EADDRINUSE';
+  if (!occupied || health.launch === 'foreground') {
+    console.error('Could not start the local bridge:', error.code || error.name,
+      error instanceof BridgeError ? error.message : 'Check local IPC and the private runtime.');
+  }
+  process.exit(occupied ? 2 : 1);
 }

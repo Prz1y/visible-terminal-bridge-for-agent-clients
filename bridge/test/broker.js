@@ -1,0 +1,344 @@
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import { once } from 'node:events';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
+import { startPty } from '../src/pty.js';
+import { TerminalSession } from '../src/session.js';
+import { cliPath, connect, cwd, exec } from './wire.js';
+
+const windows = process.platform === 'win32';
+const runtime = await fs.mkdtemp(path.join(os.tmpdir(), 'vtb-lifecycle-'));
+const env = { ...process.env, VTB_RUNTIME_DIR: runtime, VTB_MAX_SESSIONS: '2', VTB_MAX_VIEWS: '2',
+  VTB_RETAIN_SESSIONS: '1', VTB_RETAIN_VIEWS: '1' };
+delete env.VTB_CREDENTIAL_FILE;
+delete env.VTB_BROKER_INSTANCE_ID;
+const file = (...parts) => path.join(runtime, ...parts);
+const json = async name => JSON.parse(await fs.readFile(file(name), 'utf8'));
+const fixture = path.join(cwd, 'test', 'lifetime-fixture.js');
+const foreign = 'client-' + randomUUID() + '.json';
+const sockets = new Set();
+let viewer, mcp, foreground;
+
+function run(args, extra) {
+  return exec(process.execPath, [cliPath, ...args], { cwd, env: { ...env, ...extra }, windowsHide: true, timeout: 22000 });
+}
+async function cli(...args) {
+  return JSON.parse((await run(args)).stdout);
+}
+async function rejected(code, args, extra) {
+  await assert.rejects(run(args, extra), error => JSON.parse(error.stderr).error.code === code);
+}
+function gone(pid) {
+  try { process.kill(pid, 0); return false; }
+  catch (error) { if (error.code === 'ESRCH') return true; throw error; }
+}
+async function until(check, description) {
+  const deadline = Date.now() + 10000;
+  while (Date.now() < deadline) {
+    const value = await check();
+    if (value) return value;
+    await delay(40);
+  }
+  throw Error('Timeout waiting for ' + description);
+}
+async function peer(credential = 'operator.json', lifecycleEvents = false) {
+  const reg = await json('broker.json');
+  const client = await connect(reg.endpoint);
+  sockets.add(client.socket);
+  client.socket.once('close', () => sockets.delete(client.socket));
+  const params = { minProtocol: 2, maxProtocol: 2, lifecycleEvents, ...await json(credential) };
+  const hello = await client.request('hello', params, { brokerInstanceId: reg.brokerInstanceId });
+  assert.equal(hello.result?.brokerInstanceId, reg.brokerInstanceId);
+  return client;
+}
+async function race() {
+  const starts = [run(['start']), run(['start'])];
+  const results = await Promise.allSettled(starts);
+  const failure = results.find(result => result.status === 'rejected');
+  if (failure) throw failure.reason;
+  const [a, b] = results.map(result => JSON.parse(result.value.stdout));
+  const info = await cli('info');
+  const reg = await json('broker.json');
+  assert.equal(info.health.status, 'ready');
+  assert.equal(info.health.launch, 'auto');
+  assert.equal(info.runtimeDirectory, runtime);
+  assert.equal(info.health.pid, reg.pid);
+  assert.deepEqual(await fs.readdir(file('broker.owner')), [reg.pid + '.' + reg.brokerInstanceId]);
+  assert.match(reg.brokerInstanceId, /^[a-f0-9-]{36}$/);
+  for (const reply of [a, b, info]) {
+    assert.equal(reply.brokerInstanceId, reg.brokerInstanceId);
+    assert.equal(reply.runtimeId, reg.runtimeId);
+    assert.equal(reply.health.pid, reg.pid);
+  }
+  assert.ok(!gone(reg.pid));
+  if (windows) {
+    const filter = starts.map(item => 'ParentProcessId=' + item.child.pid).join(' OR ');
+    const { stdout } = await exec('powershell.exe', ['-NoProfile', '-Command',
+      'Get-CimInstance Win32_Process -Filter "' + filter + '" | Where-Object CommandLine -Match "broker\\.js" | Select-Object -ExpandProperty ProcessId'],
+    { windowsHide: true });
+    assert.equal(stdout.trim(), String(reg.pid));
+  }
+  console.log('PASS concurrent CLI starts', starts.map(s => s.child.pid), 'one live broker', reg.pid, reg.brokerInstanceId);
+  return reg;
+}
+async function create(client, label, shell = false) {
+  const dir = file(label);
+  await fs.mkdir(dir);
+  const { ref } = await client.call('secret', { value: label });
+  if (shell) {
+    return cli('new', '--name', label, '--cwd', dir, '--program', windows ? 'powershell.exe' : '/bin/sh',
+      '--env-ref', 'VTB_FIXTURE_LABEL=' + ref, '--', ...(windows ? ['-NoProfile', '-NoLogo'] : []));
+  }
+  return client.call('create', { name: label, cwd: dir, envRefs: { VTB_FIXTURE_LABEL: ref },
+    program: process.execPath, args: [fixture, label] });
+}
+async function mcpRead(session) {
+  mcp = new Client({ name: 'lifetime', version: '1' });
+  await mcp.connect(new StdioClientTransport({ command: process.execPath, args: [cliPath, 'mcp'], cwd, env, stderr: 'pipe' }));
+  const result = await mcp.callTool({ name: 'terminal_snapshot', arguments: { session } });
+  assert.ok(!result.isError);
+  await mcp.close();
+  return JSON.parse(result.content[0].text);
+}
+async function stop(pid) {
+  await cli('stop');
+  await until(() => gone(pid), 'broker exit');
+  for (const name of ['broker.owner', 'broker.json', 'operator.json', 'bridge.sock']) {
+    await assert.rejects(fs.lstat(file(name)), { code: 'ENOENT' });
+  }
+}
+
+async function delayedClose() {
+  // Hold a real local PTY's close submission across the response deadline.
+  // This exercises the session state machine separately from the wire tests.
+  const terminal = new TerminalSession({ program: process.execPath });
+  await terminal.start({ args: ['-e', "console.log('HOLD');setTimeout(()=>{},20000)"],
+    cols: 100, rows: 30, cwd: runtime, env });
+  const nativeClose = terminal.pty.close;
+  let release, calls = 0;
+  const gate = new Promise(resolve => { release = resolve; });
+  const ended = once(terminal, 'end');
+  try {
+    assert.ok((await terminal.waitFor({ text: 'HOLD', timeoutMs: 4000 })).matched);
+    terminal.pty.close = async () => {
+      calls++;
+      await gate;
+      return nativeClose();
+    };
+    const replies = await Promise.all([terminal.close(), terminal.close()]);
+    assert.equal(calls, 1);
+    assert.ok(replies.every(result => result.status === 'closing' && result.pending && !result.exit && !result.exitedAt));
+    assert.ok(!gone(terminal.pid));
+    assert.throws(() => terminal.ensureRunning(), { code: 'SESSION_CLOSING' });
+  } finally {
+    release();
+    if (terminal.status === 'running') await nativeClose();
+    await ended;
+    terminal.dispose();
+  }
+  assert.ok(terminal.status === 'exited' && terminal.exit && gone(terminal.pid));
+  console.log('PASS held close request, two pending replies, one native close, confirmed process exit', terminal.pid);
+}
+
+async function loseConpty(client, reg, session) {
+  // Pin the helper's process handle, then verify both edges of the process
+  // tree, the fixture, the executable and this checkout before fault injection.
+  assert.equal((await client.call('ping')).brokerInstanceId, reg.brokerInstanceId);
+  const script = [
+    "$ErrorActionPreference='Stop'",
+    '$target = Get-CimInstance Win32_Process -Filter "ProcessId=$env:TEST_PTY"',
+    '$helper = Get-Process -Id $target.ParentProcessId',
+    '$null = $helper.Handle',
+    '$info = Get-CimInstance Win32_Process -Filter "ProcessId=$($helper.Id)"',
+    '$target = Get-CimInstance Win32_Process -Filter "ProcessId=$env:TEST_PTY"',
+    'if ($target.ParentProcessId -ne $helper.Id -or $target.CommandLine -notmatch "VTB_LOSS_FIXTURE" -or',
+    '    $info.ParentProcessId -ne $env:TEST_OWNER -or $info.ExecutablePath -ne $env:TEST_NODE -or',
+    '    !$info.CommandLine.Contains($env:TEST_HELPER)) { throw "Unexpected PTY helper" }',
+    '$helper.Kill()',
+    '$helper.WaitForExit()',
+  ].join('\n');
+  await exec('powershell.exe', ['-NoProfile', '-Command', script], { windowsHide: true,
+    env: { ...env, TEST_PTY: String(session.pid), TEST_OWNER: String(reg.pid), TEST_NODE: process.execPath,
+      TEST_HELPER: path.join(cwd, 'src', 'conpty.js') } });
+  const target = { session: session.id };
+  const { snapshot } = await client.call('wait', { ...target, text: 'unreachable', timeoutMs: 3000 });
+  assert.equal(snapshot.status, 'lost');
+  assert.ok(snapshot.lostAt && !snapshot.exitedAt);
+  assert.equal(snapshot.exit, null);
+  assert.equal(snapshot.remoteTask, 'unknown');
+  await client.denied('SESSION_LOST', 'acquire', { ...target, agent: 'test' });
+  assert.deepEqual((await client.call('list', { status: 'lost' })).map(s => s.id), [session.id]);
+  await until(() => gone(session.pid), 'orphan fixture exit');
+  console.log('PASS verified helper failure, broker still live, PTY', session.pid, 'lost without fabricated exit');
+}
+
+try {
+  const offline = await cli('info');
+  assert.equal(offline.health.status, 'offline');
+  const reg = await race();
+  // The live endpoint is unchanged. A stale ID or PID in discovery must
+  // fail at hello even for a command that does not request info first.
+  for (const altered of [{ brokerInstanceId: randomUUID() }, { pid: process.pid }]) {
+    try {
+      await fs.writeFile(file('broker.json'), JSON.stringify({ ...reg, ...altered }));
+      await rejected('STALE_INSTANCE', ['stop']);
+      assert.ok(!gone(reg.pid));
+    } finally {
+      await fs.writeFile(file('broker.json'), JSON.stringify(reg));
+    }
+  }
+  console.log('PASS stale registration instance and live unrelated PID rejected before stop');
+  const admin = await peer('operator.json', true);
+  const a = await create(admin, 'first', true);
+  const b = await create(admin, 'second');
+  assert.ok(!gone(a.pid) && !gone(b.pid) && a.pid !== b.pid);
+  assert.equal(a.sshConnection, 'unknown');
+  assert.equal(a.remoteTask, 'unknown');
+  assert.ok(Date.parse(a.createdAt) && a.exitedAt === null);
+  assert.ok((await admin.call('wait', { session: b.id, text: 'READY second ' + b.pid })).matched);
+  await admin.denied('SESSION_LIMIT', 'create', {});
+  await admin.denied('SESSIONS_RUNNING', 'stop');
+  await admin.denied('SESSION_ACTIVE', 'forget', { session: a.id });
+  const v1 = await peer();
+  const v2 = await peer();
+  const attach = { session: a.id, cols: 90, rows: 22 };
+  const one = await v1.call('attach', attach);
+  const two = await v2.call('attach', attach);
+  assert.ok(one.primary && !two.primary);
+  await admin.denied('VIEW_LIMIT', 'attach', attach);
+  await v1.call('detach', { viewId: one.viewId });
+  const item = (await admin.call('list')).find(s => s.id === a.id);
+  assert.equal(item.viewerCount, 1);
+  assert.ok(item.views.find(view => view.viewId === two.viewId).primary);
+  v2.socket.destroy();
+  await until(async () => (await admin.call('list'))[0].viewerCount === 0, 'abrupt viewer departure');
+  assert.deepEqual((await admin.call('list'))[0].views.map(view => view.viewId), [two.viewId]);
+  console.log('PASS active limits, stop/forget refusal, two attaches, primary succession and bounded detached views');
+
+  const session = a.id;
+  const { lease } = await admin.call('acquire', { session, agent: 'lifetime' });
+  const command = (windows ? '& ' : '') + '"' + process.execPath + '" "' + fixture + '" first';
+  const receipt = await admin.call('input', { session, lease, line: command, observe: { text: 'READY first ' } });
+  const programPid = Number(/READY first (\d+)/.exec(receipt.snapshot.lines.join('\n'))?.[1]);
+  assert.ok(programPid > 1 && programPid !== a.pid && !gone(programPid));
+  let display = '', viewerEnded = false;
+  viewer = startPty({ program: process.execPath, args: [cliPath, 'attach', session],
+    cols: 100, rows: 30, cwd, env }, data => { display += data; }, () => { viewerEnded = true; });
+  const viewerPid = await viewer.started;
+  await until(() => display.includes('READY first ' + programPid) && display.includes('Control: Agent'), 'real CLI render');
+  assert.equal((await mcpRead(session)).pid, a.pid);
+  await viewer.write('\x1dd');
+  await until(() => viewerEnded && gone(viewerPid), 'viewer exit');
+  viewer = null;
+  await until(async () => (await admin.call('list'))[0].viewerCount === 0, 'no remaining views');
+  assert.ok(admin.events.some(e => e.transition === 'attached') && admin.events.some(e => e.transition === 'detached'));
+  for (const socket of sockets) socket.destroy();
+  await fs.writeFile(file('first', 'continue'), '');
+  await until(async () => (await fs.readdir(file('first'))).includes('done'), 'unattended child progress');
+  assert.equal(await fs.readFile(file('first', 'done'), 'utf8'), String(programPid));
+  const screen = await mcpRead(session);
+  assert.equal(screen.pid, a.pid);
+  assert.ok(screen.lines.join('\n').includes('CONTINUED first ' + programPid));
+  assert.equal((await cli('read', session)).pid, a.pid);
+  const owner = await peer('operator.json', true);
+  const probe = windows ? "Write-Output ('PERSIST_' + $env:VTB_FIXTURE_LABEL + '_' + (Split-Path -Leaf (Get-Location)))"
+    : 'echo PERSIST_\${VTB_FIXTURE_LABEL}_\${PWD##*/}';
+  const resumed = await owner.call('input', { session, lease, line: probe, observe: { text: 'PERSIST_first_first' } });
+  assert.equal(resumed.reason, 'matched');
+  assert.ok(!gone(b.pid) && !gone(a.pid));
+  console.log('PASS CLI, stdio MCP and actual viewer', viewerPid, 'disconnected, child', programPid, 'progressed, same shell', a.pid, 'cwd/env and peer', b.pid);
+  const closed = await owner.call('close', { session });
+  assert.ok(!closed.pending && closed.exit && closed.exitedAt && gone(a.pid) && !gone(b.pid));
+  assert.deepEqual(await owner.call('close', { session }), closed);
+  assert.equal((await owner.call('snapshot', { session })).status, 'exited');
+  await owner.denied('SESSIONS_RUNNING', 'stop');
+  await owner.call('close', { session: b.id });
+  assert.ok(gone(b.pid));
+  await owner.denied('SESSION_NOT_FOUND', 'snapshot', { session });
+  assert.deepEqual((await owner.call('list')).map(s => s.id), [b.id]);
+  await owner.call('forget', { session: b.id });
+  assert.deepEqual(owner.events.filter(e => e.sessionId === a.id).map(e => e.transition), ['closing', 'exited', 'forgotten']);
+  console.log('PASS targeted close and repeat', closed.exit, 'peer survived, retained final screen, eviction and explicit forget');
+  await stop(reg.pid);
+
+  foreground = spawn(process.execPath, [cliPath, 'start', '--foreground'], { cwd, env, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+  let ready = '';
+  foreground.stdout.on('data', data => { ready += data; });
+  await until(() => ready.trimEnd().endsWith('}'), 'foreground ping');
+  const old = JSON.parse(ready);
+  assert.equal(old.pid, foreground.pid);
+  assert.equal(old.health.launch, 'foreground');
+  assert.notEqual(old.brokerInstanceId, reg.brokerInstanceId);
+  assert.equal(old.runtimeId, reg.runtimeId);
+  await rejected('BROKER_RUNNING', ['start', '--foreground']);
+  const operator = await peer();
+  const child = await create(operator, 'crash');
+  assert.ok((await operator.call('wait', { session: child.id, text: 'READY crash ' + child.pid })).matched);
+  const grant = await operator.call('grant', { role: 'observer', sessions: '*', views: '*', displayName: 'stale', permissions: ['read'] });
+  const issued = 'client-' + grant.principalId + '.json';
+  const revoked = await json(issued);
+  await fs.writeFile(file(foreign), 'unrelated', { mode: 0o600 });
+  const disconnect = once(operator.socket, 'close');
+  const death = once(foreground, 'exit');
+  assert.equal((await cli('info')).brokerInstanceId, old.brokerInstanceId);
+  assert.equal((await json('broker.json')).pid, foreground.pid);
+  foreground.kill('SIGKILL'); // Only this test's own verified child handle.
+  await death;
+  await disconnect;
+  await until(() => gone(child.pid), 'local PTY after owner crash');
+  const unavailable = await cli('info');
+  assert.equal(unavailable.health.status, 'unavailable');
+  assert.equal(unavailable.health.reason, 'OWNER_EXITED');
+  assert.equal(unavailable.health.lastBrokerInstanceId, old.brokerInstanceId);
+  assert.equal(unavailable.brokerInstanceId, null);
+  await rejected('STALE_INSTANCE', ['start'], { VTB_BROKER_INSTANCE_ID: old.brokerInstanceId });
+  assert.equal((await json('broker.json')).brokerInstanceId, old.brokerInstanceId);
+  console.log('PASS foreground crash', old.pid, old.brokerInstanceId, 'PTY gone', child.pid, unavailable.health.reason);
+  const replacement = await race();
+  assert.notEqual(replacement.brokerInstanceId, old.brokerInstanceId);
+  assert.equal((await cli('info')).health.lostBrokerInstanceId, old.brokerInstanceId);
+  await assert.rejects(fs.stat(file(issued)), { code: 'ENOENT' });
+  assert.equal(await fs.readFile(file(foreign), 'utf8'), 'unrelated');
+  await rejected('STALE_INSTANCE', ['list'], { VTB_BROKER_INSTANCE_ID: old.brokerInstanceId });
+  const fresh = await peer();
+  await fresh.denied('STALE_INSTANCE', 'stop', {}, { brokerInstanceId: old.brokerInstanceId });
+  const other = await connect(replacement.endpoint);
+  sockets.add(other.socket);
+  await other.denied('AUTHENTICATION_FAILED', 'hello', { minProtocol: 2, maxProtocol: 2, ...revoked });
+  assert.deepEqual(await fresh.call('list'), []);
+  const reused = await fresh.call('create', { name: child.name, program: process.execPath,
+    args: ['-e', "console.log('VTB_LOSS_FIXTURE');setTimeout(()=>{},7000)"] });
+  assert.notEqual(reused.id, child.id);
+  await fresh.denied('SESSION_NOT_FOUND', 'close', { session: child.id });
+  assert.ok(!gone(reused.pid));
+  assert.ok((await fresh.call('wait', { session: reused.id, text: 'VTB_LOSS_FIXTURE' })).matched);
+  if (windows) await loseConpty(fresh, replacement, reused);
+  else assert.equal((await fresh.call('close', { session: reused.id })).status, 'exited');
+  await stop(replacement.pid);
+  console.log('PASS stale owner recovery, old guard, credentials and session rejected, unrelated file preserved');
+  await rejected('BROKER_START_FAILED', ['start'], { VTB_MAX_SESSIONS: 'bad' });
+  assert.match(await fs.readFile(file('broker.log'), 'utf8'), /INVALID_LIMIT/);
+  assert.equal((await cli('info')).health.status, 'offline');
+  console.log('PASS failed auto-start diagnosed without publishing a broker');
+  await delayedClose();
+} finally {
+  for (const socket of sockets) socket.destroy();
+  await mcp?.close();
+  await viewer?.close().catch(() => {});
+  const info = await cli('info');
+  if (info.brokerRunning && info.runtimeDirectory === runtime) {
+    for (const item of await cli('list', '--status', 'active')) await cli('close', item.id);
+    await stop(info.health.pid);
+  }
+  for (const name of ['broker.log', 'first/continue', 'first/done', foreign]) await fs.rm(file(name), { force: true });
+  for (const name of ['first', 'second', 'crash']) {
+    if ((await fs.readdir(runtime)).includes(name)) await fs.rmdir(file(name));
+  }
+  await fs.rmdir(runtime);
+}

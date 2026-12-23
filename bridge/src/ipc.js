@@ -21,17 +21,17 @@ const defaultDirectory = windows
 export const runtimeDirectory = path.resolve(process.env.VTB_RUNTIME_DIR || defaultDirectory);
 const instance = createHash('sha256').update(windows ? runtimeDirectory.toLowerCase() : runtimeDirectory).digest('hex').slice(0, 24);
 export const endpoint = windows ? `\\\\.\\pipe\\visible-terminal-bridge-${instance}` : path.join(runtimeDirectory, 'bridge.sock');
-const registrationPath = path.join(runtimeDirectory, 'broker.json');
+export const registrationPath = path.join(runtimeDirectory, 'broker.json');
 const brokerPath = fileURLToPath(new URL('./broker.js', import.meta.url));
 export const cliPath = fileURLToPath(new URL('./cli.js', import.meta.url));
 const { name, version } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
 export const implementation = { name, version };
 
 // A stopped instance is still discoverable, without starting a broker for a read.
-export function bridgeInfo(brokerRunning = false) {
+export function bridgeInfo(brokerInstanceId = null, health = { status: 'offline' }) {
   return {
-    ...implementation, protocol, brokerInstanceId: null, platform: process.platform, nodePath: process.execPath, cliPath,
-    runtimeId: instance, runtimeDirectory, brokerRunning,
+    ...implementation, protocol, brokerInstanceId, platform: process.platform, nodePath: process.execPath, cliPath,
+    runtimeId: instance, runtimeDirectory, brokerRunning: health.status === 'ready', health,
     capabilities: {
       methods: capabilities,
       manualAttach: true, viewerHost: windows ? 'windows-terminal' : null,
@@ -71,7 +71,7 @@ async function windowsSecurity(mode, credential) {
   }
 }
 
-async function verifyPath(file, kind, optional = false) {
+export async function verifyPath(file, kind, optional = false) {
   const stat = await fs.lstat(file).catch(error => {
     if (optional && error.code === 'ENOENT') return null;
     throw new BridgeError('UNSAFE_RUNTIME', 'Cannot verify a private runtime path.');
@@ -102,7 +102,7 @@ export async function secureEndpoint() {
 
 // No caller-supplied destination. Credentials are published only inside the private directory.
 export function publishPrivate(file, value) {
-  const temporary = file + '.' + randomBytes(8).toString('hex') + '.tmp';
+  const temporary = path.join(runtimeDirectory, path.basename(file) + '.' + randomBytes(8).toString('hex') + '.tmp');
   writeFileSync(temporary, JSON.stringify(value), { mode: 0o600, flag: 'wx' });
   try { renameSync(temporary, file); }
   catch (error) {
@@ -111,38 +111,51 @@ export function publishPrivate(file, value) {
   }
 }
 
-export function publishRegistration() {
-  publishPrivate(registrationPath, { endpoint, pid: process.pid, protocol, runtimeId: instance });
-}
-
-export async function removeRegistration() {
-  await fs.unlink(registrationPath);
-}
-
-async function readJSON(file) {
+export async function readJSON(file, optional = false) {
   try { return JSON.parse(await fs.readFile(file, 'utf8')); }
-  catch { throw new BridgeError('INVALID_REGISTRATION', 'Invalid private bridge file.'); }
+  catch (error) {
+    if (optional && error.code === 'ENOENT') return undefined;
+    throw new BridgeError('INVALID_REGISTRATION', 'Invalid private bridge file.');
+  }
+}
+
+export function processGone(pid) {
+  // Signal 0 only. PID reuse, permission denial and indeterminate state all
+  // prevent reclamation. Never signal a recorded PID to make room.
+  try { process.kill(pid, 0); }
+  catch (error) { return error.code === 'ESRCH'; }
+  return false;
+}
+
+export async function readRegistration() {
+  if (!await verifyPath(registrationPath, 'file', true)) return null;
+  const registration = await readJSON(registrationPath, true);
+  if (registration === undefined) return null;
+  requireValue(registration?.protocol === protocol && registration.brokerInstanceId !== undefined,
+    'UNSUPPORTED_VERSION', 'Finish old sessions and stop the old broker with its matching CLI before upgrading.');
+  requireValue(registration.endpoint === endpoint && registration.runtimeId === instance &&
+    uuid.safeParse(registration.brokerInstanceId).success && Number.isSafeInteger(registration.pid) && registration.pid > 0,
+    'INVALID_REGISTRATION', 'The broker registration is invalid.');
+  return registration;
 }
 
 async function readCredentials() {
-  if (!await verifyPath(registrationPath, 'file', true)) {
-    throw new BridgeError('BROKER_UNAVAILABLE', 'The local terminal bridge is not running.');
-  }
+  const registration = await readRegistration();
+  const pin = process.env.VTB_BROKER_INSTANCE_ID;
+  requireValue(pin === undefined || pin === registration?.brokerInstanceId && !processGone(registration.pid),
+    'STALE_INSTANCE', 'The selected broker instance is unavailable. Inspect the runtime before reconnecting.');
+  requireValue(registration && !processGone(registration.pid), 'BROKER_UNAVAILABLE', 'No live local broker. Check info and start --foreground in an approved persistent terminal.');
   const file = delegated ? process.env.VTB_CREDENTIAL_FILE : operatorPath;
   requireValue(file && path.isAbsolute(file), 'AUTHENTICATION_FAILED', 'Select an absolute credential file.');
   await verifyPath(runtimeDirectory, 'directory');
   const exists = await verifyPath(file, 'file', true);
   if (windows) await windowsSecurity('Check', file);
-  else await verifyPath(endpoint, 'socket');
-  const registration = await readJSON(registrationPath);
-  requireValue(registration?.protocol === protocol, 'UNSUPPORTED_VERSION', 'Upgrade the broker to protocol 2.');
-  requireValue(registration.endpoint === endpoint && registration.runtimeId === instance,
-    'INVALID_REGISTRATION', 'The broker registration is invalid.');
+  else requireValue(await verifyPath(endpoint, 'socket', true), 'BROKER_UNAVAILABLE', 'The local broker socket is missing.');
   requireValue(exists, 'AUTHENTICATION_FAILED', 'No client credential.');
   const credential = await readJSON(file);
   requireValue(uuid.safeParse(credential?.principalId).success && typeof credential.token === 'string' && /^[a-f0-9]{64}$/.test(credential.token),
     'AUTHENTICATION_FAILED', 'Invalid client credential.');
-  return { principalId: credential.principalId, token: credential.token };
+  return { credential: { principalId: credential.principalId, token: credential.token }, registration };
 }
 
 // One bounded JSON-lines connection. The broker never exposes a TCP listener.
@@ -206,14 +219,16 @@ export class JsonPeer extends EventEmitter {
 }
 
 export class BridgeClient extends EventEmitter {
-  constructor(peer) {
+  constructor(peer, registration) {
     super();
     this.peer = peer;
+    this.registration = registration;
+    const current = message => message.runtimeId === instance && message.brokerInstanceId === registration.brokerInstanceId;
     this.requests = new Map();
     this.nextId = 1;
     peer.on('message', message => {
       if (message?.event) {
-        if (!event.safeParse(message).success) return peer.socket.destroy();
+        if (!event.safeParse(message).success || !current(message)) return peer.socket.destroy();
         this.emit('event', message);
         return;
       }
@@ -223,6 +238,10 @@ export class BridgeClient extends EventEmitter {
       clearTimeout(pending.timer);
       if (pending.method === 'hello' && message.result && message.result.protocol !== protocol) {
         pending.reject(new BridgeError('UNSUPPORTED_VERSION', 'Upgrade the broker to protocol 2.'));
+      } else if (message.result && ['hello', 'info', 'ping'].includes(pending.method) &&
+        (!current(message.result) || (pending.method === 'hello' ? message.result.pid : message.result.health?.pid) !== registration.pid)) {
+        pending.reject(new BridgeError('STALE_INSTANCE', 'The broker does not match its registration.'));
+        peer.socket.destroy();
       } else if (message.error ? !failure.safeParse(message).success :
         !Object.hasOwn(contract, pending.method) || !contract[pending.method].result.safeParse(message.result).success) {
         pending.reject(new BridgeError('STATE_UNKNOWN', 'Invalid broker response. Check the session before retrying.'));
@@ -248,7 +267,7 @@ export class BridgeClient extends EventEmitter {
         reject(new BridgeError('REQUEST_TIMEOUT', 'The bridge did not respond in time. Read the session before retrying input.'));
       }, timeoutMs);
       this.requests.set(id, { method, resolve, reject, timer });
-      if (!this.peer.send({ id, method, params })) {
+      if (!this.peer.send({ id, method, params, brokerInstanceId: this.registration.brokerInstanceId })) {
         clearTimeout(timer);
         this.requests.delete(id);
         reject(new BridgeError('DISCONNECTED', 'The bridge could not accept the request.'));
@@ -262,7 +281,7 @@ export class BridgeClient extends EventEmitter {
 }
 
 async function connectExisting(role) {
-  const credential = await readCredentials();
+  const { credential, registration } = await readCredentials();
   const socket = net.createConnection(endpoint);
   try {
     await new Promise((resolve, reject) => {
@@ -273,7 +292,7 @@ async function connectExisting(role) {
       socket.once('connect', () => { clearTimeout(timer); resolve(); });
       socket.once('error', () => { clearTimeout(timer); reject(new BridgeError('BROKER_UNAVAILABLE', 'The local terminal bridge is not running.')); });
     });
-    const client = new BridgeClient(new JsonPeer(socket));
+    const client = new BridgeClient(new JsonPeer(socket), registration);
     client.hello = await client.request('hello', {
       minProtocol: protocol, maxProtocol: protocol,
       ...credential, role, permissionProfile: process.env.CODEX_PERMISSION_PROFILE ?? null,
@@ -286,33 +305,34 @@ async function connectExisting(role) {
   }
 }
 
-async function startBroker() {
+async function startBroker(role) {
   await prepareRuntimeDirectory();
   const logPath = path.join(runtimeDirectory, 'broker.log');
   const log = openSync(logPath, 'a', 0o600);
-  let child;
+  let child, failed;
   try {
-    child = spawn(process.execPath, [brokerPath], {
+    child = spawn(process.execPath, [brokerPath, '--auto'], {
       detached: true, windowsHide: true, stdio: ['ignore', log, log], env: process.env,
     });
-    child.on('error', () => {});
+    child.once('error', () => { failed = true; });
+    child.once('exit', code => { if (code !== 2) failed = true; });
     child.unref();
+  } catch {
+    failed = true;
   } finally {
     closeSync(log);
   }
 
   const deadline = Date.now() + 8000;
-  while (Date.now() < deadline) {
+  while (!failed && Date.now() < deadline) {
     try {
-      const client = await connectExisting('control');
-      client.close();
-      return;
+      return await connectExisting(role);
     } catch (error) {
       if (error.code !== 'BROKER_UNAVAILABLE') throw error;
       await new Promise(resolve => setTimeout(resolve, 100));
     }
   }
-  throw new BridgeError('BROKER_UNAVAILABLE', 'The broker did not start. Check the private broker log.');
+  throw new BridgeError('BROKER_START_FAILED', 'No healthy broker. Check the private broker.log and run start --foreground in an approved persistent operator terminal.');
 }
 
 export async function connectBridge({ role, autoStart = false } = {}) {
@@ -320,9 +340,8 @@ export async function connectBridge({ role, autoStart = false } = {}) {
   try {
     return await connectExisting(role);
   } catch (error) {
-    if (delegated || !autoStart || error.code !== 'BROKER_UNAVAILABLE') throw error;
-    await startBroker();
-    return connectExisting(role);
+    if (delegated || process.env.VTB_BROKER_INSTANCE_ID !== undefined || !autoStart || error.code !== 'BROKER_UNAVAILABLE') throw error;
+    return startBroker(role);
   }
 }
 
@@ -340,7 +359,14 @@ export async function discoverBridge(role) {
     client = await connectBridge({ role });
     return await client.request('info');
   } catch (error) {
-    if (error.code === 'BROKER_UNAVAILABLE') return bridgeInfo();
+    if (error.code === 'BROKER_UNAVAILABLE') {
+      const registration = await readRegistration();
+      if (!registration) return bridgeInfo();
+      return bridgeInfo(null, {
+        status: 'unavailable', lastBrokerInstanceId: registration.brokerInstanceId,
+        reason: processGone(registration.pid) ? 'OWNER_EXITED' : 'ENDPOINT_UNREACHABLE',
+      });
+    }
     throw error;
   } finally {
     client?.close();

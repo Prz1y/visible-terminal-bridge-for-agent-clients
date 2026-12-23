@@ -143,7 +143,7 @@ node src/cli.js stop
 
 ### 发现实例与常驻 broker 提示
 
-- `node src/cli.js info`（以及 MCP 的 `terminal_info`）会返回 `name`、`version`、`protocol`、`platform`、`nodePath`、`cliPath`、`runtimeId`、`runtimeDirectory`、`brokerRunning` 和 `capabilities`（MCP 额外包含 `writeEnabled`）。**不会**暴露认证令牌，也**不会**在离线时强行启动 broker。
+- `node src/cli.js info` 和 MCP 的 `terminal_info` 返回版本、平台、路径、能力、`runtimeId`、`brokerInstanceId`、`brokerRunning` 和 `health`。MCP 额外包含 `writeEnabled`。查询不会暴露令牌或启动 Broker。详见[常驻启动、保留和恢复](bridge/BROKER.md)。
 - 所有需要共享同一批会话的终端和客户端，必须运行在**同一个操作系统用户**下，并使用**同一个 `VTB_RUNTIME_DIR`**（不设置时使用默认私有目录）。
 - 如果某个短生命周期客户端会在退出时回收它拉起的子进程（可能连带结束自动启动的 broker），请先在一个长期保持打开的终端中运行：
 
@@ -245,7 +245,7 @@ Codex 有两种工作方式，按需要选择（二者可并存）：
 | 工具名 | 作用 | 需要 `--allow-write` |
 | --- | --- | --- |
 | `terminal_info` | 发现运行时 ID、版本、Node/CLI 路径、能力及 MCP 写模式 | 否 |
-| `terminal_list` | 列出所有会话、控制权和视图（可用 `status` 过滤 `active` / `exited` / `all`） | 否 |
+| `terminal_list` | 列出会话、控制权和视图（可用 `status` 过滤 `active` / `exited` / `lost` / `all`） | 否 |
 | `terminal_snapshot` | 读取当前渲染屏幕、光标和版本号（支持 `since` 增量与 `history`） | 否 |
 | `terminal_wait` | 在不发送输入的情况下等待屏幕出现字面文本 | 否 |
 | `terminal_create` | 创建受权 PTY（支持 `envRefs` 与 Windows `wsl: true`） | 是 |
@@ -256,7 +256,7 @@ Codex 有两种工作方式，按需要选择（二者可并存）：
 | `terminal_input` | 在租约下发送 `line` / `text` / `keys`（三选一），可选 `observe` | 是 |
 | `terminal_release` | 释放租约，不关闭或中断会话 | 是 |
 | `terminal_close` | 在明确授权下结束指定会话（运行中需精确 UUID、`confirm: true` 和当前租约） | 是 |
-| `terminal_forget` | 删除已退出会话及其最终屏幕记录（运行中会被拒绝） | 是 |
+| `terminal_forget` | 删除已退出或丢失的会话及其最后屏幕记录 | 是 |
 
 #### 通用 CLI 接入
 
@@ -340,8 +340,8 @@ node src/cli.js close-view $tab.viewId
 | **关闭单个视图** | `close-view VIEW_ID` / `terminal_close_view` / 视图内 `Ctrl+] d` | **否** | **否** | **不变** | 仅断开该视图；手动终端返回原命令行，独立 WT 窗口按宿主 close-on-exit 随进程退出而关闭，桥接不强杀终端软件本身。 |
 | **释放租约** | `release SESSION --lease LEASE` / `terminal_release` | **否** | **否** | 变为 `available` | 不关窗口、不杀进程，仅交出输入权。 |
 | **关闭会话** | `close SESSION` / `terminal_close` | **是（终止）** | **是（关闭）** | 会话退出后归为 `available` | 最多等 5 秒并返回 `status`、`exit`、`pending`（仍为 `pending` 时可继续查或按 ID 重试）。CLI 可用名称或 UUID；MCP 对运行中会话必须提供**精确 UUID**、`confirm: true` 和**自己持有的有效租约**。对已退出 ID 重复调用安全幂等。 |
-| **忘记已退出会话** | `forget SESSION_ID` / `terminal_forget` | 仅限已退出会话 | 清除记录 | — | 会话结束后的最终快照默认保留在内存中；请先保存所需证据再 `forget`。忘掉后旧 UUID 不会误指向同名新建会话。 |
-| **停止 broker** | `stop`（仅 CLI） | 拒绝有活跃会话时停止 | — | — | 只要仍有非 `exited` 会话就拒绝退出；正常停止后清理 `broker.json`。 |
+| **忘记会话** | `forget SESSION_ID` / `terminal_forget` | 仅限已退出或丢失的会话 | 清除记录 | — | 默认保留最近结束的 32 个会话，请在忘记、自动清理或停止前保存证据。 |
+| **停止 Broker** | `stop`（仅 CLI） | 拒绝有活跃会话时停止 | — | — | 会话正在启动、运行或关闭时拒绝停止。正常停止后清理注册和凭据。 |
 
 > **退出时的小细节**：如果底层进程是自然退出，桥接会保留人类手动 `attach` 的视图并在底部状态栏显示退出码（按任意键后退出）；如果是显式 `close` 终止会话且退出已完成，所有视图（含手动视图）都会被断开。
 
@@ -469,7 +469,7 @@ npm run test:windows  # 额外拉起真实 Windows Terminal 窗口与标签页�
 - **角色与授权**。操作者可以向 `observer` 授予读屏和被动附加权限，向 `human` 另行授予输入和调整尺寸权限，向 `agent` 授予指定 PTY 和视图操作权限。本地 `control` 身份还可管理凭据、注册秘密值和停止服务。客户端只能缩小已获授权，详见[权限表](bridge/ACCESS.md)。
 - **不提权、不绕过沙箱**：broker 和 PTY 继承启动用户的权限，从不请求提权；如果环境变量 `CODEX_PERMISSION_PROFILE` 存在且（去掉前导 `:` 后）不是 `danger-full-access`，CLI 和 broker 会直接以 `RESTRICTED_PROFILE` 拒绝操作。**不得**将本桥接用于绕过被客户端沙箱拒绝的操作。
 - **租约是协作协调，不是 OS 隔离**：输入租约用于协调同一授权用户下的合作客户端（防止误操作和互相覆盖），无法抵御运行在同一 OS 用户下的任意恶意进程。
-- **显式防误删保护**：写模式 MCP 必须由操作者显式配置 `--allow-write`；`terminal_close` 对运行中会话要求精确 UUID、`confirm: true` 与当前 MCP Agent 持有的有效租约；`stop` 拒绝关闭存在活跃会话的 broker；`forget` 仅允许清理已退出会话。
+- MCP 写模式必须显式配置 `--allow-write`。关闭运行中的会话需要精确 UUID、`confirm: true` 和当前 MCP Agent 的有效租约。`forget` 仅允许清理已退出或丢失的会话。
 
 ---
 

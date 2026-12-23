@@ -2,7 +2,8 @@ import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { rmSync } from 'node:fs';
 import path from 'node:path';
 import { BridgeError, requireValue } from './errors.js';
-import { operatorPath, publishPrivate, runtimeDirectory } from './ipc.js';
+import { operatorPath, runtimeDirectory } from './ipc.js';
+import { publishCredential, revokedCredential } from './ownership.js';
 import { rolePermissions } from './protocol.js';
 
 const principals = new Map();
@@ -64,7 +65,7 @@ function credentialPath(id) {
 function publish(access) {
   const token = randomBytes(32).toString('hex');
   const { principalId } = access;
-  publishPrivate(credentialPath(principalId), { principalId, token });
+  publishCredential(credentialPath(principalId), { principalId, token });
   principals.set(principalId, { access, token, connections: new Set() });
   return access;
 }
@@ -84,7 +85,7 @@ export function grant(params) {
   return publish({ principalId: randomUUID(), ...params });
 }
 
-export function authenticate(context, { principalId, token, role }) {
+export function authenticate(context, { principalId, token, role, lifecycleEvents }) {
   const record = principals.get(principalId);
   requireValue(record && /^[a-f0-9]{64}$/.test(token) &&
     timingSafeEqual(Buffer.from(record.token, 'hex'), Buffer.from(token, 'hex')),
@@ -92,7 +93,9 @@ export function authenticate(context, { principalId, token, role }) {
   const { access, connections } = record;
   role ??= access.role;
   if (role !== access.role && principalId !== operatorId && role !== 'observer') deny();
-  context.access = { ...access, role, permissions: access.permissions.filter(p => rolePermissions[role].includes(p)) };
+  const permissions = access.permissions.filter(p => rolePermissions[role].includes(p));
+  if (lifecycleEvents && !permissions.includes('read')) deny();
+  context.access = { ...access, role, permissions };
   connections.add(context);
   context.peer.once('closed', () => connections.delete(context));
   return context.access;
@@ -112,11 +115,17 @@ export function invalidate(principalId, rotate = false) {
     context.abort.abort();
     context.peer.socket.destroy();
   }
-  if (!rotate) rmSync(credentialPath(principalId), { force: true });
+  if (!rotate) {
+    rmSync(credentialPath(principalId), { force: true });
+    revokedCredential(credentialPath(principalId));
+  }
   return rotate ? record.access : { principalId, revoked: true };
 }
 
-export function removeCredentials() {
-  for (const id of principals.keys()) rmSync(credentialPath(id), { force: true });
-  principals.clear();
+export function forgetScope(sessionId) {
+  for (const { access } of principals.values()) {
+    if (access.sessions === '*') continue;
+    const index = access.sessions.indexOf(sessionId);
+    if (index >= 0) access.sessions.splice(index, 1);
+  }
 }

@@ -28,7 +28,7 @@ export function childEnvironment({ envRefs = {}, wsl = false }, principalId) {
   for (const [name, ref] of entries) {
     const key = windows ? name.toUpperCase() : name;
     requireValue(/^[A-Za-z_][A-Za-z0-9_]*$/.test(name) && !names.has(key) &&
-      !/^(?:__proto__|TERM|WSLENV|VTB_RUNTIME_DIR|VTB_CREDENTIAL_FILE|CODEX_PERMISSION_PROFILE)$/i.test(name),
+      !/^(?:__proto__|TERM|WSLENV|VTB_RUNTIME_DIR|VTB_CREDENTIAL_FILE|VTB_BROKER_INSTANCE_ID|CODEX_PERMISSION_PROFILE)$/i.test(name),
     'INVALID_ENV', 'Invalid, duplicate or reserved environment name.');
     names.add(key);
     const secret = secrets.get(ref);

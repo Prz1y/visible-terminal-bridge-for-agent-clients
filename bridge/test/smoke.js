@@ -17,6 +17,7 @@ const cliPath = path.join(directory, 'src', 'cli.js');
 const runtime = await fs.mkdtemp(path.join(os.tmpdir(), 'vtb-smoke-'));
 const env = { ...process.env, VTB_RUNTIME_DIR: runtime };
 delete env.VTB_CREDENTIAL_FILE;
+delete env.VTB_BROKER_INSTANCE_ID;
 const windows = process.platform === 'win32';
 const desktop = process.argv.includes('--windows');
 const shell = windows ? 'powershell.exe' : '/bin/sh';
@@ -205,8 +206,14 @@ try {
   const online = await mcpCall('terminal_info');
   assert.equal(online.access.role, 'agent');
   assert.equal(online.runtimeDirectory, runtime);
-  assert.deepEqual(online, { ...offline, brokerRunning: true, writeEnabled: true, access: online.access });
+  assert.equal(offline.brokerInstanceId, null);
+  assert.equal(offline.health.status, 'offline');
+  assert.equal(online.health.status, 'ready');
+  assert.deepEqual(online, { ...offline, brokerRunning: true, writeEnabled: true, access: online.access,
+    brokerInstanceId: online.brokerInstanceId, health: online.health });
   const registration = JSON.parse(await fs.readFile(path.join(runtime, 'broker.json'), 'utf8'));
+  assert.equal(online.brokerInstanceId, registration.brokerInstanceId);
+  assert.equal(online.health.pid, registration.pid);
   assert.ok(!Object.hasOwn(registration, 'token'));
   const credential = JSON.parse(await fs.readFile(path.join(runtime, 'operator.json'), 'utf8'));
   assert.ok(!JSON.stringify(online).includes(credential.token));
@@ -238,7 +245,7 @@ try {
   // Launch the actual human client inside a second PTY. Its rendered ANSI
   // frames are parsed again here to verify what a visible terminal receives.
   const visible = new xterm.Terminal({ cols: 120, rows: 35, allowProposedApi: true });
-  viewer = pty.spawn(process.execPath, [cliPath, 'attach', session], { cols: 120, rows: 35, cwd: directory, env });
+  viewer = pty.spawn(process.execPath, [cliPath, 'attach', session], { cols: 120, rows: 35, cwd: directory, env, useConptyDll: windows });
   viewer.onData(data => visible.write(data));
   viewer.onExit(() => { viewerExited = true; });
   const visibleText = () => {
@@ -263,7 +270,7 @@ try {
 
   let secondOutput = '';
   let secondExited = false;
-  otherViewer = pty.spawn(process.execPath, [cliPath, 'attach', secondSession], { cols: 120, rows: 35, cwd: directory, env });
+  otherViewer = pty.spawn(process.execPath, [cliPath, 'attach', secondSession], { cols: 120, rows: 35, cwd: directory, env, useConptyDll: windows });
   otherViewer.onData(data => { secondOutput += data; });
   otherViewer.onExit(() => { secondExited = true; });
   await eventually(() => secondOutput.includes('Control: Agent (smoke-cli-second)'), 'independent second status bar');
@@ -405,10 +412,7 @@ try {
   if (views) await eventually(() => gone(views.tab.viewerPid), 'WT tab viewer exit');
   console.log(`PASS independent ${windows ? 'Windows CMD' : 'Unix shell'} lease and immediate nonzero exit observation`);
   await cli('stop');
-  await eventually(async () => {
-    try { await fs.access(path.join(runtime, 'broker.json')); return false; }
-    catch (error) { return error.code === 'ENOENT'; }
-  }, 'broker registration removal');
+  await eventually(async () => (await fs.readdir(runtime)).every(name => name === 'broker.log'), 'broker registration removal');
   console.log('PASS viewer detach preserves the PTY and explicit shutdown removes the broker registration');
   if (desktop) await testFailedLaunch();
   passed = true;

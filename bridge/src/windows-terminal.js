@@ -3,6 +3,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { cliPath, runtimeDirectory } from './ipc.js';
+import { identity } from './ownership.js';
 
 const exec = promisify(execFile);
 const helper = fileURLToPath(new URL('./windows-focus.ps1', import.meta.url));
@@ -21,6 +22,7 @@ export function launch(view, fail) {
   const launcher = spawn(wt, [
     '-w', view.windowId, 'new-tab', '--title', title, '--suppressApplicationTitle',
     process.execPath, cliPath, 'attach', view.session.id, '--view-id', view.viewId, '--runtime-dir', runtimeDirectory,
+    '--broker-instance', identity.brokerInstanceId,
   ], { stdio: 'ignore' });
   launcher.once('error', () => fail('LAUNCH_FAILED'));
   launcher.once('exit', code => { if (code !== 0) fail('LAUNCH_FAILED'); });

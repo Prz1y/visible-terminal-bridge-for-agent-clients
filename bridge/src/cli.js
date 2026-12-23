@@ -26,7 +26,7 @@ const HELP = `Visible Terminal Bridge (development prototype)
   release SESSION --lease LEASE          Release agent control
   close SESSION                          Local operator close
   close SESSION_ID --confirm --stdin     Delegated agent close with piped lease
-  forget SESSION_ID                      Discard one exited session and screen
+  forget SESSION_ID                      Discard one exited or lost session and screen
   stop                                   Stop the broker after sessions exit
   mcp [--allow-write] [--agent NAME]      Start the stdio MCP adapter
 
@@ -225,10 +225,13 @@ async function main() {
       return;
     }
     case 'attach': {
-      const { values, positionals } = argumentsFor(args, { 'view-id': STRING, 'runtime-dir': STRING });
+      const { values, positionals } = argumentsFor(args, {
+        'view-id': STRING, 'runtime-dir': STRING, 'broker-instance': STRING,
+      });
       // WT can construct a fresh environment. Select the launching instance
       // before ipc.js resolves any paths or reads a registration.
       if (values['runtime-dir']) process.env.VTB_RUNTIME_DIR = values['runtime-dir'];
+      if (values['broker-instance']) process.env.VTB_BROKER_INSTANCE_ID = values['broker-instance'];
       const { connectBridge, resolveSession } = await import('./ipc.js');
       const client = await connectBridge();
       try {

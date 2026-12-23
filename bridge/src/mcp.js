@@ -42,7 +42,7 @@ export async function runMcp(args = []) {
   const session = z.string().min(1).describe('Session ID or name returned by terminal_list or terminal_create');
   const named = method => ({ ...contract[method].params.shape, session });
   server.registerTool('terminal_info', {
-    description: 'Discover runtime identity, version, Node/CLI paths, broker availability, capabilities and MCP write mode.',
+    description: 'Discover runtime and broker instance IDs, health, version, Node/CLI paths, capabilities and MCP write mode.',
     inputSchema: {}, annotations: readOnly,
   }, () => call('info'));
   server.registerTool('terminal_list', {
@@ -96,7 +96,7 @@ export async function runMcp(args = []) {
       annotations: { destructiveHint: true, idempotentHint: true },
     }, params => call('close', { ...params, agent }));
     server.registerTool('terminal_forget', {
-      description: 'Discard one exited session and its final screen only after preserving required evidence. Running sessions are refused.',
+      description: 'Discard one exited or lost session and its last screen after preserving evidence. Active sessions are refused.',
       inputSchema: contract.forget.params.shape, annotations: { destructiveHint: true },
     }, params => call('forget', params));
   }

@@ -14,7 +14,13 @@ const object = z.strictObject;
 const empty = object({});
 const strings = z.array(string);
 const runtimeId = string.regex(/^[a-f0-9]{24}$/);
-const instance = { runtimeId, brokerInstanceId: uuid.nullable() };
+const instance = { runtimeId, brokerInstanceId: uuid };
+const timestamp = z.iso.datetime();
+const health = object({
+  status: z.literal('ready'), pid: z.int().positive(), startedAt: timestamp,
+  launch: z.enum(['auto', 'foreground']), lostBrokerInstanceId: uuid.nullable(),
+  limits: object({ activeSessions: count, retainedSessions: count, activeViews: count, retainedViews: count }),
+});
 const methods = z.array(label);
 const delegatedRole = z.enum(['observer', 'agent', 'human']);
 const role = z.enum([...delegatedRole.options, 'control']);
@@ -46,7 +52,7 @@ export const failure = object({ id: requestId, error: object({ code: label, mess
 const info = object({
   name: label, version: label, protocol: z.literal(protocol), platform: label,
   nodePath: label, cliPath: label, ...instance, runtimeDirectory: label, brokerRunning: flag,
-  access: access.optional(),
+  access, health,
   capabilities: object({
     methods, manualAttach: flag, viewerHost: string.nullable(), views: strings, closeView: flag,
     focus: flag, close: flag, listStatus: z.array(status), forget: flag, envRefs: flag,
@@ -57,7 +63,9 @@ const control = object({
   owner: z.enum(['available', 'agent', 'human']), agent: string.nullable(), principalId: uuid.nullable(), generation: count,
 });
 const sessionInfo = object({
-  id: uuid, name: label, pid: count, program: label, status: z.enum(['running', 'closing', 'exited', 'lost']),
+  id: uuid, name: label, pid: z.int().positive(), program: label, status: z.enum(['running', 'closing', 'exited', 'lost']),
+  createdAt: timestamp, exitedAt: timestamp.nullable(), lostAt: timestamp.nullable(),
+  sshConnection: z.literal('unknown'), remoteTask: z.literal('unknown'),
   exit: object({ exitCode: z.int(), signal: z.int().optional() }).nullable(), size, control,
 });
 const view = object({
@@ -98,6 +106,8 @@ export const event = z.discriminatedUnion('event', [
   eventBase.extend({ event: z.literal('lost'), info: sessionInfo }),
   eventBase.extend({ event: z.literal('frame'), frame }),
   eventBase.extend({ event: z.literal('detach') }),
+  eventBase.extend({ event: z.literal('lifecycle'), viewId: uuid.nullable(), at: timestamp,
+    transition: z.enum(['created', 'closing', 'close-failed', 'exited', 'lost', 'forgotten', 'attached', 'detached', 'view-failed']) }),
 ]);
 
 // The broker, first-party clients and JSON Schema export use this same table.
@@ -106,11 +116,12 @@ export const contract = {
   hello: method(object({
     minProtocol: version, maxProtocol: version, requireCapabilities: z.array(label.max(64)).max(64).optional(),
     principalId: uuid, token: label.max(256), role: role.optional(), permissionProfile: string.nullable().optional(),
-  }), object({ authenticated: z.literal(true), protocol: z.literal(protocol), ...instance, capabilities: methods, access })),
+    lifecycleEvents: flag.optional(),
+  }), object({ authenticated: z.literal(true), protocol: z.literal(protocol), ...instance, pid: z.int().positive(), capabilities: methods, access })),
   grant: method(object({ displayName, role: delegatedRole, permissions, ...scope }), access),
   rotate: method(principal, access),
   revoke: method(principal, principal.extend({ revoked: z.literal(true) })),
-  ping: method(empty, object({ running: z.literal(true), pid: count, sessions: count })),
+  ping: method(empty, object({ running: z.literal(true), pid: count, sessions: count, ...instance, health })),
   info: method(empty, info),
   list: method(object({ status: status.optional() }),
     z.array(sessionInfo.extend({ viewerCount: count, views: z.array(view) }))),
@@ -143,7 +154,7 @@ export const contract = {
 };
 export const capabilities = Object.keys(contract).filter(name => name !== 'hello');
 
-export function validateRequest(message) {
+export function validateRequest(message, brokerInstanceId) {
   requireValue(envelope.safeParse(message).success, 'INVALID_REQUEST', 'Invalid request envelope.');
   const { method, params } = message;
   requireValue(Object.hasOwn(contract, method), 'UNKNOWN_METHOD', 'Unknown bridge method.');
@@ -155,7 +166,8 @@ export function validateRequest(message) {
       'INVALID_PARAMS', 'Too many required capabilities.');
   }
   requireValue(contract[method].params.safeParse(params).success, 'INVALID_PARAMS', 'Invalid method parameters.');
-  requireValue(message.brokerInstanceId === undefined, 'STALE_INSTANCE', 'The requested broker instance cannot be verified.');
+  requireValue(message.brokerInstanceId === undefined || message.brokerInstanceId === brokerInstanceId,
+    'STALE_INSTANCE', 'The broker instance changed. Its old sessions cannot be resumed. Check remote work independently.');
   return params;
 }
 

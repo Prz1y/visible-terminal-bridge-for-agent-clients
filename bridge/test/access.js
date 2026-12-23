@@ -74,6 +74,9 @@ await isolated(async ({ file, env, cli, info, registration, peer, hello }) => {
   const observer = await cli('grant', '--name', displayName, '--role', 'observer', '--session', session);
   const read = await readCredential(observer.principalId);
   const reader = await login(read);
+  const monitor = await login({ ...read, lifecycleEvents: true });
+  const noRead = await issue('observer', []);
+  await (await peer()).denied('FORBIDDEN', 'hello', { ...authenticate(noRead), lifecycleEvents: true });
   const agentPermissions = ['read', 'lease', 'input', 'create', 'close', 'forget', 'secret-use'];
   const a = await issue('agent', agentPermissions);
   const b = await issue('agent', agentPermissions);
@@ -135,6 +138,8 @@ await isolated(async ({ file, env, cli, info, registration, peer, hello }) => {
   await scoped.denied('FORBIDDEN', 'close-view', { viewId });
   const manager = await login(await issue('agent', ['close-view', 'close-others'], [session], [viewId]));
   assert.equal((await manager.call('close-view', { viewId })).state, 'disconnected');
+  await monitor.call('ping');
+  assert.deepEqual(monitor.events, [], 'Lifecycle events exposed hidden view IDs');
   const live = await passive.call('snapshot', { session });
   assert.deepEqual(live.size, { cols: 91, rows: 26 });
   assert.equal(live.control.principalId, a.principalId);
@@ -202,6 +207,8 @@ await isolated(async ({ file, env, cli, info, registration, peer, hello }) => {
   const exited = await admin.call('close', { session: child.id });
   assert.equal(exited.status, 'exited');
   await left.call('forget', { session: child.id });
+  await monitor.call('ping');
+  assert.deepEqual(monitor.events, [], 'Lifecycle events exposed another session');
   const running = await left.call('create', fixture);
   const { lease: closingLease } = await left.call('acquire', { session: running.id, agent: displayName });
   await left.denied('CONFIRM_REQUIRED', 'close', { session: running.id, lease: closingLease });
