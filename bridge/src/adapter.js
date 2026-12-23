@@ -1,9 +1,12 @@
+import { open } from 'node:fs/promises';
+import { setTimeout as delay } from 'node:timers/promises';
 import { BridgeError, requireValue } from './errors.js';
 import { connectBridge, discoverBridge, resolveSession } from './ipc.js';
+import { compactResult } from './compact.js';
 
 // CLI and stdio MCP each use one short-lived connection. A screen event is
 // captured before issuing subscribe so even an immediate update is observable.
-async function nextScreen(client, { session, since, generation, timeoutMs = 10000 }) {
+async function nextScreen(client, { session, since, preferDelta, generation, timeoutMs = 10000 }) {
   requireValue(Number.isInteger(timeoutMs) && timeoutMs >= 1 && timeoutMs <= 300000,
     'INVALID_WAIT', 'Event timeout must be between 1 and 300000 ms.');
   let signal;
@@ -16,7 +19,7 @@ async function nextScreen(client, { session, since, generation, timeoutMs = 1000
   client.once('closed', onClose);
   let timer;
   try {
-    const { subscriptionId, snapshot } = await client.request('subscribe', { session, since });
+    const { subscriptionId, snapshot } = await client.request('subscribe', { session, since, preferDelta });
     if (!snapshot.incremental || since !== snapshot.revision || snapshot.status !== 'running' ||
         (generation !== undefined && generation !== snapshot.control.generation)) {
       return { reason: 'current', snapshot };
@@ -35,7 +38,45 @@ async function nextScreen(client, { session, since, generation, timeoutMs = 1000
   }
 }
 
-export async function invoke(method, params, { role, autoStart = false, exact = false, timeoutMs, signal } = {}) {
+export async function invoke(method, params, options = {}) {
+  const result = await request(method, params, options);
+  return options.compact ? compactResult(method, result) : result;
+}
+
+// Keep a single authenticated, instance-pinned connection while draining
+// output to a local file. Never stitch a gap into a successful export.
+export async function saveOutput(session, path, after = 0, follow = false) {
+  const client = await connectBridge();
+  let file, end;
+  const start = after;
+  try {
+    requireValue(client.hello.capabilities.includes('output'), 'CAPABILITY_UNAVAILABLE', 'Output capture is unavailable.');
+    for (;;) {
+      const page = await client.request('output', { session, after, limit: 262144 });
+      requireValue(!page.gap && page.start === after, 'OUTPUT_GAP',
+        'Output missing at byte ' + after + '. First available byte is ' + page.first + '.');
+      const data = Buffer.from(page.text);
+      requireValue(page.session === session && page.next === after + data.length && page.next <= page.end &&
+        (page.next === page.end || data.length > 0), 'STATE_UNKNOWN', 'Inconsistent output cursor.');
+      file ??= await open(path, 'wx', 0o600);
+      // Without --follow, stop at the first page's end even on a busy PTY.
+      if (follow || end === undefined) end = page.end;
+      const next = Math.min(page.next, end);
+      if (next > after) await file.writeFile(data.subarray(0, next - after));
+      after = next;
+      if (after < end) continue;
+      if (!follow || page.status === 'exited' || page.status === 'lost') {
+        return { session, path, start, next, bytes: next - start, status: page.status, exit: page.exit };
+      }
+      await delay(50);
+    }
+  } finally {
+    client.close();
+    await file?.close();
+  }
+}
+
+async function request(method, params, { role, autoStart = false, exact = false, timeoutMs, signal, compact }) {
   if (method === 'info') return discoverBridge(role);
   const client = await connectBridge({ role, autoStart });
   const cancel = () => client.close();
@@ -47,6 +88,14 @@ export async function invoke(method, params, { role, autoStart = false, exact = 
       'CAPABILITY_UNAVAILABLE', 'The selected broker does not support this method.');
     if (params.session && !exact && !['forget', 'operation-status', 'logs'].includes(method)) {
       params = { ...params, session: await resolveSession(client, params.session) };
+    }
+    // Negotiate on the same authenticated connection, before submitting
+    // anything. Earlier v2 brokers reject unknown fields. Never retry a write.
+    if (compact && ((method === 'input' && params.observe && params.expectRevision !== undefined) ||
+        (method === 'wait' && params.afterRevision !== undefined) ||
+        (params.since !== undefined && !params.history))) {
+      const info = await client.request('info');
+      if (info.capabilities.observe.includes('delta')) params = { ...params, preferDelta: true };
     }
     requireValue(!signal?.aborted, 'DISCONNECTED', 'Cancelled before submission.');
     if (method === 'events') return await nextScreen(client, params);

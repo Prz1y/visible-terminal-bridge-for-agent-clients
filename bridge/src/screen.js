@@ -156,19 +156,39 @@ export class ScreenState {
     return screen;
   }
 
-  snapshot(revision, { since, structured = false, history = 0 } = {}) {
+  snapshot(revision, { since, structured = false, history = 0, preferDelta = false } = {}) {
     const previous = this.cache.get(since);
     const { grid, lines, ...meta } = this.read(revision, structured);
     if (previous && history === 0 && (!structured || previous.grid)) {
-      const changes = [];
-      for (let row = 0; row < lines.length; row++) {
-        if (previous.lines[row] === lines[row] && (!structured || grid === previous.grid ||
-          JSON.stringify(grid[row]) === JSON.stringify(previous.grid[row]))) continue;
-        const change = { row, text: lines[row] };
-        if (structured) change.cells = grid[row];
-        changes.push(change);
+      const diff = offset => {
+        const changes = [];
+        for (let row = 0; row < lines.length; row++) {
+          const from = row + offset;
+          if (previous.lines[from] === lines[row] && (!structured || grid[row] === previous.grid[from] ||
+            JSON.stringify(grid[row]) === JSON.stringify(previous.grid[from]))) continue;
+          const change = { row, text: lines[row] };
+          if (structured) change.cells = grid[row];
+          changes.push(change);
+        }
+        return changes;
+      };
+      const patch = { ...meta, incremental: true, baseRevision: since, changes: diff(0) };
+      if (!preferDelta || !patch.changes.length) return patch;
+      // Try a shifted base for scrolling output, comparing *every* row and
+      // its attributes. An ambiguous anchor can only cost space, never
+      // omit data. All newly exposed rows are sent, including blank ones.
+      if (patch.changes.length > 1) {
+        const first = lines.findIndex(line => line.length);
+        const offset = first < 0 ? 0 : previous.lines.indexOf(lines[first], first + 1) - first;
+        if (offset > 0) {
+          const shifted = diff(offset);
+          if (shifted.length < patch.changes.length) {
+            patch.scrollUp = offset;
+            patch.changes = shifted;
+          }
+        }
       }
-      return { ...meta, incremental: true, baseRevision: since, changes };
+      if (structured || JSON.stringify(patch.changes).length + 32 < JSON.stringify(lines).length) return patch;
     }
     const full = { ...meta, lines, incremental: false };
     if (structured) full.grid = grid;

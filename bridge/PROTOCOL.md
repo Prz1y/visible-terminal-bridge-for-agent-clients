@@ -85,9 +85,10 @@ session scope. A view grant never widens the session scope.
 | ping, info, list | Authenticated. Ping and info include [health and retention limits](BROKER.md). Counts, sessions and views are filtered. List includes view owner IDs. |
 | grant, rotate, revoke | Operator `manage`. Issue or replace a private credential file, or remove authorization. Return public metadata only. |
 | snapshot, wait | `read` on the session. Text, [structured grid](SCREEN.md), cached delta or literal wait. Nonzero history also needs `history` and forces a full screen. Wait defaults to 10 s, up to 300 s. |
+| output | `history` on the exact session. Opt-in PTY output by UTF-8 byte cursor. See [capture and gaps](OUTPUT.md). |
 | subscribe, unsubscribe | `read` on the session. Return an initial structured snapshot, then ordered [screen and control events](SCREEN.md) until cancellation, disconnect or forget. |
 | logs | `audit` on the session, plus `recording` for a content timeline. [Journal status, pagination, gaps and offline export](AUDIT.md). |
-| create | `create`. Each env reference additionally requires `secret-use` and matching recipient, variable and any bound creation UUID. |
+| create | `create`. Each env reference additionally requires `secret-use` and matching recipient, variable and any bound creation UUID. Optional `captureOutput: true` needs `history` and excludes env references. |
 | secret, revoke-secret | Operator `secret`. Register through a trusted input channel, or invalidate a pending reference. |
 | secret-status | `read`, `secret-use` or `secret`. Status only, restricted to the recipient and local control role. |
 | acquire, renew, release | `lease` on the session. Delegated labels come from the grant. Renew requires the current lease and generation. Optional `ttlMs` applies on acquisition or renewal. |
@@ -105,6 +106,21 @@ session scope. A view grant never widens the session scope.
 See [local authorization](ACCESS.md) for grant ceilings, credential lifecycle and OS boundaries.
 The journal is separate from private diagnostic logs. Inspect `health.audit`
 for enabled streams, pending writes, eviction, loss and storage errors.
+
+## Optional live deltas
+
+Check `info.capabilities.observe` for `delta` before sending `preferDelta: true`.
+The base is `since` for snapshot/subscribe, `afterRevision` for wait, and the
+guarded `expectRevision` for observed input. Only the presentation changes.
+This flag does not affect input identity, lease checks or observation timing.
+Without an eligible cached base, expect the original full result.
+
+For an incremental result check the instance, exact session and baseRevision.
+Shift the prior rows up by `scrollUp` (default zero), then replace every
+indexed row in `changes`, including newly exposed rows. Apply attributes
+as well as text on structured subscriptions. Always refresh metadata and
+control, even for an empty change set. Discard an uncertain base and read
+again. Unrequested deltas and audit recordings keep their original format.
 
 ## Error handling
 

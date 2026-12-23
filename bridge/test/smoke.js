@@ -281,7 +281,7 @@ try {
   mcp = await mcpStart(false);
   const readTools = (await mcp.listTools()).tools.map(tool => tool.name);
   assert.deepEqual(readTools.sort(), ['terminal_events', 'terminal_info', 'terminal_list', 'terminal_logs',
-    'terminal_operation_status', 'terminal_replay', 'terminal_secret_status', 'terminal_snapshot', 'terminal_wait']);
+    'terminal_operation_status', 'terminal_output', 'terminal_replay', 'terminal_secret_status', 'terminal_snapshot', 'terminal_wait']);
   assert.deepEqual(await mcpCall('terminal_info'), { ...offline, writeEnabled: false });
   const created = await cli('new', '--name', 'smoke-shell', '--program', shell, '--', ...(windows ? ['-NoLogo', '-NoProfile'] : []));
   const session = created.id;

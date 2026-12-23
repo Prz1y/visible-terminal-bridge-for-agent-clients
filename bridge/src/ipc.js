@@ -37,7 +37,7 @@ export function bridgeInfo(brokerInstanceId = null, health = { status: 'offline'
       manualAttach: true, viewerHost: windows ? 'windows-terminal' : null,
       views: windows ? ['window', 'tab'] : [], closeView: true, focus: windows,
       ptyBackend, close: true, listStatus: ['all', 'active', 'exited', 'lost'], forget: true,
-      envRefs: true, wsl: windows, observe: ['change', 'text', 'quiet', 'exit'],
+      envRefs: true, wsl: windows, observe: ['change', 'text', 'quiet', 'exit', 'delta'],
     },
   };
 }

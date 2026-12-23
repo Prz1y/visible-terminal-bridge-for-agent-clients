@@ -96,10 +96,12 @@ await isolated(async ({ peer, hello, info, file, env }) => {
   console.log('PASS purpose, operation, variable, revocation, expiry and failed spawn consumption');
 
   const entered = marker();
-  const child = await agent.call('create', { cwd, program: process.execPath, args: ['-e', interactive, digest(entered)] });
+  const child = await agent.call('create', { cwd, program: process.execPath, args: ['-e', interactive, digest(entered)], captureOutput: true });
   const session = child.id;
   const attach = { session, cols: 100, rows: 30 };
   const prompt = await observer.call('wait', { session, text: 'PASSWORD', timeoutMs: 5000 });
+  const beforePrivate = await observer.call('output', { session });
+  assert.ok(beforePrivate.text.includes('PASSWORD'));
   assert.ok(prompt.matched);
   await observer.call('attach', attach);
   const human = await login('human');
@@ -129,12 +131,16 @@ await isolated(async ({ peer, hello, info, file, env }) => {
   await agent.denied('PRIVATE_SESSION', 'snapshot', { session });
   const reconnect = await login('observer', delegated);
   await reconnect.denied('PRIVATE_SESSION', 'attach', attach);
+  await reconnect.denied('PRIVATE_SESSION', 'output', { session });
   await reconnect.denied('PRIVATE_SESSION', 'snapshot', { session, since: prompt.snapshot.revision });
   await input('@');
   await frame(f => content(f) === '');
   assert.equal((await human.call('human-private', { viewId, active: false })).private, false);
   const fresh = await reconnect.call('snapshot', { session, since: prompt.snapshot.revision });
   assert.equal(fresh.incremental, false);
+  const afterPrivate = await reconnect.call('output', { session, after: beforePrivate.next });
+  assert.ok(afterPrivate.gap && !afterPrivate.text.includes('PASSWORD'));
+  evidence.push(afterPrivate);
   await human.call('human-grant', { viewId });
   const { lease } = await agent.call('acquire', { session, agent: 'private-check' });
   await observer.call('ping');

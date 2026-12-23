@@ -28,7 +28,7 @@ await isolated(async ({ cli, info, env }) => {
   }
   try {
     const names = (await client.listTools()).tools.map(t => t.name);
-    assert.equal(names.length, 19);
+    assert.equal(names.length, 20);
     assert.ok(['renew', 'events', 'operation_status', 'logs', 'replay', 'secret_status']
       .every(name => names.includes('terminal_' + name)));
     const online = await tool('info');

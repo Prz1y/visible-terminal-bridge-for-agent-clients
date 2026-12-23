@@ -242,7 +242,9 @@ Codex 有两种工作方式，按需要选择（二者可并存）：
 ```
 
 - 省略 `--agent` 时，适配器会自动生成 `mcp-<8位随机字符>` 作为名称。
-- MCP 默认提供 9 个只读工具。加上 `--allow-write` 后再开放 10 个工具。每次操作由 Broker 校验实际权限。
+- MCP 默认提供 10 个只读工具。加上 `--allow-write` 后再开放 10 个工具。每次操作由 Broker 校验实际权限。
+- 通过 [`mcp --compact` 或 `vt-bridge --compact read UUID --since REV`](bridge/CLIENTS.md#smaller-agent-responses) 减少重复读屏。精简模式下，支持的 MCP 工具可传 `compact: false` 取回原始格式。应用增量时先按 `scrollUp` 上移，再替换 `changes` 标出的行。基线丢失时重新读全屏。
+- 对不含敏感内容的 SOL 类日志，创建会话时用 [`new --capture-output`](bridge/OUTPUT.md) 或 `terminal_create` 的 `captureOutput: true` 开启每会话 16 MiB 内存缓冲。按字节游标分页，`limit: 0` 只查状态。长时间刷屏前另开采集进程执行 `output UUID --save NEW_FILE --follow`，把全文留在本地，模型只读需要的片段。缓冲覆盖或切换私密模式会导致缺口，不能将有缺口的日志判作完整。
 
 | 工具名 | 作用 | 需要 `--allow-write` |
 | --- | --- | --- |
@@ -254,6 +256,7 @@ Codex 有两种工作方式，按需要选择（二者可并存）：
 | `terminal_operation_status` | 按会话 UUID、操作 UUID 查询输入提交状态 | 否 |
 | `terminal_secret_status` | 查看获授权引用的状态和有效期 | 否 |
 | `terminal_logs` | 分页查询授权审计元数据 | 否 |
+| `terminal_output` | 按会话 UUID 分页读取已开启捕获的 PTY 输出，检查 `gap` 后将 `next` 作为下一页的 `after` | 否 |
 | `terminal_replay` | 分页读取获授权的录制记录 | 否 |
 | `terminal_create` | 创建受权 PTY（支持 `envRefs` 与 Windows `wsl: true`） | 是 |
 | `terminal_attach` | 在 Windows Terminal 中打开窗口或标签页视图（`tabOf` / `requestId`） | 是 |

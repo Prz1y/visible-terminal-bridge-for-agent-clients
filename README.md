@@ -242,7 +242,9 @@ The bridge includes a local stdio MCP adapter built on the official `@modelconte
 ```
 
 - If `--agent` is omitted, the adapter generates `mcp-<8-char-id>` automatically.
-- MCP exposes 9 read-only tools by default and adds 10 tools with `--allow-write`. The broker enforces the effective grant for every call.
+- MCP exposes 10 read-only tools by default and adds 10 tools with `--allow-write`. The broker enforces the effective grant for every call.
+- Use [`mcp --compact` or `vt-bridge --compact read UUID --since REV`](bridge/CLIENTS.md#smaller-agent-responses) for shorter agent responses. The default output remains available.
+- For nonsecret SOL-style logs use [`new --capture-output`](bridge/OUTPUT.md) to enable a 16 MiB per-session buffer. For longer streams start `output UUID --save NEW_FILE --follow` before the burst. Check gaps and keep bulk data outside the prompt.
 
 | Tool | Role | Requires `--allow-write` |
 | --- | --- | --- |
@@ -254,6 +256,7 @@ The bridge includes a local stdio MCP adapter built on the official `@modelconte
 | `terminal_operation_status` | Look up an input operation UUID on its exact session | No |
 | `terminal_secret_status` | Check an authorized reference and its expiry | No |
 | `terminal_logs` | Page through authorized audit metadata | No |
+| `terminal_output` | Read a captured PTY output page by byte cursor. Check `gap` before using `next`. | No |
 | `terminal_replay` | Retrieve an authorized recording page for offline playback | No |
 | `terminal_create` | Start an authorized PTY (supports `envRefs` and Windows `wsl: true`) | Yes |
 | `terminal_attach` | Open a Windows Terminal window or tab view (`tabOf` / `requestId`) | Yes |

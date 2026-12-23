@@ -70,6 +70,45 @@ name or a creation operation UUID. Pass a JSON name-to-reference map to
 A trusted local operator can pipe a reference to `revoke-secret --stdin`.
 Never put the underlying value into a line, tool argument, transcript or report.
 
+## Smaller agent responses
+
+Use `vt-bridge --compact read UUID --since REV` or start the adapter with
+`vt-bridge mcp --compact`. The CLI switch precedes the command. Without it,
+results retain the original format. In compact MCP mode pass `compact: false`
+on an affected tool to retrieve its original result. Keep `logs --jsonl`
+for machine replay. The viewer, PTY, grants and on-disk audit format are unchanged.
+
+- Reuse the last exact revision with `since`, `wait --after` or guarded
+  input with `--expect` and one observation. For an idle terminal prefer
+  `events` with the last control generation and a timeout over polling.
+  [Live deltas](PROTOCOL.md#optional-live-deltas) are negotiated with the
+  broker. Apply `scrollUp` before changes. Replace the base on a full response.
+  Full wait and input observations can omit `incremental`.
+- `lineBlocks` and `historyBlocks` may replace lines and history. Expand
+  strings as single rows, `{repeat,text}` as exact repetitions and
+  `{prefix,values,suffix}` as one row per value in order. Concatenate
+  prefix, value and suffix exactly. Pad the viewport to `size.rows` with
+  empty strings. Never pad history. Keep genuine trailing spaces.
+- A structured `layout` maps zero-based row numbers to exceptions. Default
+  rows contain one Unicode code point per column and trailing empty cells.
+  `spans` start at `col` and cover `count` glyphs with the given width
+  (default 1), colors and styles. `joined` pairs give column and code point
+  count for a single glyph. `empty` pairs give column and width of internal
+  blank cells represented by spaces. Honor `wrapped` and any row-specific
+  `cols`. A changed row replaces the entire prior row, including its layout.
+- Missing terminal modes mean false or mouse tracking `none`. Omitted
+  optional owner fields and exit timestamps/results are null. Missing
+  control flags are false. Inherit only name, program and creation time
+  from a matching delta base. For an event, merge its `info` before its
+  snapshot. For audit pages apply `common` to each entry before its fields.
+- For rapid SOL-style logs use [paged output or continuous export](OUTPUT.md).
+  Only explicit export writes a local capture file.
+
+To reproduce the size comparison run `npm run test:compact -- --measure`
+with Python and tiktoken available. Ordinary tests and runtime need neither.
+Counts cover synthetic model-facing result text and serialized tool definitions.
+Actual model billing depends on the host and tokenizer.
+
 ## MCP stdio
 
 ```json
@@ -84,7 +123,7 @@ Never put the underlying value into a line, tool argument, transcript or report.
 ```
 
 Configure `--allow-write` and `--agent <label>` only for an approved writer.
-The nine default tools and ten opt-in tools are listed in the
+The ten default tools and ten opt-in tools are listed in the
 [tool table](../README.md). In addition to reads, writers can create, open,
 focus and detach views, acquire, renew, send, release, close and forget.
 Opening a desktop view may require a supported terminal host. Discover

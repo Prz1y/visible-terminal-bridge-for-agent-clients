@@ -5,10 +5,11 @@ import { BridgeError, requireValue } from './errors.js';
 
 const HELP = `Visible Terminal Bridge
 
+  --compact COMMAND ...                  Compact agent JSON (global prefix)
   info                                   Discover the broker, runtime and CLI
   start [--foreground]                   Start the local broker
   relay                                  Serve an authorized SSH stdio connection
-  new [--name NAME] [--cwd DIR] [--program FILE] [--env-ref NAME=REF]... [--wsl] [-- ARG ...]
+  new [--name NAME] [--cwd DIR] [--program FILE] [--capture-output | --env-ref NAME=REF ...] [--wsl] [-- ARG ...]
   grant --name NAME --role ROLE [--allow PERMISSION]... [--session ID]... [--view ID]...
   rotate PRINCIPAL_ID                    Replace a delegated credential
   revoke PRINCIPAL_ID                    Revoke a delegated credential
@@ -22,6 +23,8 @@ const HELP = `Visible Terminal Bridge
   close-view VIEW_ID                     Detach only this viewer
   attach SESSION [--read-only]           Open a human view in this terminal
   read SESSION [--since REV] [--history N] [--structured]
+  output SESSION_ID [--after OFFSET] [--limit BYTES]  Page captured PTY output (0 for metadata)
+  output SESSION_ID --save FILE [--after OFFSET] [--follow]   Write a new local file, never overwrite
   events SESSION [--since REV] [--generation N] [--timeout MS]
   logs SESSION_ID [--after N] [--limit N] [--recording] [--jsonl]
   wait SESSION --text TEXT [--timeout MS] [--after REV]
@@ -36,7 +39,7 @@ const HELP = `Visible Terminal Bridge
   close SESSION_ID --confirm --stdin     Delegated agent close with piped lease
   forget SESSION_ID                      Discard one exited or lost session and screen
   stop                                   Stop the broker after sessions exit
-  mcp [--allow-write] [--agent NAME]      Start the stdio MCP adapter
+  mcp [--compact] [--allow-write] [--agent NAME]   Start the stdio MCP adapter
 
 Use --lease-stdin instead of --lease for piped leases. Input accepts
 --generation N and --operation-id UUID. Save the UUID before submitting.
@@ -56,6 +59,9 @@ Ctrl+] Ctrl+] sends a literal Ctrl+] to the underlying program.
 
 const STRING = { type: 'string' };
 const BOOLEAN = { type: 'boolean' };
+// Only parse this global option before the command. A program argument,
+// terminal key or literal text named "--compact" must never be consumed.
+const compact = process.argv[2] === '--compact';
 
 function argumentsFor(args, options = {}) {
   return parseArgs({ args, options, allowPositionals: true });
@@ -92,16 +98,16 @@ async function getLease(values) {
 
 async function call(method, params, options = {}) {
   const { invoke } = await import('./adapter.js');
-  const result = await invoke(method, params, options);
+  const result = await invoke(method, params, { ...options, compact: compact && !options.jsonl });
   if (options.jsonl) {
     for (const entry of result.entries) console.log(JSON.stringify(entry));
     const { entries, ...page } = result;
     console.error(JSON.stringify(page));
-  } else console.log(JSON.stringify(result, null, 2));
+  } else console.log(JSON.stringify(result, null, compact ? 0 : 2));
 }
 
 async function main() {
-  const [command = 'help', ...args] = process.argv.slice(2);
+  const [command = 'help', ...args] = process.argv.slice(compact ? 3 : 2);
   switch (command) {
     case 'help':
     case '--help':
@@ -115,8 +121,7 @@ async function main() {
       return;
     }
     case 'info': {
-      const { discoverBridge } = await import('./ipc.js');
-      console.log(JSON.stringify(await discoverBridge(), null, 2));
+      await call('info', {});
       return;
     }
     case 'start': {
@@ -175,6 +180,7 @@ async function main() {
       const { values, positionals } = argumentsFor(args, {
         name: STRING, cwd: STRING, program: STRING, cols: STRING, rows: STRING,
         'env-ref': { ...STRING, multiple: true }, wsl: BOOLEAN, 'env-refs-stdin': BOOLEAN, 'operation-id': STRING,
+        'capture-output': BOOLEAN,
       });
       const envRefs = Object.create(null);
       if (values['env-refs-stdin']) {
@@ -190,7 +196,7 @@ async function main() {
         envRefs[key] = ref;
       }
       await call('create', { name: values.name, cwd: values.cwd || (process.env.VTB_SSH_HOST ? undefined : process.cwd()), envRefs, wsl: values.wsl,
-        operationId: values['operation-id'], program: values.program, args: positionals,
+        operationId: values['operation-id'], program: values.program, args: positionals, captureOutput: values['capture-output'],
         cols: integer(values.cols, 'cols'), rows: integer(values.rows, 'rows') },
       { autoStart: true });
       return;
@@ -218,6 +224,20 @@ async function main() {
       const { values, positionals } = argumentsFor(args, { since: STRING, history: STRING, structured: BOOLEAN });
       await call('snapshot', { session: sessionArgument(positionals), since: integer(values.since, 'since'),
         history: integer(values.history, 'history'), structured: values.structured });
+      return;
+    }
+    case 'output': {
+      const { values, positionals } = argumentsFor(args, { after: STRING, limit: STRING, save: STRING, follow: BOOLEAN });
+      const session = sessionArgument(positionals);
+      const after = integer(values.after, 'after');
+      if (values.save !== undefined) {
+        requireValue(values.save && values.limit === undefined, 'INVALID_ARGUMENTS', 'Use --save FILE without --limit.');
+        const { saveOutput } = await import('./adapter.js');
+        console.log(JSON.stringify(await saveOutput(session, values.save, after, values.follow)));
+      } else {
+        requireValue(!values.follow, 'INVALID_ARGUMENTS', 'Use --follow with --save FILE.');
+        await call('output', { session, after, limit: integer(values.limit, 'limit') }, { exact: true });
+      }
       return;
     }
     case 'events': {
@@ -333,7 +353,7 @@ async function main() {
       return;
     case 'mcp': {
       const { runMcp } = await import('./mcp.js');
-      await runMcp(args);
+      await runMcp(compact ? ['--compact', ...args] : args);
       return;
     }
     default:

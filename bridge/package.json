@@ -24,6 +24,7 @@
     "test:viewer": "node test/viewer.js",
     "test:relay": "node test/relay.js",
     "test:adapters": "node test/adapters.js",
+    "test:compact": "node test/output.js && node test/compact.js",
     "test:reference": "node test/reference.js",
     "test:package": "node test/package.js",
     "package": "node scripts/package.js",

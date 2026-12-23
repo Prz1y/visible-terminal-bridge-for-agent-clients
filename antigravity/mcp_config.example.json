@@ -5,6 +5,7 @@
       "args": [
         "/path/to/visible-terminal-bridge-for-agent-clients/bridge/src/cli.js",
         "mcp",
+        "--compact",
         "--allow-write",
         "--agent",
         "antigravity"

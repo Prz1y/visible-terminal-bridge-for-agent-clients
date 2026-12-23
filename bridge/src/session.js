@@ -3,6 +3,7 @@ import { EventEmitter } from 'node:events';
 import { randomUUID } from 'node:crypto';
 import { startPty } from './pty.js';
 import { SessionInput } from './input.js';
+import { OutputBuffer } from './output.js';
 import xterm from '@xterm/headless';
 import { BridgeError, requireValue } from './errors.js';
 
@@ -50,7 +51,7 @@ function keySequence(name, modes) {
 }
 
 export class TerminalSession extends EventEmitter {
-  constructor({ name, program, cols = 100, rows = 30, envRecipient = null }) {
+  constructor({ name, program, cols = 100, rows = 30, envRecipient = null, captureOutput = false }) {
     super();
     validateSize(cols, rows);
     this.id = randomUUID();
@@ -68,6 +69,7 @@ export class TerminalSession extends EventEmitter {
       expiresAt: null, viewId: null, disconnected: false, private: false };
     this.lease = null;
     this.input = new SessionInput(this);
+    if (captureOutput) this.output = new OutputBuffer();
     this.on('state', (transition, view) => {
       if (view && ['detached', 'view-failed'].includes(transition) && this.control.viewId === view.viewId) {
         const { principalId, viewId } = this.control;
@@ -114,6 +116,7 @@ export class TerminalSession extends EventEmitter {
   }
 
   enqueueOutput(data) {
+    if (this.output && !this.isPrivate()) this.output.append(data);
     if (this.privateView) this.privateView.freshOutput = true;
     const bytes = Buffer.byteLength(data);
     this.pendingBytes += bytes;
@@ -222,6 +225,7 @@ export class TerminalSession extends EventEmitter {
       this.privateView = null;
     }
     this.privacyEpoch++;
+    this.output?.clear();
     this.display.clear();
     this.setControl('human', { principalId, viewId });
     this.emit('privacy', { active: this.isPrivate(), principalId, viewId });
@@ -395,7 +399,8 @@ export class TerminalSession extends EventEmitter {
     if (observe === undefined) return receipt;
     // From here on the operation is read-only, even if ownership changes.
     const beforeRevision = receipt.revision;
-    const result = await this.observeScreen(observe, beforeRevision, signal);
+    const result = await this.observeScreen(observe, beforeRevision, signal,
+      params.preferDelta && expectRevision === beforeRevision);
     return { ...receipt, beforeRevision, ...result };
   }
 
@@ -418,9 +423,10 @@ export class TerminalSession extends EventEmitter {
     return resized;
   }
 
-  screen() {
-    const { grid, ...screen } = this.display.read(this.revision, false);
-    return { ...this.info(), ...screen };
+  screen(since) {
+    const result = this.readSnapshot({ since, preferDelta: since !== undefined });
+    if (!result.incremental) delete result.incremental;
+    return result;
   }
 
   readSnapshot(options) {
@@ -436,15 +442,15 @@ export class TerminalSession extends EventEmitter {
     return this.readSnapshot(options);
   }
 
-  async waitFor({ text, timeoutMs, afterRevision }, signal) {
+  async waitFor({ text, timeoutMs, afterRevision, preferDelta }, signal) {
     requireValue(text !== undefined, 'INVALID_WAIT', 'Expected text must be nonempty.');
     validateObservation({ text, timeoutMs });
     await this.pending;
-    const { reason, snapshot } = await this.observeScreen({ text, timeoutMs }, afterRevision, signal);
+    const { reason, snapshot } = await this.observeScreen({ text, timeoutMs }, afterRevision, signal, preferDelta);
     return { matched: reason === 'matched', reason: reason.replace('session-', ''), snapshot };
   }
 
-  observeScreen({ text, timeoutMs = 10000, quietMs, exit }, afterRevision, signal) {
+  observeScreen({ text, timeoutMs = 10000, quietMs, exit }, afterRevision, signal, preferDelta = false) {
     requireValue(!this.privateView, 'PRIVATE_SESSION', 'Private interaction cannot be observed.');
     return new Promise((resolve, reject) => {
       let timer, quietTimer;
@@ -457,7 +463,7 @@ export class TerminalSession extends EventEmitter {
       };
       const finish = reason => {
         cleanup();
-        resolve({ reason, snapshot: this.screen() });
+        resolve({ reason, snapshot: this.screen(preferDelta ? afterRevision : undefined) });
       };
       const check = () => {
         clearTimeout(quietTimer);
@@ -541,6 +547,7 @@ export class TerminalSession extends EventEmitter {
 
   dispose() {
     this.disposed = true;
+    this.output?.clear();
     this.emit('dispose');
     this.display.clear();
     clearTimeout(this.leaseTimer);

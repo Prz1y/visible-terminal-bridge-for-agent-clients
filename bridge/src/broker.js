@@ -68,7 +68,7 @@ function sessionFor(identifier) {
 async function newSession(context, params) {
   requireValue(starting.size + sessions.size - retained.size < health.limits.activeSessions,
     'SESSION_LIMIT', 'Active session capacity reached. Inspect active sessions.');
-  const { name, args = [], cols = 100, rows = 30 } = params;
+  const { name, args = [], cols = 100, rows = 30, captureOutput } = params;
   const program = params.program || (process.platform === 'win32' ? 'powershell.exe' : process.env.SHELL || '/bin/sh');
   const cwd = path.resolve(params.cwd || process.cwd());
   requireValue(typeof program === 'string' && program.length > 0 && Array.isArray(args) &&
@@ -80,9 +80,11 @@ async function newSession(context, params) {
     'NAME_EXISTS', 'A session with that name already exists.');
   validateSize(cols, rows);
   const { principalId } = context.access;
+  requireValue(!captureOutput || !Object.keys(params.envRefs ?? {}).length,
+    'PRIVATE_SESSION', 'Output capture cannot be combined with private environment references.');
   const env = childEnvironment(params, principalId);
   const envRecipient = Object.keys(params.envRefs ?? {}).length ? principalId : null;
-  const session = new TerminalSession({ name, program, cols, rows, envRecipient });
+  const session = new TerminalSession({ name, program, cols, rows, envRecipient, captureOutput });
   starting.add(session);
   try {
     await session.start({ args, cwd, env, cols, rows });
@@ -159,11 +161,17 @@ async function dispatch(context, method, params, brokerInstanceId) {
       if (params.recording) sessions.get(params.session)?.requireDisclosure(context);
       return audit.query(params, context.access);
     case 'subscribe':
-      return subscribe(context, sessionFor(params.session), params.since);
+      return subscribe(context, sessionFor(params.session), params.since, params.preferDelta);
     case 'unsubscribe':
       return unsubscribe(context, params.subscriptionId);
     case 'create':
       return newSession(context, params);
+    case 'output': {
+      const session = sessionFor(params.session);
+      session.requireDisclosure(context);
+      requireValue(session.output, 'OUTPUT_DISABLED', 'Output capture must be enabled when creating this PTY.');
+      return { session: session.id, status: session.status, exit: session.exit, ...session.output.read(params) };
+    }
     case 'snapshot':
     case 'wait': {
       const session = sessionFor(params.session);

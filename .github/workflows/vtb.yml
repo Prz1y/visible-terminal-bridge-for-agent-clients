@@ -41,6 +41,7 @@ jobs:
       - run: npm run test:audit
       - run: npm run test:viewer
       - run: npm run test:adapters
+      - run: npm run test:compact
       - run: npm run test:relay
       - run: npm run test:reference
       - run: npm test

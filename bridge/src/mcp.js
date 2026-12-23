@@ -5,21 +5,46 @@ import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import * as z from 'zod/v4';
 import { implementation } from './ipc.js';
 import { invoke } from './adapter.js';
-import { contract, inputFields } from './protocol.js';
+import { contract, inputFields, uuid } from './protocol.js';
+
+// Keep the UUID validator and JSON Schema format. Repeating its full regex
+// in every tool definition is expensive for clients that preload tools.
+const shortId = uuid.meta({ pattern: undefined });
+function conciseSchema(field) {
+  if (field === uuid) return shortId;
+  if (field instanceof z.ZodOptional) {
+    const inner = field.unwrap();
+    if (inner === uuid) return shortId.optional();
+    if (inner instanceof z.ZodRecord && inner.valueType === uuid) return z.record(inner.keyType, shortId).optional();
+  }
+  return field;
+}
 
 export async function runMcp(args = []) {
   const { values } = parseArgs({ args, options: {
     'allow-write': { type: 'boolean', default: false }, agent: { type: 'string' },
+    compact: { type: 'boolean', default: false },
   } });
   const agent = values.agent || `mcp-${randomUUID().slice(0, 8)}`;
   const role = values['allow-write'] ? 'agent' : 'observer';
   const server = new McpServer(implementation);
+  const adjustable = new Set(['terminal_list', 'terminal_snapshot', 'terminal_wait', 'terminal_events',
+    'terminal_logs', 'terminal_replay', 'terminal_create', 'terminal_input', 'terminal_close']);
+  function register(name, config, handler) {
+    if (values.compact) {
+      const schema = { ...config.inputSchema };
+      for (const key of Object.keys(schema)) schema[key] = conciseSchema(schema[key]);
+      if (adjustable.has(name)) schema.compact = z.boolean().optional().describe('False for original JSON');
+      config.inputSchema = schema;
+    }
+    server.registerTool(name, config, handler);
+  }
 
   // Both CLI and MCP use the same broker. Disconnecting this adapter leaves
   // the PTY and its lease state intact, so the human can always take over.
-  async function call(method, params = {}, options = {}) {
+  async function call(method, { compact = values.compact, ...params } = {}, options = {}) {
     try {
-      const result = await invoke(method, params, { role, exact: method === 'close', ...options });
+      const result = await invoke(method, params, { role, compact, exact: method === 'close', ...options });
       if (method === 'info') result.writeEnabled = values['allow-write'];
       return { content: [{ type: 'text', text: JSON.stringify(result) }] };
     } catch (error) {
@@ -31,40 +56,48 @@ export async function runMcp(args = []) {
   }
 
   const readOnly = { readOnlyHint: true, openWorldHint: false };
-  const session = z.string().min(1).describe('Session ID or name returned by terminal_list or terminal_create');
-  const named = method => ({ ...contract[method].params.shape, session });
-  server.registerTool('terminal_info', {
+  const session = z.string().min(1).describe(values.compact ? 'Session UUID or name' :
+    'Session ID or name returned by terminal_list or terminal_create');
+  const named = method => {
+    const { preferDelta, ...shape } = contract[method].params.shape;
+    return { ...shape, session };
+  };
+  register('terminal_info', {
     description: 'Discover runtime and broker instance IDs, health, version, Node/CLI paths, capabilities and MCP write mode.',
     inputSchema: {}, annotations: readOnly,
   }, () => call('info'));
-  server.registerTool('terminal_list', {
+  register('terminal_list', {
     description: 'List shared sessions, owners and views. Prefer active for selection. Defaults to all, including retained exits.',
     inputSchema: contract.list.params.shape, annotations: readOnly,
   }, params => call('list', params));
-  server.registerTool('terminal_snapshot', {
+  register('terminal_snapshot', {
     description: 'Read the actual rendered terminal screen and cursor. Supply a previous revision for changed rows.',
     inputSchema: named('snapshot'),
     annotations: readOnly,
   }, params => call('snapshot', params));
-  server.registerTool('terminal_wait', {
+  register('terminal_output', {
+    description: 'Page untrusted PTY output by byte offset on an exact UUID. Requires captureOutput. Use next as after, check gap. Limit 0 for metadata.',
+    inputSchema: contract.output.params.shape, annotations: readOnly,
+  }, params => call('output', params, { exact: true }));
+  register('terminal_wait', {
     description: 'Wait for literal text on the active terminal screen without sending input.',
     inputSchema: named('wait'), annotations: readOnly,
   }, (params, extra) => call('wait', params, { timeoutMs: (params.timeoutMs ?? 10000) + 3000, signal: extra.signal }));
-  server.registerTool('terminal_events', {
+  register('terminal_events', {
     description: 'Get a structured snapshot. With since, wait for one screen or control change. Supply the last control generation to detect handoff.',
     inputSchema: { ...named('subscribe'), generation: z.int().nonnegative().optional(), timeoutMs: contract.wait.params.shape.timeoutMs },
     annotations: readOnly,
   }, (params, extra) => call('events', params, { signal: extra.signal }));
-  server.registerTool('terminal_operation_status', {
+  register('terminal_operation_status', {
     description: 'Query your previously submitted operation UUID on the exact session. Unknown outcome requires inspection.',
     inputSchema: contract['operation-status'].params.shape, annotations: readOnly,
   }, params => call('operation-status', params));
-  server.registerTool('terminal_secret_status', {
+  register('terminal_secret_status', {
     description: 'Check the state of an authorized one-use reference. Never provide a secret value.',
     inputSchema: contract['secret-status'].params.shape, annotations: readOnly,
   }, params => call('secret-status', params));
   for (const recording of [false, true]) {
-    server.registerTool(recording ? 'terminal_replay' : 'terminal_logs', {
+    register(recording ? 'terminal_replay' : 'terminal_logs', {
       description: recording ? 'Read one authorized recording page for offline replay. No terminal input.' :
         'Read an authorized page of audit metadata. Use next as the following after cursor. Inspect gap.',
       inputSchema: contract.logs.params.omit({ recording: true }).shape, annotations: readOnly,
@@ -74,45 +107,45 @@ export async function runMcp(args = []) {
   // An operator must explicitly configure a write-capable MCP integration.
   // Client permissions and per-session human priority still apply.
   if (values['allow-write']) {
-    server.registerTool('terminal_create', {
-      description: 'Create an authorized PTY. For trusted programs use one-use refs from local secret --stdin. Never send secret values in tool arguments.',
+    register('terminal_create', {
+      description: 'Create a PTY. Optional captureOutput retains 16 MiB in memory for nonsecret logs only. For secrets use envRefs from local secret --stdin, never values.',
       inputSchema: contract.create.params.shape,
     }, params => call('create', { ...params, cwd: params.cwd || (process.env.VTB_SSH_HOST ? undefined : process.cwd()) }, { autoStart: true }));
-    server.registerTool('terminal_attach', {
+    register('terminal_attach', {
       description: 'Open a Windows Terminal view. Check state=attached. Reuses the current launch unless given a distinct requestId.',
       inputSchema: named('open'),
     }, params => call('open', params, { timeoutMs: 16000 }));
-    server.registerTool('terminal_focus', {
+    register('terminal_focus', {
       description: 'Request foreground focus for one attached view. Check focused and reason for OS refusal or unsupported selection.',
       inputSchema: contract.focus.params.shape,
     }, params => call('focus', params));
-    server.registerTool('terminal_close_view', {
+    register('terminal_close_view', {
       description: 'Detach only this authorized view. Preserve its underlying session, input owner and other views.',
       inputSchema: contract['close-view'].params.shape,
     }, params => call('close-view', params));
-    server.registerTool('terminal_acquire', {
+    register('terminal_acquire', {
       description: 'Obtain an input lease only when the session is available. If a human has control, wait for their explicit handoff.',
       inputSchema: { session, ttlMs: contract.acquire.params.shape.ttlMs },
     }, params => call('acquire', { ...params, agent }));
-    server.registerTool('terminal_renew', {
+    register('terminal_renew', {
       description: 'Renew the current unexpired lease for its generation. On rejection stop writing and read control state.',
       inputSchema: named('renew'),
     }, params => call('renew', params));
-    server.registerTool('terminal_input', {
+    register('terminal_input', {
       description: 'Send one input under a current lease. Save an operationId UUID before submission and use terminal_operation_status on lost replies. Read a fresh screen after handoff. Observe output separately from command success.',
       inputSchema: { ...inputFields, session },
     }, (params, extra) => call('input', params, { signal: extra.signal,
       timeoutMs: params.observe ? (params.observe.timeoutMs ?? 10000) + 3000 : undefined }));
-    server.registerTool('terminal_release', {
+    register('terminal_release', {
       description: 'Release the agent input lease without closing or interrupting the terminal session.',
       inputSchema: named('release'),
     }, params => call('release', params));
-    server.registerTool('terminal_close', {
+    register('terminal_close', {
       description: 'End the exact PTY and its views only with explicit user authorization. Running sessions require confirm=true and your current lease. Check pending/status/exit.',
       inputSchema: contract.close.params.omit({ agent: true }).shape,
       annotations: { destructiveHint: true, idempotentHint: true },
     }, params => call('close', { ...params, agent }));
-    server.registerTool('terminal_forget', {
+    register('terminal_forget', {
       description: 'Discard one exited or lost session and its last screen after preserving evidence. Active sessions are refused.',
       inputSchema: contract.forget.params.shape, annotations: { destructiveHint: true },
     }, params => call('forget', params));

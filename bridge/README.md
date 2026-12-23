@@ -131,7 +131,9 @@ After handoff, an agent obtains a new lease with `acquire` and reads the current
 
 ## MCP integration
 
-The official MCP SDK provides a stdio adapter. The nine default tools cover discovery, snapshots, events, waiting, operation and secret reference status, audit and playback. See [client examples](CLIENTS.md) and [SSH transport](REMOTE.md). Enable writes only in an approved client configuration.
+The official MCP SDK provides a stdio adapter. The ten default tools cover discovery, snapshots, [captured output](OUTPUT.md), events, waiting, operation and secret reference status, audit and playback. See [client examples](CLIENTS.md) and [SSH transport](REMOTE.md). Enable writes only in an approved client configuration.
+
+For smaller agent responses use [compact mode](CLIENTS.md#smaller-agent-responses) with `vt-bridge mcp --compact` or `vt-bridge --compact read UUID --since REV`. Guarded observations can return changes relative to the prior revision. Standard output stays available without the flag.
 
 Example local MCP server configuration (adjust the absolute path to the checkout):
 

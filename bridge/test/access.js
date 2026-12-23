@@ -81,6 +81,8 @@ await isolated(async ({ file, env, cli, info, registration, peer, hello }) => {
   const a = await issue('agent', agentPermissions);
   const b = await issue('agent', agentPermissions);
   const left = await login(a);
+  await left.denied('FORBIDDEN', 'create', { ...fixture, captureOutput: true });
+  await admin.denied('PRIVATE_SESSION', 'create', { ...fixture, captureOutput: true, envRefs: { TEST: randomUUID() } });
   const right = await login(b);
   assert.equal(left.displayName, right.displayName);
   assert.notEqual(left.principalId, right.principalId);
@@ -120,6 +122,8 @@ await isolated(async ({ file, env, cli, info, registration, peer, hello }) => {
     ['grant', { displayName, role: 'agent', permissions: [], sessions: '*', views: '*' }], ['stop', {}],
   ]) await reader.denied('FORBIDDEN', method, params);
   await reader.denied('FORBIDDEN', 'logs', { session });
+  await reader.denied('FORBIDDEN', 'output', { session });
+  await admin.denied('OUTPUT_DISABLED', 'output', { session });
   await left.denied('FORBIDDEN', 'acquire', { session: second.id, agent: displayName });
   assert.equal((await admin.call('snapshot', { session })).control.generation, owner.generation);
   console.log('PASS scoped inventory, screen/history, read-only denials and principal-bound lease');

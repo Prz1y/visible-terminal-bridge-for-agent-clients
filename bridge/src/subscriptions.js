@@ -28,7 +28,7 @@ function publish(subscription, kind) {
     }
   }
   if (['change', 'privacy', 'exited', 'lost'].includes(kind) && session.canDisclose(context)) {
-    update.snapshot = session.readSnapshot({ structured: true, since: subscription.since });
+    update.snapshot = session.readSnapshot({ structured: true, since: subscription.since, preferDelta: subscription.preferDelta });
     subscription.since = update.snapshot.revision;
   }
   context.notify({ session, viewId: null }, 'screen', update);
@@ -63,7 +63,7 @@ function feedFor(session) {
   return feed;
 }
 
-export async function subscribe(context, session, since) {
+export async function subscribe(context, session, since, preferDelta) {
   await session.disclose(context, () => session.pending);
   requireValue(!session.disposed && !context.abort.signal.aborted, 'DISCONNECTED', 'Subscription target disconnected.');
   session.requireDisclosure(context);
@@ -76,9 +76,9 @@ export async function subscribe(context, session, since) {
   requireValue(context.subscriptions.size < 8, 'SUBSCRIPTION_LIMIT', 'At most eight subscriptions per connection.');
   requireValue(![...context.subscriptions.values()].some(item => item.session === session),
     'ALREADY_SUBSCRIBED', 'This connection already observes that session.');
-  const snapshot = session.readSnapshot({ structured: true, since });
+  const snapshot = session.readSnapshot({ structured: true, since, preferDelta });
   const subscriptionId = randomUUID();
-  const subscription = { context, session, subscriptionId, since: snapshot.revision };
+  const subscription = { context, session, subscriptionId, since: snapshot.revision, preferDelta };
   context.subscriptions.set(subscriptionId, subscription);
   feedFor(session).add(subscription);
   return { subscriptionId, snapshot };

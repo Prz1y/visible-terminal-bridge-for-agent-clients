@@ -33,7 +33,7 @@ const required = {
   ping: null, info: null, list: null,
   grant: 'manage', rotate: 'manage', revoke: 'manage', secret: 'secret', stop: 'stop',
   'secret-status': null, 'revoke-secret': 'secret', 'human-private': 'private-input',
-  create: 'create', snapshot: 'read', wait: 'read', acquire: 'lease', renew: 'lease', release: 'lease',
+  create: 'create', snapshot: 'read', output: 'history', wait: 'read', acquire: 'lease', renew: 'lease', release: 'lease',
   'operation-status': 'read',
   input: 'input', open: 'open', focus: 'focus', 'close-view': 'close-view',
   attach: 'attach', 'view-ready': 'attach', detach: 'attach', resize: 'resize',
@@ -50,6 +50,7 @@ export function authorize(context, method, params, findView) {
   if (params.session && !visibleSession(context, params.session)) deny();
   if (method === 'logs' && !allowed(context, params.recording ? 'recording' : 'audit')) deny();
   if (method === 'snapshot' && params.history && !allowed(context, 'history')) deny();
+  if (method === 'create' && params.captureOutput && !allowed(context, 'history')) deny();
   if (method === 'create' && Object.keys(params.envRefs || {}).length && !allowed(context, 'secret-use')) deny();
   if (method === 'attach' && params.viewId && context.access.principalId !== operatorId) deny();
   const id = params.viewId ?? params.tabOf;

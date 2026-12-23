@@ -34,6 +34,7 @@ Replace the placeholder path with the absolute path to your local `bridge/src/cl
       "args": [
         "C:\\path\\to\\visible-terminal-bridge-for-agent-clients\\bridge\\src\\cli.js",
         "mcp",
+        "--compact",
         "--allow-write",
         "--agent",
         "antigravity"
@@ -65,6 +66,7 @@ Notes:
 | `terminal_operation_status` | Look up an input operation UUID on its exact session | No |
 | `terminal_secret_status` | Check an authorized reference and its expiry | No |
 | `terminal_logs` | Page through authorized audit metadata | No |
+| `terminal_output` | Page through [captured output](../bridge/OUTPUT.md) on an exact session UUID. Check gaps. | No |
 | `terminal_replay` | Retrieve an authorized recording page for offline playback | No |
 | `terminal_create` | Start an authorized PTY, optionally with `envRefs` | Yes |
 | `terminal_attach` | Open a verified Windows Terminal view or tab | Yes |

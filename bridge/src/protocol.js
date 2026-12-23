@@ -101,14 +101,15 @@ const display = {
 const screen = sessionInfo.extend(display);
 const full = screen.extend({ lines: strings });
 const delta = { incremental: z.literal(true), baseRevision: count };
+const liveDelta = { ...delta, scrollUp: z.int().positive().optional() };
 const change = object({ row: count, text: string });
 const snapshot = z.union([
   full.extend({ incremental: z.literal(false), history: strings.optional(), grid: grid.optional() }),
-  screen.extend({ ...delta, changes: z.array(change.extend({ cells: row.optional() })) }),
+  screen.extend({ ...liveDelta, changes: z.array(change.extend({ cells: row.optional() })) }),
 ]);
 const richSnapshot = z.union([
   full.extend({ incremental: z.literal(false), grid }),
-  screen.extend({ ...delta, changes: z.array(change.extend({ cells: row })) }),
+  screen.extend({ ...liveDelta, changes: z.array(change.extend({ cells: row })) }),
 ]);
 const frame = screen.extend({ rows: strings, grid });
 const transition = z.enum(['created', 'closing', 'close-failed', 'exited', 'lost', 'forgotten', 'attached', 'detached', 'view-failed']);
@@ -137,8 +138,12 @@ export const auditEntry = z.discriminatedUnion('event', [
 const ttlMs = z.int().min(1000).max(3600000).optional();
 const receipt = object({ submitted: z.literal(true), session: uuid, revision: count, operationId: uuid.optional() });
 const operation = target.extend({ operationId: uuid });
+// Only requested observations with a known base can return a text patch.
+// Existing calls and cache misses still receive the original full screen.
+const preferDelta = z.literal(true).optional();
+const observationScreen = z.union([full, screen.extend({ ...liveDelta, changes: z.array(change) })]);
 const observed = receipt.extend({
-  beforeRevision: count, reason: z.enum(['matched', 'observed', 'quiet', 'session-exited', 'session-lost', 'timeout']), snapshot: full,
+  beforeRevision: count, reason: z.enum(['matched', 'observed', 'quiet', 'session-exited', 'session-lost', 'timeout']), snapshot: observationScreen,
 });
 const observation = z.union([
   object({ timeoutMs }), object({ text: label, timeoutMs }),
@@ -149,7 +154,7 @@ const input = target.extend({ lease: uuid, generation: count.optional(), operati
 export const inputFields = {
   ...input.shape, line: string.regex(/^[^\r\n]*$/).optional(), text: string.optional(), keys: z.array(label).min(1).optional(),
 };
-const action = z.union(['line', 'text', 'keys'].map(key => input.extend({ [key]: inputFields[key].unwrap() })));
+const action = z.union(['line', 'text', 'keys'].map(key => input.extend({ preferDelta, [key]: inputFields[key].unwrap() })));
 
 const eventBase = object({ ...instance, sequence: requestId, sessionId: uuid, viewId: uuid });
 export const event = z.discriminatedUnion('event', [
@@ -190,14 +195,18 @@ export const contract = {
   create: method(object({
     name: label.optional(), program: label.optional(), args: strings.optional(), cwd: label.optional(),
     ...size.partial().shape, envRefs: z.record(string, uuid).optional(), wsl: flag.optional(), operationId: uuid.optional(),
+    captureOutput: flag.optional(),
   }), sessionInfo),
-  snapshot: method(target.extend({ since: count.optional(), history: count.max(1000).optional(), structured: flag.optional() }), snapshot),
-  subscribe: method(target.extend({ since: count.optional() }), object({ subscriptionId: uuid, snapshot: richSnapshot })),
+  output: method(target.extend({ after: count.optional(), limit: z.union([z.literal(0), count.min(4).max(262144)]).optional() }),
+    target.extend({ capacityBytes: count, first: count, start: count, next: count, end: count,
+      gap: flag, more: flag, text: string, status: sessionInfo.shape.status, exit: sessionInfo.shape.exit })),
+  snapshot: method(target.extend({ since: count.optional(), history: count.max(1000).optional(), structured: flag.optional(), preferDelta }), snapshot),
+  subscribe: method(target.extend({ since: count.optional(), preferDelta }), object({ subscriptionId: uuid, snapshot: richSnapshot })),
   unsubscribe: method(object({ subscriptionId: uuid }), object({ unsubscribed: z.literal(true) })),
   logs: method(target.extend({ after: count.optional(), limit: z.int().min(1).max(100).optional(), recording: flag.optional() }),
     object({ status: auditStatus, entries: z.array(auditEntry), next: count, more: flag, gap: flag })),
-  wait: method(target.extend({ text: label, timeoutMs, afterRevision: count.optional() }),
-    object({ matched: flag, reason: z.enum(['matched', 'timeout', 'exited', 'lost']), snapshot: full })),
+  wait: method(target.extend({ text: label, timeoutMs, afterRevision: count.optional(), preferDelta }),
+    object({ matched: flag, reason: z.enum(['matched', 'timeout', 'exited', 'lost']), snapshot: observationScreen })),
   acquire: method(target.extend({ agent: label, ttlMs }), object({ session: uuid, lease: uuid, control })),
   renew: method(target.extend({ lease: uuid, generation: count, ttlMs }), control),
   release: method(target.extend({ lease: uuid }), control),
