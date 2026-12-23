@@ -2,7 +2,7 @@
 
 [简体中文](DEV-AFTER-RC3.zh-CN.md) · [Documentation](README.md)
 
-These changes are on `dev`. [GitHub Actions](../.github/workflows/vtb.yml) runs isolated tests on Windows, Linux and macOS. Windows Terminal desktop focus needs separate interactive verification.
+These changes are on `dev`. [GitHub Actions](../.github/workflows/vtb.yml) runs isolated tests on Windows, Linux and macOS with Node 20, 24 and 26. On macOS, Node 20 uses Intel and Node 24 and 26 use Apple Silicon to cover both native helpers. Windows Terminal desktop focus needs separate interactive verification.
 Do not apply development commands to the installed RC.3 broker.
 
 | Area | Behavior | Migration or limit |

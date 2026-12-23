@@ -2,7 +2,7 @@
 
 [English](DEV-AFTER-RC3.md) · [文档中心](README.zh-CN.md)
 
-本页介绍 `dev` 分支的开发改动。[GitHub Actions](../.github/workflows/vtb.yml) 在 Windows、Linux 和 macOS 上运行隔离测试。Windows Terminal 桌面置前效果需要单独实测。
+本页介绍 `dev` 分支的开发改动。[GitHub Actions](../.github/workflows/vtb.yml) 在 Windows、Linux 和 macOS 上分别使用 Node 20、24、26 运行隔离测试。macOS 的 Node 20 使用 Intel，Node 24 和 26 使用 Apple Silicon，覆盖两种原生辅助程序。Windows Terminal 桌面置前效果需要单独实测。
 
 | 场景 | 开发版处理方式 | 使用边界 |
 | --- | --- | --- |
