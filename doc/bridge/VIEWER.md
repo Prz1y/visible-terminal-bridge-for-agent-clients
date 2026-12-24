@@ -128,6 +128,12 @@ Private sessions and alternate screens do not expose scrollback. Horizontal
 wheel movement is ignored. Wheel reports never go to the PTY, even when
 you control a TUI.
 
+On Windows, older Node builds such as Node 20 can discard mouse reports in
+raw mode. The viewer uses Windows PowerShell once on those builds to enable
+VT input on its own console handle. If that check fails, the keyboard still
+works. Use **Ctrl+]** then **c** and **PgUp/PgDn** when you see
+`Wheel unavailable`. This does not change Windows Terminal settings.
+
 ## Keyboard and disclosure
 
 The bottom row shares one prefix across two shortcuts. In

@@ -58,6 +58,8 @@ node src/cli.js close-view $watch.viewId
 
 滚轮回看需要宿主支持 SGR 鼠标上报，并且程序使用普通屏幕。私密会话和备用屏幕不提供滚轮历史。横向滚动会被忽略。即使你已接管，滚轮报告也不会传给 TUI。
 
+在 Windows 上，Node 20 等旧版本进入原始输入模式后可能丢弃鼠标报告。查看器会在这类版本上调用一次 Windows PowerShell，只为自己的控制台输入句柄启用 VT 输入，不修改 Windows Terminal 设置。如果底栏显示 `Wheel unavailable`，键盘仍然可用，按 **Ctrl+]** 再按 **c**，用 **PgUp/PgDn** 翻页。
+
 ## 键盘和内容披露
 
 底栏的两组快捷键共用一个前缀。看到 `Ctrl+] c Copy  t Take over` 时，先按 **Ctrl+]**，松开后按 **c** 进入复制模式，或按 **t** 接管。接管后，`t Take over` 会换成 `g Hand off`。窄窗口优先保留控制者和接管或交还提示，名称末尾的 `~` 表示已缩短。`YOU` 表示你已接管，`HUMAN` 表示另一个窗口的人正在操作，`HUMAN OFFLINE` 表示该窗口已断开。只读视图提示查看历史。私密视图持续显示 `PRIVATE`。

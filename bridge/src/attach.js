@@ -1,3 +1,6 @@
+import { spawnSync } from 'node:child_process';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { BridgeError, requireValue } from './errors.js';
 import { styledLine } from './screen.js';
 import { autoTakeover, viewerInput } from './viewer-input.js';
@@ -10,6 +13,18 @@ const MOUSE_OFF = '\x1b[?9l\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l';
 const RESET_VIEW = MOUSE_OFF + '\x1b[0m\x1b[?1l\x1b[?66l\x1b[?2004l\x1b[?7h\x1b[?25h\x1b[?1049l\x1b[?1007h';
 const START_VIEW = '\x1b[?1049h\x1b[?1007l\x1b[?1004l\x1b[?2004h\x1b[?7l\x1b[2J\x1b[H';
 const MOUSE = { vt200: 1000, drag: 1002, any: 1003 };
+
+function enableVtInput(input) {
+  // Newer Node releases already request VT input in raw mode. Older Windows
+  // builds discard mouse records before JavaScript sees them. Set the flag
+  // once, before reading. The viewer restores the TTY mode on detach.
+  if (process.platform !== 'win32' || input !== process.stdin || input.rawMode === 'raw') return true;
+  const powershell = path.join(process.env.SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+  const script = fileURLToPath(new URL('./windows-input.ps1', import.meta.url));
+  return spawnSync(powershell, ['-NoProfile', '-NonInteractive', '-File', script], {
+    stdio: ['inherit', 'ignore', 'ignore'], windowsHide: true, timeout: 5000,
+  }).status === 0;
+}
 
 function safeText(value) {
   return String(value).replace(/[\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/g, '');
@@ -202,7 +217,7 @@ class TerminalView {
     this.rows.length = count;
     const modes = frame && !copy && this.interactive ? frame.modes : {};
     // Request SGR reports from the host without enabling mouse input in the PTY.
-    const mouse = this.mouseMode || (this.wheelHistory && MOUSE.vt200);
+    const mouse = this.vtInput && (this.mouseMode || (this.wheelHistory && MOUSE.vt200));
     const inputModes = `\x1b[?1${modes.applicationCursorKeys ? 'h' : 'l'}\x1b[?66${modes.applicationKeypad ? 'h' : 'l'}` +
       MOUSE_OFF + (mouse ? `\x1b[?1006h\x1b[?${mouse}h` : '');
     if (this.inputModes !== inputModes) {
@@ -453,6 +468,7 @@ export async function attachTerminal(client, session, viewId, { input = process.
     viewId = registered;
     view = new TerminalView(output, session, viewId, access, parser.invalidate, automatic);
     input.setRawMode(true);
+    view.vtInput = enableVtInput(input);
     input.setEncoding('utf8');
     output.write(START_VIEW);
     view.setControl(frame.control);
@@ -484,6 +500,7 @@ export async function attachTerminal(client, session, viewId, { input = process.
     else if (!finished) {
       view.invalidateInput();
       view.attached = true;
+      if (!view.vtInput && access.permissions.includes('history')) view.message = 'Wheel unavailable. Ctrl+] c then PgUp/PgDn';
       view.draw();
       // The terminal may resize while the broker is preparing the first
       // frame or acknowledging rendering. Apply the current size on ready.
