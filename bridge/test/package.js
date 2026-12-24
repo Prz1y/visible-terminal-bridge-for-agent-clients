@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { access, mkdtemp, readFile, realpath } from 'node:fs/promises';
+import { access, mkdtemp, readdir, readFile, realpath } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -30,6 +30,12 @@ assert.equal(await realpath(info.cliPath), await realpath(cli));
 assert.ok((await run(cli, '--help')).includes('renew'));
 await access(join(modules, '.bin', process.platform === 'win32' ? 'vt-bridge.cmd' : 'vt-bridge'));
 for (const name of ['examples/client.mjs', 'LICENSE', 'npm-shrinkwrap.json', 'README.md', 'README.zh-CN.md', 'PROTOCOL.md', 'RELEASE.md']) await access(join(installed, name));
+const guides = (await readdir(join(cwd, '..', 'doc', 'bridge'))).filter(name => name.endsWith('.md'));
+for (const name of guides) {
+  const other = name.endsWith('.zh-CN.md') ? name.replace(/\.zh-CN\.md$/, '.md') : name.replace(/\.md$/, '.zh-CN.md');
+  assert.ok(guides.includes(other), 'Missing translated guide ' + other);
+  await access(join(installed, name));
+}
 const schema = JSON.parse(await readFile(join(installed, 'protocol.schema.json'), 'utf8'));
 assert.ok(schema.$defs['request.hello'] && schema.$defs['request.subscribe']);
 assert.deepEqual(JSON.parse(await run(join(installed, 'src', 'schema.js'))), schema);

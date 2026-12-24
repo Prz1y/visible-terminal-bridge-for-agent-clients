@@ -1,0 +1,21 @@
+{
+  "mcpServers": {
+    "visible-terminal-bridge": {
+      "command": "node",
+      "args": [
+        "/path/to/visible-terminal-bridge-for-agent-clients/bridge/src/cli.js",
+        "mcp",
+        "--compact",
+        "--allow-write",
+        "--agent",
+        "antigravity"
+      ],
+      "env": {
+        "VTB_RUNTIME_DIR": "/path/to/private/runtime",
+        "VTB_CREDENTIAL_FILE": "/path/to/private/runtime/client-<principal-uuid>.json",
+        "VTB_BROKER_INSTANCE_ID": "<verified-broker-instance-uuid>",
+        "VTB_AUTO_TAKEOVER": "1"
+      }
+    }
+  }
+}
