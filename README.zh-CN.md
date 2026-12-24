@@ -1,5 +1,7 @@
 # Visible Terminal Bridge（VTB）
 
+> **VTB 0.3.1 RC.1** 已在 `dev` 分支提供，修复了租约过期、操作重试、读屏和控制权交接问题。多对话共用授权时，可[强制要求传入对话 UUID](docs/bridge/ACCESS.md#shared-agent-grants)。[构建候选版](docs/bridge/RELEASE.md#build-and-install-as-a-user)
+>
 > **VTB 0.3.0 正式版**支持按对话隔离输入、托管授权和可选的 Windows 会话恢复。[从 RC.3 升级有哪些变化](docs/DEV-AFTER-RC3.zh-CN.md) · [升级指南](docs/bridge/RELEASE.md)
 
 [English](README.md) · **简体中文** · [下载 0.3.0](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/releases/tag/v0.3.0) · [Codex 接入](docs/codex/README.zh-CN.md) · [Antigravity 接入](docs/antigravity/README.zh-CN.md) · [CLI 与 MCP](docs/bridge/README.zh-CN.md) · [文档中心](docs/README.zh-CN.md)

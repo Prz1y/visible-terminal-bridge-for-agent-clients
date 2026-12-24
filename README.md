@@ -1,6 +1,8 @@
 # Visible Terminal Bridge (VTB)
 
-> **VTB 0.3.0** adds per-conversation input control, managed grants and optional Windows session recovery. [What changed since RC.3](docs/DEV-AFTER-RC3.md) · [Upgrade guide](docs/bridge/RELEASE.md)
+> **VTB 0.3.1 RC.1** is available on `dev`. It fixes lease expiry, retry handling, screen updates and handoff timing. Shared agent grants can now [require a conversation ID](docs/bridge/ACCESS.md#shared-agent-grants). [Build the release candidate](docs/bridge/RELEASE.md#build-and-install-as-a-user)
+>
+> **Stable release 0.3.0** adds per-conversation input control, managed grants and optional Windows session recovery. [What changed since RC.3](docs/DEV-AFTER-RC3.md) · [Upgrade guide](docs/bridge/RELEASE.md)
 
 **English** · [简体中文](README.zh-CN.md) · [Download 0.3.0](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/releases/tag/v0.3.0) · [Codex](docs/codex/README.md) · [Antigravity](docs/antigravity/README.md) · [CLI and MCP](docs/bridge/README.md) · [Documentation](docs/README.md)
 
