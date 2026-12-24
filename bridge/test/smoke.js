@@ -362,7 +362,7 @@ try {
     const { size } = await cli('read', session);
     return size.cols === 120 && size.rows === 34;
   }, 'human viewer resize with one reserved status row');
-  await eventually(() => statusLine().includes('AGENT smoke-cli-a') && statusLine().includes('Ctrl+] t Take over'),
+  await eventually(() => statusLine().includes('AGENT smoke-cli-a') && statusLine().includes('Ctrl+] c Copy  t Take over'),
     'the bottom status bar displays the active agent and shortcut hints');
   assert.ok(visible.buffer.active.cursorY < visible.rows - 1, 'The shell cursor remains above the status bar');
   assert.equal((await cli('read', session)).control.owner, 'agent', 'Passive viewing must preserve the current lease');
@@ -383,7 +383,7 @@ try {
   let watchExited = false;
   otherViewer.onExit(() => { watchExited = true; });
   await eventually(() => watchText().includes('READ ONLY  AGENT smoke-cli-a') &&
-    watchText().includes('Ctrl+] u History'), 'read-only status');
+    watchText().includes('Ctrl+] c Copy  u History'), 'read-only status');
   const watched = (await cli('list')).find(item => item.id === session);
   const watch = watched.views.find(view => view.readOnly);
   assert.equal(watch.primary, false);
@@ -400,7 +400,7 @@ try {
   observer.resize(90, 26);
   otherViewer.resize(90, 26);
   otherViewer.write('\x1dl');
-  await eventually(() => watchText().includes('Ctrl+] u'), 'return to live display');
+  await eventually(() => watchText().includes('Ctrl+] c Copy  u'), 'return to live display');
   const stillControlled = await cli('read', session);
   assert.equal(stillControlled.control.generation, watched.control.generation);
   assert.deepEqual(stillControlled.size, watched.size);
@@ -422,7 +422,7 @@ try {
     : "printf '%s%s\\n' BRIDGE_HUMAN_ \"$bridgeValue\"";
   viewer.write(human[0]);
   await eventually(async () => (await cli('read', session)).control.owner === 'human', 'automatic human takeover');
-  await eventually(() => statusLine().includes('YOU   Ctrl+] g Hand off'), 'the status bar updates when a human takes control');
+  await eventually(() => statusLine().includes('YOU   Ctrl+] c Copy  g Hand off'), 'the status bar updates when a human takes control');
   await expectError('LEASE_REVOKED', 'line', session, '--lease', leaseA, '--text', 'echo UNEXPECTED_WRITE');
   await expectError('HUMAN_CONTROL', 'acquire', session, '--agent', 'smoke-cli-b');
   await mcpError('LEASE_REVOKED', 'terminal_close', { session, lease: leaseA, confirm: true });
@@ -440,7 +440,7 @@ try {
   await eventually(() => statusLine().includes('g Hand off  d Detach'), 'the prefix menu appears in the bottom bar');
   viewer.write('g');
   await eventually(async () => (await cli('read', session)).control.owner === 'available', 'explicit human grant');
-  await eventually(() => statusLine().includes('AVAILABLE   Ctrl+] t Take over'), 'the status bar displays the available state');
+  await eventually(() => statusLine().includes('AVAILABLE   Ctrl+] c Copy  t Take over'), 'the status bar displays the available state');
   const leaseB = (await cli('acquire', session, '--agent', 'smoke-cli-b')).lease;
   assert.notEqual(leaseA, leaseB);
   assert.equal((await cli('read', session)).control.agent, 'smoke-cli-b');

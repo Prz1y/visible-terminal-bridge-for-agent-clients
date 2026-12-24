@@ -14,10 +14,10 @@ VTB 让你和 AI Agent 共用一个终端。比如，Agent 通过 SSH 在服务�
 
 | 底栏显示 | 含义 |
 | --- | --- |
-| ![AGENT codex](images/20261223111903.png) | Codex 有输入权限。默认情况下，你一打字就会接管。 |
-| ![AGENT antigravity](images/20261223111905.png) | 现在由 Antigravity 操作。切换客户端时，底栏的名称也会变。 |
-| ![YOU](images/20261223112246.png) | 你已接管。按 `Ctrl+]`，松开后再按 `g` 交还控制权。 |
-| ![AVAILABLE](images/20261223111904.png) | 现在无人操作。你可以直接输入，Agent 需要先申请输入权限。 |
+| ![AGENT codex](images/20261224103652.png) | Codex 有输入权限。默认情况下，你一打字就会接管。 |
+| ![AGENT antigravity](images/20261224103615.png) | 现在由 Antigravity 操作。切换客户端时，底栏的名称也会变。 |
+| ![YOU](images/20261224103600.png) | 你已接管。按 `Ctrl+]`，松开后再按 `g` 交还控制权。 |
+| ![AVAILABLE](images/20261224103607.png) | 现在无人操作。你可以直接输入，Agent 需要先申请输入权限。 |
 
 如果担心误触，可以在打开窗口的客户端设置 `VTB_AUTO_TAKEOVER=0`。设置后，只有在 Agent 操作时，才需要先按 `Ctrl+]`，松开后按 `t`。等底栏显示 `YOU` 再输入，之前按下的键不会补发。[接管设置](bridge/VIEWER.zh-CN.md#自动接管)
 

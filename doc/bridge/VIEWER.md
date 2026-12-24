@@ -107,8 +107,11 @@ rejects the request.
 
 ## Keyboard and disclosure
 
-The bottom row shows one shortcut beside the current owner. It prioritizes
-the agent name in narrow windows. A trailing `~` marks a shortened name.
+The bottom row shares one prefix across two shortcuts. In
+`Ctrl+] c Copy  t Take over`, press **Ctrl+]**, release it, then press
+**c** to enter copy mode or **t** to take control. When you have control,
+`g Hand off` replaces `t Take over`. Narrow windows prioritize the owner and
+the control shortcut. A trailing `~` marks a shortened name.
 `YOU` means this view can type, `HUMAN` means another human owns the input
 and `HUMAN OFFLINE` means that writer disconnected. A read-only view
 offers history instead of takeover. Private views keep the `PRIVATE` label.
@@ -164,7 +167,15 @@ the operator's control.
   UTF-16 code units are rejected. A host that sends plain keystrokes cannot
   distinguish a paste from typing.
 - Supported mouse reports use SGR cell coordinates in VT200, drag or any-event
-  tracking. The viewer ignores idle pointer motion and the status row.
+  tracking. The viewer ignores idle pointer motion, the status row and
+  vertical and horizontal wheel reports, even when you control a TUI.
+  Use **Ctrl+]** then **u** for history and **PgUp/PgDn** while frozen.
+  The viewer disables alternate scrolling (mode 1007) so Windows Terminal
+  does not turn wheel movements into arrows. Scrolling may do nothing.
+  On normal cleanup the viewer enables mode 1007, the Windows Terminal
+  default. It does not detect a prior custom setting. A forced process
+  termination can skip cleanup. A host that still sends arrow keys cannot
+  be distinguished from a keyboard.
   Legacy byte mouse encoding, pixel reporting, image protocols, graphics
   and extended keyboard negotiation are outside this viewer's support.
   No forwarding of arbitrary application OSC strings occurs.

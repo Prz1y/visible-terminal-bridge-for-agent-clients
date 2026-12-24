@@ -5,8 +5,10 @@ import { autoTakeover, viewerInput } from './viewer-input.js';
 const TAKEOVER_HINT = 'Ctrl+] t first. Nothing sent.';
 const PREFIX = '\x1d'; // Ctrl+]
 const MOUSE_OFF = '\x1b[?9l\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l';
-const RESET_VIEW = MOUSE_OFF + '\x1b[0m\x1b[?1l\x1b[?66l\x1b[?2004l\x1b[?7h\x1b[?25h\x1b[?1049l';
-const START_VIEW = '\x1b[?1049h\x1b[?1004l\x1b[?2004h\x1b[?7l\x1b[2J\x1b[H';
+// Suppress wheel-to-arrow conversion before the host can turn it into a
+// genuine-looking keystroke. Return to Windows Terminal's default on exit.
+const RESET_VIEW = MOUSE_OFF + '\x1b[0m\x1b[?1l\x1b[?66l\x1b[?2004l\x1b[?7h\x1b[?25h\x1b[?1049l\x1b[?1007h';
+const START_VIEW = '\x1b[?1049h\x1b[?1007l\x1b[?1004l\x1b[?2004h\x1b[?7l\x1b[2J\x1b[H';
 const MOUSE = { vt200: 1000, drag: 1002, any: 1003 };
 
 function safeText(value) {
@@ -158,6 +160,9 @@ class TerminalView {
           if (this.interactive && !this.needsTakeover && !this.copy) menu.push(['Ctrl+]', 'Literal']);
         }
         for (const item of menu) if (!hint(...item)) break;
+      } else if (!restricted && ('  Ctrl+] c Copy  ' + primary.join(' ')).length <= remaining) {
+        hint('Ctrl+] c', 'Copy');
+        hint(...primary);
       } else hint('Ctrl+] ' + primary[0], primary[1]);
     }
     return line + '\x1b[0m';
@@ -373,6 +378,8 @@ export async function attachTerminal(client, session, viewId, { input = process.
       send(view.frame?.modes.bracketedPaste ? `\x1b[200~${text}\x1b[201~` : text);
     },
     mouse(sequence, button, col, row) {
+      // The low five bits encode wheel direction and Shift, Alt and Ctrl.
+      if ((button & ~0x1f) === 0x40) return;
       const size = viewportSize(output);
       if (!view.mouseMode || (button & 32) && (button & 3) === 3) return;
       if (col > 0 && col <= Math.min(size.cols, view.frame.size.cols) &&

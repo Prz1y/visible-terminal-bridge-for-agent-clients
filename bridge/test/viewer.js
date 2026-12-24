@@ -190,16 +190,17 @@ await crossed.close();
 console.log('PASS opening blocks input, honors cancellation, applies latest size and masks a stale initial frame');
 
 const bar = await fixture('human');
+assert.ok(bar.writes[0].includes('\x1b[?1007l'));
 const bottom = async () => (await bar.text()).split('\n').at(-1).trim();
-assert.equal(await bottom(), 'AGENT Viewer Agent   Ctrl+] t Take over');
+assert.equal(await bottom(), 'AGENT Viewer Agent   Ctrl+] c Copy  t Take over');
 bar.send('\x1d');
 assert.match(await bottom(), /t Take over  d Detach  c Copy  u History  p Private/);
 bar.send('t');
-assert.equal(await bottom(), 'YOU   Ctrl+] g Hand off');
+assert.equal(await bottom(), 'YOU   Ctrl+] c Copy  g Hand off');
 bar.setControl(control('human', 3, randomUUID()));
-assert.equal(await bottom(), 'HUMAN   Ctrl+] t Take over');
+assert.equal(await bottom(), 'HUMAN   Ctrl+] c Copy  t Take over');
 bar.setControl(control('human', 4, randomUUID(), { disconnected: true }));
-assert.equal(await bottom(), 'HUMAN OFFLINE   Ctrl+] t Take over');
+assert.equal(await bottom(), 'HUMAN OFFLINE   Ctrl+] c Copy  t Take over');
 bar.setControl(control('agent', 5, null, { agent: 'antigravity' }));
 for (const cols of [117, 80, 40, 32, 24, 20]) {
   bar.tty.resize(cols, 9);
@@ -208,18 +209,21 @@ for (const cols of [117, 80, 40, 32, 24, 20]) {
   const line = await bottom();
   assert.ok(line.startsWith('AGENT antigravity'), line);
   assert.ok(line.length <= cols);
-  if (cols >= 40) assert.equal(line, 'AGENT antigravity   Ctrl+] t Take over');
+  if (cols > 40) assert.equal(line, 'AGENT antigravity   Ctrl+] c Copy  t Take over');
+  if (cols === 40) assert.equal(line, 'AGENT antigravity   Ctrl+] t Take over');
   if (cols === 32) assert.equal(line, 'AGENT antigravity   Ctrl+] t');
   if (cols <= 24) assert.equal(line, 'AGENT antigravity');
 }
 bar.setControl(control('agent', 6, null, { agent: 'Code Agent\x1b]0;\x07' + '界'.repeat(50) }));
 assert.match(await bottom(), /^AGENT Code Agent.*~$/);
 assert.equal(bar.typed(), '');
+assert.ok(!bar.writes.join('').includes('\x1b[?1007h'));
 await bar.close();
+assert.ok(bar.writes.join('').includes('\x1b[?1049l\x1b[?1007h'));
 console.log('PASS concise status, multi-word names, narrow terminals and distinct human views');
 
 const watch = await fixture('observer');
-assert.match(await watch.text(), /READ ONLY  AGENT Viewer Agent   Ctrl\+\] u History/);
+assert.match(await watch.text(), /READ ONLY  AGENT Viewer Agent   Ctrl\+\] c Copy  u History/);
 assert.ok(watch.titles.some(title => title.includes(`S:${session.slice(0, 8)} V:${watch.viewId.slice(0, 8)}`)));
 assert.ok((await watch.text()).includes('中文e\u0301'));
 assert.equal(watch.tty.buffer.active.getLine(7).getCell(0).getFgColor(), 1);
@@ -250,6 +254,7 @@ watch.render(initial);
 assert.match(await watch.text(), /LINE_17/);
 watch.client.emit('closed');
 assert.match(await watch.close(), /Disconnected.*unknown/);
+assert.ok(watch.writes.join('').includes('\x1b[?1049l\x1b[?1007h'));
 console.log('PASS private boundary clears live and pending history, full restoration and IPC disconnection');
 
 const tui = await output('\x1b[?1049h\x1b[2J\x1b[H\x1b[?1h\x1b[?1002h\x1b[?1006h\x1b[?2004h\x1b[?25lTUI');
@@ -262,7 +267,7 @@ const guarded = await fixture('human', tui);
 if (previousPreference === undefined) delete process.env.VTB_AUTO_TAKEOVER;
 else process.env.VTB_AUTO_TAKEOVER = previousPreference;
 assert.equal(guarded.calls[0].params.autoTakeover, false);
-assert.match(await guarded.text(), /Ctrl\+\] t Take over first/);
+assert.match(await guarded.text(), /Ctrl\+\] c Copy  t Take over first/);
 guarded.send('x\x03\x1b[A\x1b[<64;4;3M\x1b[<65;4;3M\x1b[<0;4;3M');
 guarded.send('\x1b[200~paste\x1dt\x1b[201~\x1dp');
 assert.match(await guarded.text(), /Nothing sent/);
@@ -275,7 +280,7 @@ assert.equal(guarded.typed(), 'idle');
 guarded.setControl(control('agent', 3));
 guarded.send('held');
 guarded.send('\x1dt');
-assert.match(await guarded.text(), /YOU   Ctrl\+\] g Hand off/);
+assert.match(await guarded.text(), /YOU   Ctrl\+\] c Copy  g Hand off/);
 guarded.send('after');
 assert.equal(guarded.typed(), 'idleafter');
 guarded.send('\x1dg');
@@ -314,9 +319,9 @@ assert.equal(active.tty.modes.mouseTrackingMode, 'drag');
 console.log('PASS TUI key modes, deliberate mouse targeting, focus reports, literal prefix and split bracketed paste');
 
 active.send('\x1dt');
-assert.match(await active.text(), /YOU   Ctrl\+\] g Hand off/);
+assert.match(await active.text(), /YOU   Ctrl\+\] c Copy  g Hand off/);
 active.send('\x1dg');
-assert.match(await active.text(), /AVAILABLE   Ctrl\+\] t Take over/);
+assert.match(await active.text(), /AVAILABLE   Ctrl\+\] c Copy  t Take over/);
 assert.equal(active.typed(), prior);
 active.send('\x1dpSHOULD_NOT_BE_SUBMITTED');
 assert.match(await active.text(), /PRIVATE YOU   Ctrl\+\] P End private/);
@@ -332,7 +337,7 @@ assert.equal(active.typed(), prior + 'X');
 active.send('\x1dp');
 await active.text();
 active.send('\x1dP');
-assert.match(await active.text(), /YOU   Ctrl\+\] g Hand off/);
+assert.match(await active.text(), /YOU   Ctrl\+\] c Copy  g Hand off/);
 assert.doesNotMatch(await active.text(), /TUI/);
 active.setControl(control('agent', 9, null, { expiresAt: new Date(0).toISOString() }));
 active.setControl(control('available', 10));
@@ -357,6 +362,23 @@ interruptedPaste.send('NEW');
 assert.equal(interruptedPaste.typed(), 'NEW');
 await interruptedPaste.close();
 console.log('PASS incomplete paste and mouse framing never turn into keys across ownership changes');
+
+// Wheel events stay local even during handoff. Preserve genuine arrow keys,
+// ordinary TUI clicks, dragging and the user's local copy/history controls.
+const wheel = await fixture('human', tui);
+for (const owner of [control('agent', 1), control('available', 2), control('human', 3, wheel.viewId),
+  control('human', 4, randomUUID()), control('agent', 5)]) {
+  wheel.setControl(owner);
+  for (const button of [64, 65, 66, 67, 68, 73, 82, 95]) {
+    wheel.send('\x1b[<' + button + ';5;');
+    wheel.send('3M\x1b[<' + button + ';5;3m');
+  }
+  assert.equal(wheel.typed(), '');
+}
+wheel.send('\x1b[A\x1b[B\x1bOA\x1bOB\x1b[<0;5;3M\x1b[<32;6;3M\x1b[<0;6;3m');
+assert.equal(wheel.typed(), '\x1b[A\x1b[B\x1bOA\x1bOB\x1b[<0;5;3M\x1b[<32;6;3M\x1b[<0;6;3m');
+await wheel.close();
+console.log('PASS wheel suppression across owners, modified and split reports, arrows, clicks and drag');
 
 const plain = await fixture('human', initial, ['read', 'attach', 'human-input']);
 plain.send('\x1dpSHOULD_NOT_BE_SUBMITTED');

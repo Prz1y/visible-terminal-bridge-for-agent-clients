@@ -14,10 +14,10 @@ The bottom row shows who has control. Here is how it looks in Windows Terminal.
 
 | Status | Meaning |
 | --- | --- |
-| ![AGENT codex](doc/images/20261223111903.png) | Codex has control. By default, you can take over by typing. |
-| ![AGENT antigravity](doc/images/20261223111905.png) | Antigravity has control. The name changes with the active client. |
-| ![YOU](doc/images/20261223112246.png) | This window has control. Press `Ctrl+]`, release it, then press `g` to hand off. |
-| ![AVAILABLE](doc/images/20261223111904.png) | You can type immediately. An agent must request control first. |
+| ![AGENT codex](doc/images/20261224103652.png) | Codex has control. By default, you can take over by typing. |
+| ![AGENT antigravity](doc/images/20261224103615.png) | Antigravity has control. The name changes with the active client. |
+| ![YOU](doc/images/20261224103600.png) | This window has control. Press `Ctrl+]`, release it, then press `g` to hand off. |
+| ![AVAILABLE](doc/images/20261224103607.png) | You can type immediately. An agent must request control first. |
 
 To prevent accidental takeovers, set `VTB_AUTO_TAKEOVER=0` in the client opening the view. While an agent holds the lease, press `Ctrl+]`, release it, then press `t`. Wait for `YOU` before typing. Blocked keys are discarded. [Takeover settings](doc/bridge/VIEWER.md#automatic-takeover)
 

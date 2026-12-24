@@ -53,7 +53,9 @@ Matching `open` requests reuse the same view. Choose a different request ID for 
 
 ## Takeover and handoff
 
-Press **Ctrl+]**, release it, then press the listed key. The bottom row shows the next action. The title carries the session and view IDs.
+Press **Ctrl+]**, release it, then press one of the keys shown on the bottom row. For example, `c Copy` freezes the screen for selection. Use `t Take over` to take control or `g Hand off` to give it back. The title carries the session and view IDs.
+
+In the updated viewer, scrolling in Windows Terminal leaves control unchanged. Wheel reports are ignored even in a TUI. For history, press **Ctrl+]** then **u**, then use **PgUp/PgDn**. [Mouse behavior](VIEWER.md)
 
 | Key | Action |
 | --- | --- |
