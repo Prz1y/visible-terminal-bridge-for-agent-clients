@@ -2,10 +2,9 @@
 
 **English** · [简体中文](RELEASE.zh-CN.md) · [Bridge guide](README.md)
 
-VTB 0.3.0 uses protocol 2. Download the [release files](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/releases/tag/v0.3.0) and check the archive against `SHA256SUMS.txt` before installation. The npm tarball contains the runtime and bridge guides. The source ZIP also includes both client skills and the tests.
+VTB 0.4.0 uses protocol 2. Download the [release files](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/releases/tag/v0.4.0) and check the archive against `SHA256SUMS.txt` before installation. The npm tarball contains the runtime and bridge guides. The source ZIP also includes both client skills and the tests.
 
-The `dev` branch builds **VTB 0.3.1 RC.1** (`0.3.1-rc.1`). The link above
-points to the stable 0.3.0 package. Use matching broker, adapter and viewer builds. Check
+Use matching broker, adapter and viewer builds. Check
 [protocol features](PROTOCOL.md#protocol-2-feature-discovery), version and
 instance with `info` before enabling writes. Install into a new prefix and
 use a fresh private runtime for trials.
@@ -13,12 +12,12 @@ use a fresh private runtime for trials.
 ## Build and install as a user
 
 A source checkout requires Node.js 20 or newer, npm and a supported native
-node-pty installation. For RC.1, check out `dev` and verify the version in
+node-pty installation. Check out the `v0.4.0` tag and verify the version in
 `bridge/package.json`. Run these commands from the source `bridge/` directory.
 
 ```sh
 npm ci
-npm run package -- ../release-0.3.1-rc.1
+npm run package -- ../release-0.4.0
 ```
 
 Choose a new output directory on each run. It contains the prepared source
@@ -35,8 +34,8 @@ To install the tarball in a fresh user-owned prefix, replace the paths and
 version in this PowerShell example. Use a dedicated directory per version.
 
 ```powershell
-$prefix = Join-Path $env:LOCALAPPDATA 'VTB/install/0.3.1-rc.1'
-npm install --prefix $prefix --no-audit --no-fund ../release-0.3.1-rc.1/visible-terminal-bridge-0.3.1-rc.1.tgz
+$prefix = Join-Path $env:LOCALAPPDATA 'VTB/install/0.4.0'
+npm install --prefix $prefix --no-audit --no-fund ../release-0.4.0/visible-terminal-bridge-0.4.0.tgz
 $vtb = Join-Path $prefix 'node_modules/.bin/vt-bridge.cmd'
 & $vtb --help
 ```

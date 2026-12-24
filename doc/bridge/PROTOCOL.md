@@ -2,7 +2,7 @@
 
 **English** · [简体中文](PROTOCOL.zh-CN.md) · [Bridge guide](README.md)
 
-VTB 0.3.1 RC.1 extends protocol 2 from VTB 0.3.0. Use the
+VTB 0.4.0 extends protocol 2 from VTB 0.3.0. Use the
 contract in the current build. Its `src/protocol.js` file
 defines the methods, results, errors and events. Run `node src/schema.js`
 from the source `bridge/` directory or the installed package root. The

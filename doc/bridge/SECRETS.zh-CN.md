@@ -15,7 +15,7 @@
 
 [要求对话 ID 的授权](ACCESS.zh-CN.md#多个对话共用一份授权)还需在 `create` 中提供 `conversationId`，重试时也要保持不变。它与一次性引用和创建操作 ID 各有用途。`envRefs` 不能和[输出采集](OUTPUT.zh-CN.md)同时启用。
 
-子进程和 Windows 辅助进程继承由 [userEnvironment](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/blob/dev/bridge/src/secrets.js) 筛选的登录及 shell 环境，包括 PATH、主目录和配置目录、Windows 系统目录、区域设置、临时目录、XDG 路径、所选 VTB 运行目录和权限限制。凭据文件选择器、无关 API 密钥、远程连接选项和录像设置不会传入。可信操作员可在 Broker 启动时用 `VTB_INHERIT_ENV` 补充以逗号分隔的非敏感变量名，不能借此添加 VTB 或 Codex 设置。只有目标程序会收到引用解析出的值。
+子进程和 Windows 辅助进程继承由 [userEnvironment](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/blob/v0.4.0/bridge/src/secrets.js) 筛选的登录及 shell 环境，包括 PATH、主目录和配置目录、Windows 系统目录、区域设置、临时目录、XDG 路径、所选 VTB 运行目录和权限限制。凭据文件选择器、无关 API 密钥、远程连接选项和录像设置不会传入。可信操作员可在 Broker 启动时用 `VTB_INHERIT_ENV` 补充以逗号分隔的非敏感变量名，不能借此添加 VTB 或 Codex 设置。只有目标程序会收到引用解析出的值。
 
 通过引用启动的会话，整个生命周期内只有接收主体和本地 control 角色可以访问屏幕。接收者即便通过降低权限的连接访问，仍保留该主体身份。屏幕录像一直关闭。程序可能打印自己的环境，获准读取的客户端，包括使用接收者身份的客户端，都可能看见。只运行可信程序。同一用户或特权进程可从桥接器外检查子进程状态。上述控制无法阻止其他程序、系统检查或其他录像工具造成披露。
 

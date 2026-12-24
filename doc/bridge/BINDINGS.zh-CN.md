@@ -19,7 +19,7 @@ vt-bridge grant --managed --name local-reader --role agent --allow read --sessio
 
 返回值含 `bindingFile` 绝对路径和当前 `principalId`。各客户端要分别登记。即使显示名相同，重复执行也会建立一份独立授权。托管授权必须显式指定 `--allow`。按需重复 `--allow`、`--session` 和 `--view`。省略范围时默认为空。只有确实要开放所有会话或视图时才使用 `--all-sessions` 或 `--all-views`。新会话沿用旧名称不会继承旧 UUID 的权限。
 
-在 0.3.1 RC.1 中，为具备 `lease` 或 `create` 权限的共享 Agent 加上 [`--require-conversation`](ACCESS.zh-CN.md#多个对话共用一份授权)，可要求每个对话提交自己的 UUID。托管重签保留该要求。
+在 0.4.0 中，为具备 `lease` 或 `create` 权限的共享 Agent 加上 [`--require-conversation`](ACCESS.zh-CN.md#多个对话共用一份授权)，可要求每个对话提交自己的 UUID。托管重签保留该要求。
 
 ## 使用绑定
 

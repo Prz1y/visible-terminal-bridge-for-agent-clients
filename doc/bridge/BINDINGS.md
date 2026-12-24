@@ -34,7 +34,7 @@ grants require an explicit `--allow`. Repeat `--allow`, `--session` and
 Use `--all-sessions` or `--all-views` only for intentionally unrestricted
 scope. A UUID remains an exact UUID even if a new session reuses its name.
 
-In 0.3.1 RC.1, add [`--require-conversation`](ACCESS.md#shared-agent-grants)
+In 0.4.0, add [`--require-conversation`](ACCESS.md#shared-agent-grants)
 to a shared agent grant with `lease` or `create` to require a UUID per chat.
 Managed reissue preserves the requirement.
 

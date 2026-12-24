@@ -97,7 +97,7 @@ try {
 
 租约默认有效期为 5 分钟，可设置为 1,000 至 3,600,000 毫秒。已有租约期间拒绝重复申请，返回 `AGENT_CONTROL`。多个对话共用客户端时，使用[独立对话 UUID](bridge/INPUT.zh-CN.md#多个对话共用一个客户端)。续期需要租约和当前控制代次。客户端应设置有限的截止时间，并在观察超时之外留出传输时间。
 
-使用配套的 VTB 0.3.1 RC.1 组件时，为[共用凭据的 Agent 授权](bridge/ACCESS.zh-CN.md#多个对话共用一份授权)时可加 `--require-conversation`，默认关闭。客户端检查 `access.requireConversation`，从创建会话开始持续传入同一个对话 UUID。漏传时 Broker 返回 `CONVERSATION_REQUIRED`。多对话共用凭据时，客户端仍需正确区分各对话的 UUID。强隔离需要独立授权，并限制每个对话可读取的凭据。
+使用配套的 VTB 0.4.0 组件时，为[共用凭据的 Agent 授权](bridge/ACCESS.zh-CN.md#多个对话共用一份授权)时可加 `--require-conversation`，默认关闭。客户端检查 `access.requireConversation`，从创建会话开始持续传入同一个对话 UUID。漏传时 Broker 返回 `CONVERSATION_REQUIRED`。多对话共用凭据时，客户端仍需正确区分各对话的 UUID。强隔离需要独立授权，并限制每个对话可读取的凭据。
 
 ## 标识符和异常恢复
 

@@ -51,7 +51,7 @@ separate from the one-use reference and creation operation ID. `envRefs`
 cannot be combined with [output capture](OUTPUT.md).
 
 The child and Windows helper inherit the login and shell environment selected
-by [userEnvironment](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/blob/dev/bridge/src/secrets.js). This includes PATH, home and profile
+by [userEnvironment](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/blob/v0.4.0/bridge/src/secrets.js). This includes PATH, home and profile
 locations, Windows system directories, locale, temporary directories, XDG
 paths, the selected VTB runtime directory and permission constraints.
 Credential-file selectors, unrelated API keys, remote connection options

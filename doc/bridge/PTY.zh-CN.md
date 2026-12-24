@@ -32,6 +32,6 @@ Windows Broker 将每条辅助进程确认与相应操作关联。控制通道�
 | --- | --- | --- | --- |
 | Windows | ConPTY DLL、Windows PowerShell 和 CMD。桌面测试需要 Windows Terminal | `npm run test:pty`、`npm run test:access`、`npm run test:windows` | Windows CI 覆盖 ConPTY。桌面套件在 Windows 11 单独运行。 |
 | Linux | /bin/sh、devpts、Unix 套接字、可用的原生 node-pty 构建 | `npm run test:pty`、`npm run test:access`、`npm test` | Ubuntu CI 使用 Node 20、24、26 |
-| macOS | /bin/sh、Unix 套接字、带可执行或可修复辅助程序的 node-pty | `npm run test:protocol`、`npm run test:pty`、`npm run test:access`、`npm test` | 0.3.0 发布准备代码的 [Intel 和 ARM64 CI](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/actions/runs/51280882068)及单独的 [ARM64 / Node 20 运行记录](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/actions/runs/51287313190)。 |
+| macOS | /bin/sh、Unix 套接字、带可执行或可修复辅助程序的 node-pty | `npm run test:protocol`、`npm run test:pty`、`npm run test:access`、`npm test` | [0.4.0 测试记录](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/actions/runs/51499966886)，Node 20 使用 Intel，Node 24 和 26 使用 ARM64。 |
 
 检查 shell 的 cwd 和环境、子进程报告的尺寸和 PID、备用屏幕、方向键和 Ctrl+C、连续输出、有序尾部、非零退出、独立关闭、启动失败和快速退出。Windows 还检查辅助进程清理和进程句柄数。访问测试覆盖各操作系统的 IPC 权限。按实际主机分别记录系统、Node 和 node-pty 版本。

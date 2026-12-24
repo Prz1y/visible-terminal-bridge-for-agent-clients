@@ -34,7 +34,7 @@ node src/cli.js revoke $writer.principalId
 
 ## 多个对话共用一份授权
 
-VTB 0.3.1 RC.1 提供可选的 `--require-conversation`。共享客户端要使用同时支持 `grant.requireConversation` 和 `create.conversationId` 的匹配版本。对有 `lease` 或 `create` 权限的 agent 授权，操作员可要求[每个对话提供独立 UUID](INPUT.zh-CN.md#多个对话共用一个客户端)。下例只允许读取一个已有会话、申请租约和输入。
+VTB 0.4.0 提供可选的 `--require-conversation`。共享客户端要使用同时支持 `grant.requireConversation` 和 `create.conversationId` 的匹配版本。对有 `lease` 或 `create` 权限的 agent 授权，操作员可要求[每个对话提供独立 UUID](INPUT.zh-CN.md#多个对话共用一个客户端)。下例只允许读取一个已有会话、申请租约和输入。
 
 ```powershell
 $writer = node src/cli.js grant --name shared --role agent --require-conversation --session $session.id --allow read --allow lease --allow input | ConvertFrom-Json

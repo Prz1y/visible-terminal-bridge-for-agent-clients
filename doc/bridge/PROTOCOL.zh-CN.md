@@ -2,7 +2,7 @@
 
 [English](PROTOCOL.md) · **简体中文** · [桥接器指南](README.zh-CN.md)
 
-VTB 0.3.1 RC.1 在 VTB 0.3.0 的协议 2 上扩展功能。以当前构建的协议定义为准。`src/protocol.js` 定义方法、结果、错误和事件。可以在源码的 `bridge/` 目录或已安装的包根目录执行 `node src/schema.js`。源码还支持 `npm run --silent schema`。安装包包含 `protocol.schema.json`（draft 2020-12）。使用 `$defs["request.<method>"]`、`$defs["success.<method>"]`、`$defs.error` 和 `$defs.event`。按响应 ID 关联的原请求方法选择成功结果定义。运行时还检查状态、授权、平台、字节限制和字段之间的关系。
+VTB 0.4.0 在 VTB 0.3.0 的协议 2 上扩展功能。以当前构建的协议定义为准。`src/protocol.js` 定义方法、结果、错误和事件。可以在源码的 `bridge/` 目录或已安装的包根目录执行 `node src/schema.js`。源码还支持 `npm run --silent schema`。安装包包含 `protocol.schema.json`（draft 2020-12）。使用 `$defs["request.<method>"]`、`$defs["success.<method>"]`、`$defs.error` 和 `$defs.event`。按响应 ID 关联的原请求方法选择成功结果定义。运行时还检查状态、授权、平台、字节限制和字段之间的关系。
 
 ## 传输规则
 

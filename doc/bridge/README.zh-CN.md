@@ -1,10 +1,10 @@
 # VTB 终端操作指南
 
-[English](README.md) · **简体中文** · [项目首页](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/blob/dev/doc/README.zh-CN.md) · [Codex 接入](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/blob/dev/doc/codex/README.zh-CN.md) · [Antigravity 接入](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/blob/dev/doc/antigravity/README.zh-CN.md) · [接入其他 Agent](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/blob/dev/doc/AGENT-INTEGRATION.zh-CN.md) · [工作原理](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/blob/dev/doc/HOW-IT-WORKS.zh-CN.md)
+[English](README.md) · **简体中文** · [项目首页](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/blob/v0.4.0/doc/README.zh-CN.md) · [Codex 接入](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/blob/v0.4.0/doc/codex/README.zh-CN.md) · [Antigravity 接入](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/blob/v0.4.0/doc/antigravity/README.zh-CN.md) · [接入其他 Agent](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/blob/v0.4.0/doc/AGENT-INTEGRATION.zh-CN.md) · [工作原理](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/blob/v0.4.0/doc/HOW-IT-WORKS.zh-CN.md)
 
 先分清三个概念。**会话**里跑着 Shell 或 SSH，**视图**是你看见的窗口，**租约**决定当前哪个 Agent 能输入。Broker 负责管理它们。运行命令用会话 ID，切换或关闭某个窗口用视图 ID。
 
-使用 `dev` 分支的 VTB 0.3.1 RC.1 时，先通过 `info` 查看[已协商的能力](PROTOCOL.zh-CN.md#协议-2-特性发现)，让 Broker、查看器和适配器保持同版本。下方的稳定版下载指向 0.3.0。测试当前源码时请单独选用运行目录。
+本文使用 VTB 0.4.0。Broker、查看器和适配器应使用匹配版本。先通过 `info` 查看[已协商的能力](PROTOCOL.zh-CN.md#协议-2-特性发现)，试用时请单独选用运行目录。
 
 - 每次取得租约后都要读屏，检查上一位操作人是否留下半条命令。Agent 不能关闭人类正在控制的窗口。
 - 每次创建会话或发送输入前分别保存新的操作 UUID。收不到回执时，先核对[对应的去重规则](INPUT.zh-CN.md)和实际结果。
@@ -13,13 +13,13 @@
 
 ## 启动与安装
 
-第一次使用，先跑一遍[首页的 Windows 演示](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/blob/dev/doc/README.zh-CN.md#在-windows-11-上试一次)。下文沿用最初的 PowerShell 窗口和其中的 `$cli`、`$session`、`$view`。
+第一次使用，先跑一遍[首页的 Windows 演示](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/blob/v0.4.0/doc/README.zh-CN.md#在-windows-11-上试一次)。下文沿用最初的 PowerShell 窗口和其中的 `$cli`、`$session`、`$view`。
 
-如果你下载的是 [npm 安装包](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/releases/tag/v0.3.0)，请在下载目录打开新的 PowerShell。准备好 Node.js 20 或更新版本，用以下命令安装到当前用户的新目录。
+如果你下载的是 [npm 安装包](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/releases/tag/v0.4.0)，请在下载目录打开新的 PowerShell。准备好 Node.js 20 或更新版本，用以下命令安装到当前用户的新目录。
 
 ```powershell
-$prefix = Join-Path $env:LOCALAPPDATA 'VTB\install\0.3.0'
-npm.cmd install --prefix $prefix --no-audit --no-fund .\visible-terminal-bridge-0.3.0.tgz
+$prefix = Join-Path $env:LOCALAPPDATA 'VTB\install\0.4.0'
+npm.cmd install --prefix $prefix --no-audit --no-fund .\visible-terminal-bridge-0.4.0.tgz
 $cli = Join-Path $prefix 'node_modules\visible-terminal-bridge\src\cli.js'
 node $cli info
 ```
@@ -55,7 +55,7 @@ node $cli close-view $tab.viewId
 
 **先按 `Ctrl+]`，松开后再按底栏列出的一个键。** `c Copy` 会冻结画面，方便选中文字。按 `t Take over` 接管，接管后按 `Ctrl+]` 再按 `g Hand off` 交还。窗口标题里保留了会话和视图的 ID。
 
-使用 `dev` 版查看器且具备 `history` 权限时，向上滚动鼠标就能[回看历史](VIEWER.zh-CN.md#滚轮回看)，不会抢走控制权。向下滚到底或按 **Esc** 返回实时画面。按 **Ctrl+]** 再按 **c** 可在当前位置选中文字，或用 **PgUp/PgDn** 翻页。0.3.0 里的滚轮可能触发接管，建议使用这组备用快捷键。
+使用 0.4.0 版查看器且具备 `history` 权限时，向上滚动鼠标就能[回看历史](VIEWER.zh-CN.md#滚轮回看)，不会抢走控制权。向下滚到底或按 **Esc** 返回实时画面。按 **Ctrl+]** 再按 **c** 可在当前位置选中文字，或用 **PgUp/PgDn** 翻页。0.3.0 里的滚轮可能触发接管，建议使用这组备用快捷键。
 
 | 按键 | 作用 |
 | --- | --- |
@@ -164,4 +164,4 @@ node $cli output $logs.id --save $path --follow
 
 从源码目录 `bridge/` 运行 `npm test` 可以检查 CLI 和 MCP。运行 `npm run test:windows` 会实际打开窗口和标签页，请在桌面空闲时执行。
 
-[安装与升级](RELEASE.zh-CN.md) · [托管授权](BINDINGS.zh-CN.md) · [Windows 恢复](RECOVERY.zh-CN.md) · [协议](PROTOCOL.zh-CN.md) · [PTY](PTY.zh-CN.md) · [屏幕状态](SCREEN.zh-CN.md) · [SSH 转发](REMOTE.zh-CN.md) · [许可证](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/blob/dev/LICENSE)
+[安装与升级](RELEASE.zh-CN.md) · [托管授权](BINDINGS.zh-CN.md) · [Windows 恢复](RECOVERY.zh-CN.md) · [协议](PROTOCOL.zh-CN.md) · [PTY](PTY.zh-CN.md) · [屏幕状态](SCREEN.zh-CN.md) · [SSH 转发](REMOTE.zh-CN.md) · [许可证](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/blob/v0.4.0/LICENSE)

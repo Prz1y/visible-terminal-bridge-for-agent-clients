@@ -8,7 +8,7 @@ The [Codex skill](../../codex/SKILL.md) tells Codex how to join a terminal you c
 
 Complete the [Windows demo](../../README.md#try-it-on-windows-11) through the handoff, leaving the demo running. Use the original operator PowerShell at the repository root for all commands below. It holds `$cli`, `$session` and `$info`.
 
-For 0.3.1 RC.1 use the `dev` checkout. For stable 0.3.0 use its [source ZIP](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/releases/tag/v0.3.0) for the skill files. The npm package contains the bridge runtime. The examples below use Node.js 24 or 26 with `--env-file` support.
+Get the skill files from the [VTB 0.4.0 source ZIP](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/releases/tag/v0.4.0). The npm package contains the bridge runtime. The examples below use Node.js 24 or 26 with `--env-file` support.
 
 ## 2. Install the skill
 
@@ -30,7 +30,7 @@ Both checks should return `True`. If you already have the skill, compare it with
 
 Run this as the operator. It allows Codex to read the demo, acquire a lease and type. It cannot create or close sessions with this grant. To let Codex open and focus Windows Terminal views, add `--allow open --allow focus` to the `grant` command.
 
-If several Codex chats share this grant, give each chat its own [conversation UUID](../bridge/INPUT.md#sharing-a-client-across-conversations). Pass `--conversation-id UUID` on `new` when supported, `acquire`, `read`, `wait`, `line`, `text`, `key`, `renew`, `operation-status`, `release` and agent `close`. Keep the UUID out of the shared env file. On matching 0.3.1 RC.1 builds you can add [`--require-conversation`](../bridge/ACCESS.md#shared-agent-grants) to the grant **before running the block**. Check `access.requireConversation`. Missing IDs then return `CONVERSATION_REQUIRED`. Use separate grants for independent access and revocation.
+If several Codex chats share this grant, give each chat its own [conversation UUID](../bridge/INPUT.md#sharing-a-client-across-conversations). Pass `--conversation-id UUID` on `new` when supported, `acquire`, `read`, `wait`, `line`, `text`, `key`, `renew`, `operation-status`, `release` and agent `close`. Keep the UUID out of the shared env file. On matching 0.4.0 builds you can add [`--require-conversation`](../bridge/ACCESS.md#shared-agent-grants) to the grant **before running the block**. Check `access.requireConversation`. Missing IDs then return `CONVERSATION_REQUIRED`. Use separate grants for independent access and revocation.
 
 ```powershell
 $clientName = 'codex'

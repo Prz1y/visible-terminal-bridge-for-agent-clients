@@ -1,12 +1,12 @@
 # VTB 文档中心
 
-[English](INDEX.md) · **简体中文** · [项目首页](README.zh-CN.md) · [下载 0.3.0](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/releases/tag/v0.3.0)
+[English](INDEX.md) · **简体中文** · [项目首页](README.zh-CN.md) · [下载 0.4.0](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/releases/tag/v0.4.0)
 
 第一次使用，可以先跑一遍[首页的 Windows 演示](README.zh-CN.md#在-windows-11-上试一次)。只用本地 PowerShell 就能体验一次接管和交还，无需连接服务器。
 
 ## 版本与升级
 
-本文档对应 `dev` 分支的 **VTB 0.3.1 RC.1**（`0.3.1-rc.1`）。[从源码构建候选版](bridge/RELEASE.zh-CN.md#以普通用户构建并安装)时请使用独立运行目录。可下载的稳定版为 **0.3.0**。两者都使用协议 2，写入前请[检查当前 Broker 公布的特性](bridge/PROTOCOL.zh-CN.md#协议-2-特性发现)。
+本文档对应 **VTB 0.4.0** 和协议 2。可使用上面的安装包，也可[从源码构建](bridge/RELEASE.zh-CN.md#以普通用户构建并安装)。试用时请使用独立运行目录，启用写入前先[检查当前 Broker 公布的特性](bridge/PROTOCOL.zh-CN.md#协议-2-特性发现)。
 
 多个对话共用一份 Agent 授权时，参见[对话 UUID](bridge/INPUT.zh-CN.md#多个对话共用一个客户端)、[可选的强制检查](bridge/ACCESS.zh-CN.md#多个对话共用一份授权)和[创建重试](bridge/INPUT.zh-CN.md#每次创建只启动一个终端)。
 

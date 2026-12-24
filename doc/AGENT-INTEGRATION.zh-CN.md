@@ -4,7 +4,7 @@
 
 **先看 Agent 软件能调用什么工具。** 模型本身不需要专门训练。宿主软件负责启动程序、检查权限、调用工具，再把结果交给模型。共享 Shell 由已经运行的 Broker 维持。
 
-本文适用于 **`dev` 分支的 VTB 0.3.1 RC.1，协议 2**。已有专用指南的客户端可以直接查看 [Codex](codex/README.zh-CN.md) 或 [Antigravity](antigravity/README.zh-CN.md)。
+本文适用于 **VTB 0.4.0，协议 2**。已有专用指南的客户端可以直接查看 [Codex](codex/README.zh-CN.md) 或 [Antigravity](antigravity/README.zh-CN.md)。
 
 ## 选一条接入路径
 
@@ -59,7 +59,7 @@ $target | Select-Object id, name, pid, status
 
 宿主为每个对话保存独立 UUID，重连后继续使用。创建、申请租约、读屏、等待、输入、续租、查询输入操作、释放和 Agent 关闭会话时，CLI 传 `--conversation-id UUID`，MCP 传 `conversationId`。共享服务不能用一个默认值代表所有对话。独立控制数据访问和撤销需要分别授权。
 
-使用配套 RC.1 组件时，可在签发前把 `'--require-conversation'` 加入上面只对 agent 生效的 `$options` 数组。用 `info` 检查 `access.requireConversation`。此选项默认关闭，启用后缺少 UUID 会返回 `CONVERSATION_REQUIRED`。稳定版 0.3.0 支持按对话绑定租约，尚无这个授权开关和创建字段。先查看[协商出的特性](bridge/PROTOCOL.zh-CN.md#协议-2-特性发现)。
+使用配套 0.4.0 组件时，可在签发前把 `'--require-conversation'` 加入上面只对 agent 生效的 `$options` 数组。用 `info` 检查 `access.requireConversation`。此选项默认关闭，启用后缺少 UUID 会返回 `CONVERSATION_REQUIRED`。旧版 0.3.0 支持按对话绑定租约，尚无这个授权开关和创建字段。先查看[协商出的特性](bridge/PROTOCOL.zh-CN.md#协议-2-特性发现)。
 
 **每次**创建和输入前都要另存一个新的 `operationId`。输入回执丢失时，在原对话查询回执。创建回复丢失时，检查会话清单，再按[创建重试规则](bridge/INPUT.zh-CN.md#每次创建只启动一个终端)处理。不要自动重复命令。
 

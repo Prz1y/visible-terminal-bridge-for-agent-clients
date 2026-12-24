@@ -64,7 +64,7 @@ $held.lease | vt-bridge release $id --lease-stdin --conversation-id $chat
 
 变更参数会返回 `OPERATION_CONFLICT`，包括变更或删除之前提供的对话 ID。同一主体的另一对话无法使用相同操作 ID 再启动一个 PTY。创建权限和会话可见范围照常生效，凭据更换后也一样。客户端正常断开不会撤销已经提交的启动请求。
 
-以下示例用于在 RC.1 上启动获准的 Windows 会话。沿用上文的对话 UUID `$chat`，另外保存创建操作 ID。Agent 需有 `create` 权限。未收到创建回复时先检查 `list`，不要为同一次操作重新生成 UUID。
+以下示例用于在 0.4.0 上启动获准的 Windows 会话。沿用上文的对话 UUID `$chat`，另外保存创建操作 ID。Agent 需有 `create` 权限。未收到创建回复时先检查 `list`，不要为同一次操作重新生成 UUID。
 
 ```powershell
 $createOp = [guid]::NewGuid().ToString()

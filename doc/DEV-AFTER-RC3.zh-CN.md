@@ -2,7 +2,7 @@
 
 [English](DEV-AFTER-RC3.md) · [文档中心](INDEX.zh-CN.md)
 
-本页记录 **0.3.0 RC.3 到 0.3.0 正式版**的升级变化。`dev` 分支后续的 0.3.1 RC.1 见[当前文档](INDEX.zh-CN.md)和[协议特性表](bridge/PROTOCOL.zh-CN.md#协议-2-特性发现)。
+本页记录 **0.3.0 RC.3 到 0.3.0 正式版**的升级变化。VTB 0.4.0 的说明见[当前文档](INDEX.zh-CN.md)和[协议特性表](bridge/PROTOCOL.zh-CN.md#协议-2-特性发现)。
 
 VTB 0.3.0 继续使用协议 2。请等当前工作结束，再把 Broker、终端视图和 Agent 客户端一起[升级到同一版本](bridge/RELEASE.zh-CN.md)。
 

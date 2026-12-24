@@ -8,9 +8,9 @@ Antigravity starts a local MCP adapter over standard input and output. The adapt
 
 Follow the [Windows demo](../../README.md#try-it-on-windows-11) through the handoff. Leave the window open. In the original operator PowerShell at the repository root, use the existing `$cli`, `$session` and `$info`.
 
-Use the `dev` source and matching client for 0.3.1 RC.1. The [0.3.0 download](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/releases/tag/v0.3.0) is the stable build. When sharing a writer across chats, pass each chat's own [`conversationId`](../bridge/INPUT.md#sharing-a-client-across-conversations) on create, acquire, snapshot, wait, input, renewal, operation lookup, release and close. Keep it stable across calls and reconnects. A process-wide value cannot distinguish chats.
+Use the matching [VTB 0.4.0 runtime and skill](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/releases/tag/v0.4.0). When sharing a writer across chats, pass each chat's own [`conversationId`](../bridge/INPUT.md#sharing-a-client-across-conversations) on create, acquire, snapshot, wait, input, renewal, operation lookup, release and close. Keep it stable across calls and reconnects. A process-wide value cannot distinguish chats.
 
-On 0.3.1 RC.1 you can add [`--require-conversation`](../bridge/ACCESS.md#shared-agent-grants) to the **agent** grant below before running it. This is optional. Check `access.requireConversation` in `terminal_info`. A missing UUID then returns `CONVERSATION_REQUIRED`. Grant separate credentials for independent access and revocation.
+On 0.4.0 you can add [`--require-conversation`](../bridge/ACCESS.md#shared-agent-grants) to the **agent** grant below before running it. This is optional. Check `access.requireConversation` in `terminal_info`. A missing UUID then returns `CONVERSATION_REQUIRED`. Grant separate credentials for independent access and revocation.
 
 ```powershell
 $clientName = 'antigravity'
@@ -75,7 +75,7 @@ The bottom row shows `AGENT antigravity` while the lease is held. Type to take o
 
 ## Troubleshooting
 
-- **No server or outdated tools** — Check JSON syntax, absolute paths and the loaded server version. Verify `terminal_output` is listed. For the RC.1 writer, check that `terminal_create` accepts `conversationId` and `operationId`.
+- **No server or outdated tools** — Check JSON syntax, absolute paths and the loaded server version. Verify `terminal_output` is listed. For the 0.4.0 writer, check that `terminal_create` accepts `conversationId` and `operationId`.
 - **Empty session list** — Check the instance and grant scope. A listed session can have a viewer that the agent lacks permission to inspect.
 - **Need to open windows or manage sessions** — Issue a new grant with the approved permissions. Creating, opening a view and closing a session are separate operations. [Grant rules](../bridge/ACCESS.md#grant-rules)
 - **Broker restarted** — Old grants and pins expire. Select a current session, generate a new entry and reload. If the host reclaims background processes, start the broker in a persistent operator terminal with `node $cli start --foreground`.

@@ -11,7 +11,7 @@ A CLI invocation or a single MCP call may use a fresh IPC connection.
 
 Use a stable, unique [conversation UUID](INPUT.md#sharing-a-client-across-conversations)
 for each chat sharing an application. Check `access.requireConversation`
-for the [shared agent policy](ACCESS.md#shared-agent-grants). In 0.3.1 RC.1
+for the [shared agent policy](ACCESS.md#shared-agent-grants). In 0.4.0
 an operator may opt in with `--require-conversation`. Missing IDs on the
 covered agent calls return `CONVERSATION_REQUIRED`. Include the ID
 on creation when `create.conversationId` is available and across all lease, handoff read,

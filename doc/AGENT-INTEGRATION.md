@@ -4,7 +4,7 @@
 
 **Start with what the host application can run.** The model needs no VTB-specific training. The host starts a program or calls a tool, checks permissions, and returns the result to the model. The existing broker keeps the shell alive.
 
-This guide targets **VTB 0.3.1 RC.1 on `dev`, protocol 2**. For existing integrations see [Codex](codex/README.md) or [Antigravity](antigravity/README.md).
+This guide targets **VTB 0.4.0, protocol 2**. For existing integrations see [Codex](codex/README.md) or [Antigravity](antigravity/README.md).
 
 ## Choose a route
 
@@ -59,7 +59,7 @@ This grants access only to the selected session. A writer also gets `lease` and 
 
 Keep one UUID per chat in the host, including across reconnects. Pass `--conversation-id UUID` to the CLI or `conversationId` to MCP on create, acquire, snapshot, wait, input, renew, operation status, release and agent close. A shared server cannot use one default for every chat. Use separate grants for independent data access and revocation.
 
-With matching RC.1 components, you can add `'--require-conversation'` to the agent-only `$options` array above before issuing a grant. Check `access.requireConversation` in `info`. The option is off by default. When enabled, a missing UUID returns `CONVERSATION_REQUIRED`. Stable 0.3.0 supports conversation-bound leases but lacks this grant option and creation field. Check the [negotiated features](bridge/PROTOCOL.md#protocol-2-feature-discovery).
+With matching 0.4.0 components, you can add `'--require-conversation'` to the agent-only `$options` array above before issuing a grant. Check `access.requireConversation` in `info`. The option is off by default. When enabled, a missing UUID returns `CONVERSATION_REQUIRED`. The previous 0.3.0 release supports conversation-bound leases but lacks this grant option and creation field. Check the [negotiated features](bridge/PROTOCOL.md#protocol-2-feature-discovery).
 
 Save a fresh `operationId` for **each** creation and input. If an input reply is lost, look up its receipt in the original chat. For a missing creation reply, inspect the session list and follow the [creation retry rules](bridge/INPUT.md#once-per-terminal-creation). Never replay commands automatically.
 

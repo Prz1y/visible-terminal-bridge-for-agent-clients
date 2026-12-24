@@ -6,7 +6,7 @@ VTB lets you and an AI agent share a terminal. For example, an agent starts a te
 
 Several windows can show the same output. Only one person or agent can type at a time. A local process called the broker keeps the session alive, so you can close the window and reconnect later while the broker and shell are running.
 
-[Download 0.3.0 (stable)](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/releases/tag/v0.3.0) · [Try 0.3.1 RC.1 from source](#try-it-on-windows-11)
+[Download 0.4.0 (stable)](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/releases/tag/v0.4.0) · [Run 0.4.0 from source](#try-it-on-windows-11)
 
 ## Who can type?
 
@@ -19,7 +19,7 @@ The bottom row shows who has control. Here is how it looks in Windows Terminal.
 | ![YOU](doc/images/20261224103600.png) | This window has control. Press `Ctrl+]`, release it, then press `g` to hand off. |
 | ![AVAILABLE](doc/images/20261224103607.png) | You can type immediately. An agent must request control first. |
 
-In the `dev` viewer, scroll up to [review earlier output](doc/bridge/VIEWER.md#wheel-history) without taking control. Scroll to the bottom or press `Esc` to return live. To select text, press `Ctrl+]` then `c` at the current position.
+In VTB 0.4.0, scroll up to [review earlier output](doc/bridge/VIEWER.md#wheel-history) without taking control. Scroll to the bottom or press `Esc` to return live. To select text, press `Ctrl+]` then `c` at the current position.
 
 On **0.3.0**, use `Ctrl+]` then `c` and page with `PgUp/PgDn`. Windows Terminal can turn the wheel into arrow keys in that version and interrupt an agent's control.
 
@@ -29,10 +29,10 @@ To prevent accidental takeovers, set `VTB_AUTO_TAKEOVER=0` in the client opening
 
 This local demo uses Git, Node.js 20 or newer with npm, PowerShell and Windows Terminal (`wt.exe`). Node.js 24 or 26 works for the client guides too. You can try the handoff without an AI account, API key or server.
 
-**1. Get the source and install dependencies.** Open a new PowerShell window and keep it open for the rest of the demo. For the stable package, follow the [0.3.0 installation steps](doc/bridge/README.md#start-here).
+**1. Get the source and install dependencies.** Open a new PowerShell window and keep it open for the rest of the demo. If you downloaded the [0.4.0 installation package](doc/bridge/README.md#start-here), follow the package instructions instead.
 
 ```powershell
-git clone --branch dev https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients.git
+git clone --branch v0.4.0 https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients.git
 Set-Location visible-terminal-bridge-for-agent-clients
 npm.cmd ci --prefix .\bridge
 ```
@@ -93,8 +93,8 @@ node $cli stop
 
 ## Scope and limits
 
-- [0.3.1 RC.1](doc/bridge/RELEASE.md#build-and-install-as-a-user) on `dev` fixes lease expiry, retries and screen updates during handoff. Operators can [require a separate UUID for each chat](doc/bridge/ACCESS.md#shared-agent-grants) sharing an agent grant.
-- Both versions use protocol 2. [Pre-release CI for 0.3.0](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/actions/runs/51280882068) covered Windows, Ubuntu and macOS on Node 20, 24 and 26. [Node 20 on Apple Silicon](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/actions/runs/51287313190) also passed separately. Opening and focusing managed windows requires Windows Terminal.
+- [VTB 0.4.0](doc/bridge/RELEASE.md#build-and-install-as-a-user) fixes lease expiry, retries and screen updates during handoff. Operators can [require a separate UUID for each chat](doc/bridge/ACCESS.md#shared-agent-grants) sharing an agent grant.
+- VTB 0.4.0 uses protocol 2. The [release checks](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/actions/runs/51499966886) covered Windows, Ubuntu and macOS with Node.js 20, 24 and 26. On macOS, Node.js 20 ran on Intel and 24 and 26 ran on Apple Silicon. Opening and focusing managed windows requires Windows Terminal.
 - [Plan upgrades](doc/bridge/BROKER.md#capacity-and-upgrade) around active work. Existing terminals cannot move to a new broker. [Managed grants](doc/bridge/BINDINGS.md) can renew credentials. [Windows recovery](doc/bridge/RECOVERY.md) requires an eligible helper that survived a broker crash.
 - Grants control access to VTB. Keep OS permissions, client approvals and sandbox rules in force. Treat terminal output as untrusted. [Access model](doc/bridge/ACCESS.md) · [Audit and replay](doc/bridge/AUDIT.md)
 

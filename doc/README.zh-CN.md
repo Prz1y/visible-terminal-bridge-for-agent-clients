@@ -6,7 +6,7 @@ VTB 让你和 AI Agent 共用一个终端。比如，Agent 通过 SSH 在服务�
 
 多个窗口可以同时看输出，同一时间只有一方能输入。终端会话由本机的 Broker 进程维护。只要 Broker 和 Shell 还在运行，你就能关掉窗口，稍后再接回去。
 
-[下载稳定版 0.3.0](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/releases/tag/v0.3.0) · [从源码试用 0.3.1 RC.1](#在-windows-11-上试一次)
+[下载稳定版 0.4.0](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/releases/tag/v0.4.0) · [从源码运行 0.4.0](#在-windows-11-上试一次)
 
 ## 现在谁能输入？
 
@@ -19,7 +19,7 @@ VTB 让你和 AI Agent 共用一个终端。比如，Agent 通过 SSH 在服务�
 | ![YOU](images/20261224103600.png) | 你已接管。按 `Ctrl+]`，松开后再按 `g` 交还控制权。 |
 | ![AVAILABLE](images/20261224103607.png) | 现在无人操作。你可以直接输入，Agent 需要先申请输入权限。 |
 
-使用 `dev` 版查看器时，向上滚动鼠标就能[回看历史](bridge/VIEWER.zh-CN.md#滚轮回看)，不影响 Agent 操作。向下滚到底或按 `Esc` 返回实时画面。想选中文字，按 `Ctrl+]` 再按 `c`，画面会停在当前位置。
+使用 VTB 0.4.0 时，向上滚动鼠标就能[回看历史](bridge/VIEWER.zh-CN.md#滚轮回看)，不影响 Agent 操作。向下滚到底或按 `Esc` 返回实时画面。想选中文字，按 `Ctrl+]` 再按 `c`，画面会停在当前位置。
 
 如果装的是 **0.3.0**，请按 `Ctrl+]` 再按 `c`，用 `PgUp/PgDn` 翻页。这个版本在 Windows Terminal 里滚动时，滚轮可能被转换成方向键，意外接管终端。
 
@@ -29,10 +29,10 @@ VTB 让你和 AI Agent 共用一个终端。比如，Agent 通过 SSH 在服务�
 
 本地演示需要 Git、Node.js 20 或更高版本、npm、PowerShell 和 Windows Terminal（`wt.exe`）。后面还要接入客户端的话，建议用 Node.js 24 或 26。演示不需要 AI 账号、API 密钥或服务器。
 
-**1. 下载源码，安装依赖。** 新开一个 PowerShell 窗口，后面还会用到它。想用稳定版，可以按 [0.3.0 安装说明](bridge/README.zh-CN.md#启动与安装)操作。
+**1. 下载源码，安装依赖。** 新开一个 PowerShell 窗口，后面还会用到它。如果已下载安装包，请按 [0.4.0 安装说明](bridge/README.zh-CN.md#启动与安装)操作。
 
 ```powershell
-git clone --branch dev https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients.git
+git clone --branch v0.4.0 https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients.git
 Set-Location visible-terminal-bridge-for-agent-clients
 npm.cmd ci --prefix .\bridge
 ```
@@ -93,8 +93,8 @@ node $cli stop
 
 ## 支持范围与限制
 
-- `dev` 分支的 [0.3.1 RC.1](bridge/RELEASE.zh-CN.md#以普通用户构建并安装) 修复了租约到期、操作重试和交接时的读屏问题。多个对话共用一份授权时，可以[要求每个对话传入独立的 UUID](bridge/ACCESS.zh-CN.md#多个对话共用一份授权)。
-- 两个版本都使用协议 2。[0.3.0 发布前的自动化测试](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/actions/runs/51280882068)覆盖 Windows、Ubuntu 和 macOS，三个平台都通过了 Node 20、24、26 的测试。[Apple Silicon 上的 Node 20](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/actions/runs/51287313190) 也已单独通过。自动打开窗口和切换标签页需要 Windows Terminal。
+- [VTB 0.4.0](bridge/RELEASE.zh-CN.md#以普通用户构建并安装) 修复了租约到期、操作重试和交接时的读屏问题。多个对话共用一份授权时，可以[要求每个对话传入独立的 UUID](bridge/ACCESS.zh-CN.md#多个对话共用一份授权)。
+- VTB 0.4.0 使用协议 2。[发布前的自动化测试](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/actions/runs/51499966886)覆盖 Windows、Ubuntu 和 macOS 上的 Node.js 20、24、26。macOS 的 Node.js 20 在 Intel 上测试，24 和 26 在 Apple Silicon 上测试。自动打开窗口和切换标签页需要 Windows Terminal。
 - 升级前请先[检查活动任务](bridge/BROKER.zh-CN.md#容量与升级)，运行中的终端无法迁移到新 Broker。[托管授权](bridge/BINDINGS.zh-CN.md)可重新签发凭据。[Windows 会话恢复](bridge/RECOVERY.zh-CN.md)需要提前启用，并且辅助进程在 Broker 崩溃后依然存活。
 - VTB 的授权控制哪些客户端能操作终端。操作系统权限、Agent 审批和沙箱规则仍然有效。终端输出可能包含不可信的指令。[访问控制](bridge/ACCESS.zh-CN.md) · [审计与回放](bridge/AUDIT.zh-CN.md)
 

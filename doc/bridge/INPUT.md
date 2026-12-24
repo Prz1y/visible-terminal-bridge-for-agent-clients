@@ -166,7 +166,7 @@ different conversation of the same principal. Normal create permissions and sess
 still apply, including after credential replacement. An ordinary client
 disconnect does not undo a submitted launch.
 
-For an authorized Windows launch on RC.1, reuse the chat UUID `$chat` from above and save a separate creation ID. The agent needs `create` permission. To recover a missing reply, check `list` first. Do not rerun the UUID assignment for the same operation.
+For an authorized Windows launch on 0.4.0, reuse the chat UUID `$chat` from above and save a separate creation ID. The agent needs `create` permission. To recover a missing reply, check `list` first. Do not rerun the UUID assignment for the same operation.
 
 ```powershell
 $createOp = [guid]::NewGuid().ToString()

@@ -82,7 +82,7 @@ Each test creates its own runtime. No remote device is needed.
 | --- | --- | --- | --- |
 | Windows | ConPTY DLL, Windows PowerShell and CMD, Windows Terminal for desktop tests | `npm run test:pty`, `npm run test:access`, `npm run test:windows` | Windows CI covers ConPTY. Run the desktop suite separately on Windows 11. |
 | Linux | /bin/sh, devpts, Unix sockets, usable native node-pty build | `npm run test:pty`, `npm run test:access`, `npm test` | Ubuntu CI with Node 20, 24 and 26 |
-| macOS | /bin/sh, Unix sockets, node-pty with an executable or repairable helper | `npm run test:protocol`, `npm run test:pty`, `npm run test:access`, `npm test` | [Intel and ARM64 CI](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/actions/runs/51280882068) plus a separate [ARM64 / Node 20 run](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/actions/runs/51287313190) on the code prepared for 0.3.0. |
+| macOS | /bin/sh, Unix sockets, node-pty with an executable or repairable helper | `npm run test:protocol`, `npm run test:pty`, `npm run test:access`, `npm test` | [Intel on Node 20 and ARM64 on Node 24 and 26](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/actions/runs/51499966886) for 0.4.0. |
 
 Check shell cwd and env, child-reported dimensions and PID, alternate screen,
 arrow and Ctrl+C, continuous output, ordered tail, nonzero exit, isolated

@@ -65,7 +65,7 @@ enforces the same session and view visibility as inventory.
 
 ## Shared agent grants
 
-VTB 0.3.1 RC.1 adds the optional `--require-conversation` flag.
+VTB 0.4.0 adds the optional `--require-conversation` flag.
 For a client serving several chats, use matching builds with
 `grant.requireConversation` and `create.conversationId`. The operator can
 require [per-chat UUIDs](INPUT.md#sharing-a-client-across-conversations)

@@ -4,7 +4,7 @@
 
 Suppose an agent connects to a server over SSH. You take over to answer an interactive prompt, then return control. **The program on the far end is still talking to the same terminal.** VTB changes who may send the next input. It does not create a new SSH login at each handoff.
 
-This guide describes **0.3.1 RC.1 on `dev`, protocol 2**. The [0.3.0 release source](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/tree/v0.3.0) uses the same protocol version. Check [negotiated features](bridge/PROTOCOL.md#protocol-2-feature-discovery) to distinguish the builds.
+This guide describes **0.4.0, protocol 2**. The [0.3.0 release source](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/tree/v0.3.0) uses the same protocol version. Check [negotiated features](bridge/PROTOCOL.md#protocol-2-feature-discovery) to distinguish the builds.
 
 ## What runs where
 
@@ -66,7 +66,7 @@ sequenceDiagram
 4. **Observe.** A `submitted` receipt means the backend accepted the input. The broker parses output through `@xterm/headless`. It can wait for a marker, a change, a quiet interval or a PTY exit. Inspect the actual result. A quiet prompt alone cannot prove the command worked.
 5. **Hand off.** A new owner invalidates the old lease. An already submitted command can keep running. Taking control does not inject Ctrl+C. A literal Ctrl+C is still a real keystroke and can interrupt a program.
 
-In RC.1, lease and receipt deadlines use elapsed time. Changing the system clock cannot extend a lease or shorten the retry window. A read started before the lease, a read by another chat or a read while the previous submission is pending cannot acknowledge handoff. After `SCREEN_REQUIRED` or `SCREEN_CHANGED`, read the screen again and check the prompt. A marker already queued before submission cannot satisfy a fresh text wait.
+In 0.4.0, lease and receipt deadlines use elapsed time. Changing the system clock cannot extend a lease or shorten the retry window. A read started before the lease, a read by another chat or a read while the previous submission is pending cannot acknowledge handoff. After `SCREEN_REQUIRED` or `SCREEN_CHANGED`, read the screen again and check the prompt. A marker already queued before submission cannot satisfy a fresh text wait.
 
 For a lost input reply, use `terminal_operation_status` with the original operation ID. A lost creation reply has a different recovery path. Check the session list and the [creation record](bridge/INPUT.md#once-per-terminal-creation). Reusing the same ID with changed parameters, including a different chat, returns `OPERATION_CONFLICT`. Never resend automatically.
 
@@ -81,9 +81,9 @@ For a lost input reply, use `terminal_operation_status` with the original operat
 | Another human owns input or their window disconnected | An authorized interactive viewer must explicitly take over. Agents cannot take over from that person. |
 | A person presses `Ctrl+] g` | Input becomes available. No Enter is sent. The next agent must acquire and read again. |
 
-An unfinished command remains in the program's input buffer. Clear or finish it yourself before handing off if you do not want the next writer to continue it. Clients sharing a credential share a principal and its data access. Use a separate `conversationId` UUID per chat on creation, lease actions, screen reads, input and receipt queries. With RC.1 the operator can [require it](bridge/ACCESS.md#shared-agent-grants) using `--require-conversation`. That option is off by default. Separate grants allow independent access and revocation.
+An unfinished command remains in the program's input buffer. Clear or finish it yourself before handing off if you do not want the next writer to continue it. Clients sharing a credential share a principal and its data access. Use a separate `conversationId` UUID per chat on creation, lease actions, screen reads, input and receipt queries. With 0.4.0 the operator can [require it](bridge/ACCESS.md#shared-agent-grants) using `--require-conversation`. That option is off by default. Separate grants allow independent access and revocation.
 
-In the `dev` viewer the first upward wheel step requests a [history snapshot](bridge/VIEWER.md#wheel-history). Further steps use the same local copy. The broker keeps sending live frames, so scrolling back to the bottom displays the latest one. The wheel sends no PTY input.
+The first upward wheel step requests a [history snapshot](bridge/VIEWER.md#wheel-history). Further steps use the same local copy. The broker keeps sending live frames, so scrolling back to the bottom displays the latest one. The wheel sends no PTY input.
 
 ![The agent still has control while the viewer looks three lines back](images/20261224104658.png)
 

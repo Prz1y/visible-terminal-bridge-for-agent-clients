@@ -97,7 +97,7 @@ finally
 
 A lease lasts five minutes by default. The allowed range is 1,000 to 3,600,000 ms. Another acquisition during a lease fails with `AGENT_CONTROL`. Use a [per-chat UUID](bridge/INPUT.md#sharing-a-client-across-conversations) for shared clients. Renew with the lease and current generation. Use a finite deadline and allow time for the transport beyond an observation timeout.
 
-With matching VTB 0.3.1 RC.1 components, issue a [shared agent grant](bridge/ACCESS.md#shared-agent-grants) with `--require-conversation` to reject missing chat IDs with `CONVERSATION_REQUIRED`. This option is off by default. Check `access.requireConversation` and pass the same UUID on creation and subsequent calls. A shared credential still depends on the client supplying the correct UUID. Use separate grants for independent access and revocation.
+With matching VTB 0.4.0 components, issue a [shared agent grant](bridge/ACCESS.md#shared-agent-grants) with `--require-conversation` to reject missing chat IDs with `CONVERSATION_REQUIRED`. This option is off by default. Check `access.requireConversation` and pass the same UUID on creation and subsequent calls. A shared credential still depends on the client supplying the correct UUID. Use separate grants for independent access and revocation.
 
 ## IDs and safe recovery
 

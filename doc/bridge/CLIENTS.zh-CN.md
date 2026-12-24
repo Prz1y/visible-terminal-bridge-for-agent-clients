@@ -6,7 +6,7 @@
 
 ## 多个对话共用一个客户端
 
-共享应用中的每个对话都要有独立且稳定的[对话 UUID](INPUT.zh-CN.md#多个对话共用一个客户端)。通过 `access.requireConversation` 检查[共享 Agent 策略](ACCESS.zh-CN.md#多个对话共用一份授权)。在 0.3.1 RC.1，操作员可选用 `--require-conversation`。受此限制的 Agent 调用若缺少 ID，会返回 `CONVERSATION_REQUIRED`。
+共享应用中的每个对话都要有独立且稳定的[对话 UUID](INPUT.zh-CN.md#多个对话共用一个客户端)。通过 `access.requireConversation` 检查[共享 Agent 策略](ACCESS.zh-CN.md#多个对话共用一份授权)。在 0.4.0，操作员可选用 `--require-conversation`。受此限制的 Agent 调用若缺少 ID，会返回 `CONVERSATION_REQUIRED`。
 
 支持 `create.conversationId` 时，创建也要提供该 ID。之后涉及租约、交接读取、写入和回执的操作沿用同一 ID。发送输入前保存最初取得的租约，第二次申请无法取回它。本地操作员可用[托管绑定](BINDINGS.zh-CN.md)在启动时按已批准的策略重签授权。[Windows 恢复](RECOVERY.zh-CN.md)另行启用，适用于符合条件且仍存活的 PTY。两者都不允许自动重放输入。
 

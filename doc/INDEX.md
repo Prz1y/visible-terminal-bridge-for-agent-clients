@@ -1,12 +1,12 @@
 # VTB documentation
 
-**English** · [简体中文](INDEX.zh-CN.md) · [Project home](../README.md) · [0.3.0 downloads](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/releases/tag/v0.3.0)
+**English** · [简体中文](INDEX.zh-CN.md) · [Project home](../README.md) · [0.4.0 downloads](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/releases/tag/v0.4.0)
 
 Start with the [Windows demo](../README.md#try-it-on-windows-11). It creates a local PowerShell session so you can see a handoff before connecting to any server.
 
 ## Versions and upgrades
 
-This documentation follows **VTB 0.3.1 RC.1** (`0.3.1-rc.1`, `dev`). [Build the candidate](bridge/RELEASE.md#build-and-install-as-a-user) in a separate runtime. The downloadable stable release is **0.3.0**. Both use protocol 2. [Check the connected broker's features](bridge/PROTOCOL.md#protocol-2-feature-discovery) before enabling writes.
+These guides cover **VTB 0.4.0** and protocol 2. [Build from source](bridge/RELEASE.md#build-and-install-as-a-user) or download the package above. Use a separate runtime for trials. [Check the connected broker’s features](bridge/PROTOCOL.md#protocol-2-feature-discovery) before enabling writes.
 
 If several chats share an agent grant, see [per-chat UUIDs](bridge/INPUT.md#sharing-a-client-across-conversations), [optional enforcement](bridge/ACCESS.md#shared-agent-grants) and [creation retries](bridge/INPUT.md#once-per-terminal-creation).
 
