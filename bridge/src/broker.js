@@ -61,7 +61,7 @@ function forget(session, principalId) {
   endViews(session, { forget: true });
   retained.delete(session);
   sessions.delete(session.id);
-  if (session.creation) session.creation.expires = Date.now() + creationRetentionMs;
+  if (session.creation) session.creation.expires = performance.now() + creationRetentionMs;
   lifecycle(session, 'forgotten', null, principalId);
   forgetScope(session.id);
   session.dispose();
@@ -109,14 +109,15 @@ async function newSession(context, request) {
   if (key) {
     digest = creationFingerprint(params);
     const old = creations.get(key);
-    if (old && !(old.expires <= Date.now())) {
+    const now = performance.now();
+    if (old && !(old.expires <= now)) {
       requireValue(old.digest === digest, 'OPERATION_CONFLICT', 'This create operation ID was already used with different parameters.');
       requireValue(!old.unknown, 'STATE_UNKNOWN', 'Terminal startup could not be confirmed. Inspect session inventory.');
       return creationResult(context, old.pending ? await old.pending : old.sessionId);
     }
     if (old) creations.delete(key);
     if (creations.size >= creationCapacity) {
-      for (const [id, record] of creations) if (record.expires <= Date.now()) creations.delete(id);
+      for (const [id, record] of creations) if (record.expires <= now) creations.delete(id);
       requireValue(creations.size < creationCapacity, 'OPERATION_LIMIT', 'Create operation capacity reached. Wait for older records to expire.');
     }
   }
@@ -152,7 +153,7 @@ async function newSession(context, request) {
     if (record && !record.sessionId) {
       if (error.code === 'STATE_UNKNOWN') {
         record.unknown = true;
-        record.expires = Date.now() + creationRetentionMs;
+        record.expires = performance.now() + creationRetentionMs;
       } else creations.delete(key);
     }
     throw error;
@@ -207,12 +208,12 @@ function registerSession(session, principalId) {
 }
 
 async function adoptSurvivor() {
-  const { terminal, ended, sourceSession, sourceInstance, claimBy } = survivor;
-  requireValue(!ended() && Date.now() < claimBy, 'RECOVERY_UNAVAILABLE', 'The recovery window ended.');
+  const { terminal, ended, sourceSession, sourceInstance, claimBy, deadline } = survivor;
+  requireValue(!ended() && performance.now() < deadline, 'RECOVERY_UNAVAILABLE', 'The recovery window ended.');
   const session = new TerminalSession({ name: 'recovered-' + sourceSession.slice(0, 8),
     program: 'retained-pty', cols: terminal.cols, rows: terminal.rows });
   await session.adopt(terminal);
-  requireValue(!session.ended && !ended() && Date.now() < claimBy,
+  requireValue(!session.ended && !ended() && performance.now() < deadline,
     'RECOVERY_UNAVAILABLE', 'The recovery window ended.');
   registerSession(session, null);
   // The helper holds only this PTY. An unclaimed console has a bounded
@@ -224,9 +225,9 @@ async function adoptSurvivor() {
       process.exitCode = 1;
     }
     await shutdown();
-  }, Math.max(1, claimBy - Date.now()));
+  }, Math.max(1, Math.ceil(deadline - performance.now())));
   session.on('state', (transition, view) => {
-    if (transition === 'attached' && Date.now() < claimBy && view.context?.access.role === 'control' &&
+    if (transition === 'attached' && performance.now() < deadline && view.context?.access.role === 'control' &&
         session.privateView?.viewId === view.viewId) clearTimeout(expire);
   });
   session.once('end', () => {
@@ -325,10 +326,13 @@ async function dispatch(context, method, params, brokerInstanceId) {
     case 'snapshot':
     case 'wait': {
       const session = sessionFor(params.session);
+      // A wait can outlive its writer. Only a read started and completed
+      // under the same lease can acknowledge a handoff.
+      const reader = allowed(context, 'input') && !session.input.writing ? session.control : null;
       const result = await session.disclose(context, () =>
         method === 'snapshot' ? session.snapshot(params) : session.waitFor(params, context.abort.signal));
       revalidate(session);
-      if (allowed(context, 'input')) session.observed(principalId, (result.snapshot ?? result).control, params.conversationId);
+      if (reader) session.observed(principalId, reader, params.conversationId);
       return result;
     }
     case 'acquire': {

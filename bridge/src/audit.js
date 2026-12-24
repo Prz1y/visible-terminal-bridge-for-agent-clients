@@ -117,7 +117,7 @@ export class Audit {
     };
     let line = JSON.stringify(entry) + '\n';
     let bytes = Buffer.byteLength(line);
-    const now = Date.now();
+    const now = performance.now();
     if (!this.segment || this.segment.reserved + bytes > this.segmentBytes || now >= this.segment.rotateAt) {
       this.bases = new WeakMap();
       if (entry.screen?.incremental) {

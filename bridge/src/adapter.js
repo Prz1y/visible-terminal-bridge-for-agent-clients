@@ -109,6 +109,8 @@ async function request(method, params, { role, autoStart = false, exact = false,
     // Older brokers accepted create.operationId solely to bind secret
     // references. They would silently launch a second PTY on a retry.
     if (method === 'create' && params.operationId) need('create.once');
+    if (method === 'create' && params.conversationId) need('create.conversationId');
+    if (method === 'grant' && params.requireConversation) need('grant.requireConversation');
     if (method === 'close-view' && client.hello.access.role === 'agent') need('close-view.human');
     if (method === 'acquire' || method === 'input') need('input.handoff');
     if (method === 'wait' && params.afterRevision !== undefined || params.observe?.text) need('wait.fresh');

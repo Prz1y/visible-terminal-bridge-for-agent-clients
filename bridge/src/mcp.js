@@ -108,7 +108,7 @@ export async function runMcp(args = []) {
   // Client permissions and per-session human priority still apply.
   if (values['allow-write']) {
     register('terminal_create', {
-      description: 'Create a PTY. Save an operationId UUID for retries. captureOutput retains 16 MiB of nonsecret logs. Use local secret --stdin references in envRefs, never values.',
+      description: 'Create a PTY. Keep the chat conversationId and save an operationId UUID for retries. captureOutput retains 16 MiB of nonsecret logs. Use local secret --stdin references in envRefs, never values.',
       inputSchema: contract.create.params.shape,
     }, params => call('create', { ...params, cwd: params.cwd || (process.env.VTB_SSH_HOST ? undefined : process.cwd()) }, { autoStart: true }));
     register('terminal_attach', {

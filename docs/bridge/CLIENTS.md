@@ -9,7 +9,9 @@ A CLI invocation or a single MCP call may use a fresh IPC connection.
 ## Sharing a client across conversations
 
 Use a stable, unique [conversation UUID](INPUT.md#sharing-a-client-across-conversations)
-for each chat sharing an application. Keep it across all lease, handoff read,
+for each chat sharing an application. Check `access.requireConversation`
+for the [shared agent policy](ACCESS.md#shared-agent-grants). Include the ID
+on creation when `create.conversationId` is available and across all lease, handoff read,
 write and receipt calls. Save the original lease before sending input.
 A second acquire cannot retrieve it. Local operators can select
 [managed bindings](BINDINGS.md) to reissue an approved policy on startup.

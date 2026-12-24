@@ -69,7 +69,7 @@ function finish(code) {
 async function ownerGone() {
   if (orphaned) return;
   orphaned = true;
-  const ownerLostAt = Date.now();
+  const ownerLostAt = performance.now();
   if (!terminal || ended || closing || !recovery) return terminate();
   try {
     terminal.pause();

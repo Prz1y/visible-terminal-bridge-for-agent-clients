@@ -15,7 +15,9 @@ Never retry a rejected call without its conversation or operation ID.
   wait for release, expiry or an explicit human takeover and handoff.
   `renew {session, lease, generation, conversationId?, ttlMs?}` sets a fresh deadline without
   changing the generation. The default duration is 300,000 ms and the supported
-  range is 1,000–3,600,000 ms. `control.expiresAt` is UTC or null.
+  range is 1,000–3,600,000 ms. `control.expiresAt` is a UTC estimate or null.
+  The broker uses elapsed time for lease and receipt deadlines. Adjusting the
+  host clock cannot extend a lease or shorten the retry window.
 * The broker checks expiry at admission and at submission. Release, expiry,
   credential rotation or revocation invalidate the lease. Disconnecting one
   short-lived connection leaves the lease usable with the original token,
@@ -39,20 +41,31 @@ the new generation and conversation. Check for an unfinished command or
 prompt before typing. The broker enforces this after a previous owner,
 including agent release, expiry and revocation. A read by an observer,
 another bound conversation, or while the last writer's submission is still
-pending cannot satisfy this check. On `SCREEN_REQUIRED` read again.
+pending cannot satisfy this check. A wait started before acquisition can
+still return a screen but cannot authorize the next writer. On
+`SCREEN_REQUIRED` read again.
 Pass `expectRevision` to reject a change between that read and submission.
 The bridge never inserts a newline or clears application input on handoff.
 
 ## Sharing a client across conversations
 
 Generate a fresh UUID for each conversation and keep it across calls and
-reconnects. Supply the same `conversationId` on `acquire`, `snapshot`, `wait`,
+reconnects. On builds with `create.conversationId`, include the UUID on
+`create` as well. Supply the same `conversationId` on `acquire`, `snapshot`, `wait`,
 `input`, `renew`, `release`, `operation-status` and agent `close`. Omitting or
 changing a bound ID prevents lease use even with the original token.
 Reads still follow the grant. The broker keeps the ID out of control
 state, replies, events and audit metadata. A caller-supplied ID separates
 cooperating conversations. For independent access or revocation, issue
-[separate principal grants](ACCESS.md).
+[separate principal grants](ACCESS.md). Upper and lower case spellings of
+the same UUID refer to the same conversation.
+
+For a shared adapter use a [strict agent grant](ACCESS.md#shared-agent-grants).
+When `access.requireConversation` is true, omitting the ID on any of these
+agent operations returns `CONVERSATION_REQUIRED` before submission. The
+broker cannot identify two chats that supply the same UUID. The application
+must manage IDs per chat. Never substitute a process-wide default in a shared
+MCP server.
 
 With a shared MCP server, pass the UUID in the arguments of each relevant
 tool. Neither the adapter process nor its `--agent` label identifies a chat.
@@ -70,7 +83,7 @@ $held.lease | vt-bridge renew $id --lease-stdin --generation $held.control.gener
 $held.lease | vt-bridge release $id --lease-stdin --conversation-id $chat
 ```
 
-Clients that omit the ID on acquisition must continue omitting it until
+Under the default policy, clients that omit the ID on acquisition must continue omitting it until
 release. They still get exclusive acquisition, but share the principal's
 unbound receipt and handoff-read scope. To migrate, retain the first lease
 and use `renew` for extensions. Bind the next acquisition to a conversation.
@@ -118,6 +131,10 @@ observation can continue across handoff without gaining further write access.
 Plain `wait` searches the visible screen. With `afterRevision` or an input's
 `observe.text`, a later revision alone is insufficient. A visible occurrence
 must appear or the count must increase. This ignores an old success marker
+already received but still waiting for screen parsing at submission. A
+guarded write also rejects a newly queued screen change with `SCREEN_CHANGED`.
+Read again before deciding whether to submit a new operation.
+The same match rule excludes a marker
 carried forward by a redraw or scroll. An evicted baseline starts the check
 at the current screen. A marker that scrolls away between frames, or is
 replaced with identical text, can be missed. Use a fresh marker for each
@@ -141,7 +158,9 @@ effective parameters joins the pending startup or returns current information
 about its existing PTY. Defaults are applied before comparison, so an omitted
 argument list matches an empty list. Argument order must match. Operation UUID casing and
 JSON object member order are immaterial. A changed request fails with
-`OPERATION_CONFLICT`. Normal create permissions and session visibility
+`OPERATION_CONFLICT`. This includes changing or dropping a supplied
+conversation ID. A single operation ID cannot launch another PTY under a
+different conversation of the same principal. Normal create permissions and session visibility
 still apply, including after credential replacement. An ordinary client
 disconnect does not undo a submitted launch.
 

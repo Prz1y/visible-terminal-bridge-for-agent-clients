@@ -314,13 +314,20 @@ export class TerminalSession extends EventEmitter {
 
   setDeadline(ttlMs = defaultLeaseMs) {
     clearTimeout(this.leaseTimer);
-    this.deadline = Date.now() + ttlMs;
-    this.control.expiresAt = new Date(this.deadline).toISOString();
-    this.leaseTimer = setTimeout(() => this.expire(), ttlMs).unref();
+    // UTC is for display. A clock correction must not extend a writer's lease.
+    this.deadline = performance.now() + ttlMs;
+    this.control.expiresAt = new Date(Date.now() + ttlMs).toISOString();
+    const wake = () => {
+      if (!this.lease) return;
+      const remaining = this.deadline - performance.now();
+      if (remaining > 0) this.leaseTimer = setTimeout(wake, Math.ceil(remaining)).unref();
+      else this.expire();
+    };
+    this.leaseTimer = setTimeout(wake, ttlMs).unref();
   }
 
   expire() {
-    if (!this.lease || Date.now() < this.deadline) return;
+    if (!this.lease || performance.now() < this.deadline) return;
     const { principalId } = this.control;
     this.decision('expire', principalId, 'accepted', { reason: 'EXPIRED', conversationId: this.lease.conversationId });
     this.setControl('available');

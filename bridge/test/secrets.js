@@ -30,6 +30,15 @@ test('a delegated registration binds purpose, principal, variable and optional c
   assert.ok(!JSON.stringify(secretStatus(ref, recipient, false)).includes(ref));
 });
 
+test('wall clock changes do not consume a valid reference', t => {
+  const id = randomUUID();
+  const { ref, expiresAt } = registerSecret({ value: value() }, id, id);
+  const future = Date.now() + 360000;
+  t.mock.method(Date, 'now', () => future);
+  assert.deepEqual(secretStatus(ref, id), { state: 'available', expiresAt });
+  revokeSecret(ref);
+});
+
 test('atomic resolve, reserved names, single use, revocation and actual expiry', async () => {
   const id = randomUUID();
   const make = options => registerSecret({ value: value(), ...options }, id, id);

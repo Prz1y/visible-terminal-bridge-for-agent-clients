@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
+import { unlink, writeFile } from 'node:fs/promises';
 import { setTimeout as delay } from 'node:timers/promises';
 import { cwd, isolated } from './wire.js';
 
@@ -179,22 +180,70 @@ await isolated(async ({ peer, hello, info }) => {
   await guarded.call('human-takeover', key);
   await reconnected.denied('LEASE_REVOKED', 'input', pending);
   console.log('PASS one winner per grant, reconnect, scoped handoff reads and close, human priority');
+
+  // An outstanding read from this very chat must not count for a lease
+  // acquired later. Ping establishes that wait was admitted under human control.
+  const old = await login();
+  old.socket.write([
+    { id: 901, method: 'wait', params: { ...mine, text: 'no such marker', timeoutMs: 750 } },
+    { id: 902, method: 'ping', params: {} },
+  ].map(request => JSON.stringify(request) + '\n').join(''));
+  assert.equal((await old.receive()).id, 902);
+  await guarded.call('human-grant', key);
+  const leaseAfterWait = await reconnected.call('acquire', { ...owner, ...mine });
+  const blind = { ...mine, lease: leaseAfterWait.lease, text: 'L' };
+  const stale = await old.receive();
+  assert.equal(stale.result.reason, 'timeout');
+  assert.equal(stale.result.snapshot.control.generation, leaseAfterWait.control.generation);
+  await reconnected.denied('SCREEN_REQUIRED', 'input', blind);
+  await reconnected.call('snapshot', mine);
+  await reconnected.call('input', blind);
+  await seen('COUNT_12_L');
+  console.log('PASS an old wait cannot acknowledge a later acquisition by the same conversation');
 });
 
 // A broker-wide opt-out protects even a manual client with no preference.
-await isolated(async ({ peer, hello }) => {
+await isolated(async ({ peer, hello, file, cli }) => {
   const agent = await peer();
   await agent.call('hello', hello);
-  const { id: session } = await agent.call('create', { program: process.execPath, args: ['-e', program], cwd });
+  const launch = { program: process.execPath, args: ['-e', program], cwd, operationId: randomUUID() };
+  const { id: session } = await agent.call('create', launch);
   assert.ok((await agent.call('wait', { session, text: 'COUNTER_READY' })).matched);
   const human = await peer();
   await human.call('hello', { ...hello, role: 'human' });
   const { viewId, autoTakeover } = await human.call('attach', { session, cols: 100, rows: 30 });
   assert.equal(autoTakeover, false);
-  await agent.call('acquire', { session, agent: 'guard-check', ttlMs: 1000 });
+  const short = await agent.call('acquire', { session, agent: 'guard-check', ttlMs: 1000 });
   await human.denied('TAKEOVER_REQUIRED', 'human-input', { viewId, text: 'X' });
-  await delay(1100);
+  const offset = file('clock-offset');
+  await writeFile(offset, '-60000', { flag: 'wx' });
+  try {
+    await delay(1150);
+    assert.equal((await agent.call('list'))[0].control.owner, 'available');
+    await agent.denied('LEASE_REVOKED', 'input', { session, lease: short.lease, text: 'X' });
+  } finally { await unlink(offset); }
   await human.call('human-input', { viewId, text: 'Y' });
   assert.ok((await agent.call('wait', { session, text: 'COUNT_1_Y' })).matched);
   console.log('PASS broker opt-out with unconfigured viewer and ordinary input after lease expiry');
-}, { VTB_AUTO_TAKEOVER: '0' });
+  await human.call('human-grant', { viewId });
+  const { lease } = await agent.call('acquire', { session, agent: 'clock', ttlMs: 1800000 });
+  await agent.call('snapshot', { session });
+  const action = { session, lease, text: 'A', operationId: randomUUID() };
+  await agent.call('input', action);
+  await writeFile(offset, '360000', { flag: 'wx' });
+  try {
+    const status = await agent.call('operation-status', { session, operationId: action.operationId });
+    assert.equal(status.state, 'submitted');
+    await agent.call('input', action);
+    await agent.call('input', { session, lease, text: 'B' });
+    assert.ok((await agent.call('wait', { session, text: 'COUNT_3_B', timeoutMs: 3000 })).matched);
+  } finally { await unlink(offset); }
+  await cli('close', session);
+  await cli('forget', session);
+  await writeFile(offset, '360000', { flag: 'wx' });
+  try {
+    await agent.denied('SESSION_NOT_FOUND', 'create', launch);
+    assert.deepEqual(await agent.call('list'), []);
+  } finally { await unlink(offset); }
+  console.log('PASS lease, input receipt and forgotten launch survive wall-clock changes');
+}, { VTB_AUTO_TAKEOVER: '0', NODE_OPTIONS: '--import=' + new URL('./clock-fixture.js', import.meta.url).href });

@@ -256,6 +256,49 @@ test('post-submit observation leaves the queue free and cannot write again', asy
   assert.deepEqual(received, ['x', 'y']);
 });
 
+test('received output still in the parser cannot become a post-input match', async t => {
+  for (const mode of ['inline', 'separate', 'fresh']) {
+    const { session, agent, principal, received } = fixture(t);
+    const observe = { text: 'MARKER', timeoutMs: 80 };
+    const operationId = randomUUID();
+    const request = { operationId, observe: mode === 'separate' ? undefined : observe };
+    const blocked = gate();
+    session.pending = blocked.waiting;
+    session.enqueueOutput('first\r\n');
+    session.pty.write = async data => {
+      received.push(data);
+      if (mode === 'fresh') session.enqueueOutput('MARKER');
+    };
+    const result = agent(request);
+    await Promise.resolve(); // writer is waiting on the first output chunk
+    session.enqueueOutput(mode === 'fresh' ? 'earlier\r\n' : 'MARKER');
+    blocked.release();
+    const receipt = await result;
+    const observation = mode === 'separate'
+      ? await session.waitFor({ ...observe, afterRevision: receipt.revision }) : receipt;
+    assert.equal(observation.reason, mode === 'fresh' ? 'matched' : 'timeout');
+    assert.equal(receipt.revision, 2);
+    assert.equal(session.input.status(principal, operationId).revision, receipt.revision);
+    assert.equal((await agent(request)).revision, receipt.revision);
+    assert.equal(received.length, 1);
+  }
+});
+
+test('a failed resize cannot hide a pending prompt from a guarded input', async t => {
+  const { session, agent, received } = fixture(t);
+  const resizing = gate();
+  session.pty.resize = async () => { await resizing.waiting; throw Error('resize failed'); };
+  const resize = assert.rejects(session.resize(32, 10), /resize failed/);
+  const write = agent({ expectRevision: 0 });
+  await Promise.resolve();
+  session.enqueueOutput('new prompt');
+  resizing.release();
+  await resize;
+  await assert.rejects(write, { code: 'SCREEN_CHANGED' });
+  assert.deepEqual(received, []);
+  await session.pending;
+});
+
 test('text observation ignores old matches, including unrelated output and scroll', async t => {
   const { session, agent } = fixture(t);
   const print = async data => { session.enqueueOutput(data); await session.pending; };

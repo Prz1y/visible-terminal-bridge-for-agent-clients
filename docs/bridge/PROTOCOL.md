@@ -133,6 +133,8 @@ the capabilities of the connected broker as well as its own.
 | `close-view.human` | The broker refuses agent detachment of the human writer's view. |
 | `wait.fresh` | [Fresh text matching](INPUT.md#waiting-for-text) on observed input and waits with a baseline. |
 | `create.once` | [Creation deduplication](INPUT.md#once-per-terminal-creation) for a supplied operation UUID. |
+| `create.conversationId` | `create` accepts a chat UUID and compares it when checking an operation retry. |
+| `grant.requireConversation` | The operator may issue [shared agent grants](ACCESS.md#shared-agent-grants) with `requireConversation: true`. These grants carry this field in `access` and require matching clients. |
 | `list.details` | `list({details:true})` adds `captureOutput` and `recoveryMs`. A zero grace period means the PTY has no pending owner-loss protection. |
 | `logs.details` | `logs({details:true})` includes session-scoped conversation tags where available. |
 | `acquire.conversationId`, `grant.managed` | Explicit advertisement of conversation binding and managed grants introduced in 0.3.0. |

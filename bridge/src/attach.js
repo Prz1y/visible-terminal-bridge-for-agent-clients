@@ -45,6 +45,7 @@ class TerminalView {
     this.interactive = access.permissions.includes('human-input');
     this.rows = [];
     this.revision = -1;
+    this.privacyGeneration = 0;
     this.message = '';
   }
 
@@ -75,6 +76,7 @@ class TerminalView {
     if (prior?.owner === 'agent' && control.owner === 'available' &&
         prior.expiresAt && Date.parse(prior.expiresAt) <= Date.now()) this.message = 'Agent lease expired';
     if (prior && (control.private !== prior.private || control.private && control.viewId !== prior.viewId)) {
+      this.privacyGeneration = control.generation;
       // Invalidate the frozen screen and any pending history result before
       // drawing a disclosure boundary. Only a new broker frame may restore it.
       this.copy = null;
@@ -203,8 +205,10 @@ class TerminalView {
   }
 
   render(frame) {
-    if (frame.revision < this.revision || this.control && frame.control.generation < this.control.generation) return;
-    this.setControl(frame.control);
+    // A control-only change can arrive with the attach reply. Keep its screen
+    // without rolling the badge back or painting across a privacy boundary.
+    if (frame.revision < this.revision || frame.control.generation < this.privacyGeneration) return;
+    if (!this.control || frame.control.generation > this.control.generation) this.setControl(frame.control);
     if (this.masked) return;
     this.frame = frame;
     this.revision = frame.revision;

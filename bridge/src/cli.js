@@ -12,7 +12,8 @@ const HELP = `Visible Terminal Bridge
   recover [OLD_SESSION_UUID]             List surviving Windows PTYs or attach as operator
   relay                                  Serve an authorized SSH stdio connection
   new [--name NAME] [--cwd DIR] [--program FILE] [--capture-output | --env-ref NAME=REF ...] [--wsl] [-- ARG ...]
-  grant --name NAME --role ROLE [--managed] [--allow PERMISSION]... [--session ID | --all-sessions] [--view ID | --all-views]
+  grant --name NAME --role ROLE [--managed] [--require-conversation] [--allow PERMISSION]... [--session ID | --all-sessions] [--view ID | --all-views]
+                                         --require-conversation enforces per-chat UUIDs on shared agent grants.
                                          --managed requires --allow and renews the grant on broker startup.
                                          Use the returned bindingFile as VTB_CREDENTIAL_FILE.
   rotate PRINCIPAL_ID                    Replace a delegated credential
@@ -49,7 +50,7 @@ const HELP = `Visible Terminal Bridge
 Use --lease-stdin instead of --lease for piped leases. Input accepts
 --generation N and --operation-id UUID. Save the UUID before submitting.
 Set --conversation-id UUID or VTB_CONVERSATION_ID for one conversation.
-Use that same ID for acquire, read, wait, line/text/key, operation-status,
+Use that same ID for new, acquire, read, wait, line/text/key, operation-status,
 renew, release and agent close. Never share a conversation ID across chats.
 Use new --operation-id UUID to deduplicate creation. Reuse it only for the
 same request. --env-refs-stdin takes one JSON map of references.
@@ -167,7 +168,7 @@ async function main() {
       const many = { ...STRING, multiple: true };
       const { values, positionals } = argumentsFor(args, {
         name: STRING, role: STRING, allow: many, session: many, view: many, managed: BOOLEAN,
-        'all-sessions': BOOLEAN, 'all-views': BOOLEAN,
+        'all-sessions': BOOLEAN, 'all-views': BOOLEAN, 'require-conversation': BOOLEAN,
       });
       requireValue(!positionals.length && values.name && values.role &&
         !(values.session && values['all-sessions']) && !(values.view && values['all-views']),
@@ -178,7 +179,7 @@ async function main() {
         requireValue(values.allow?.length, 'INVALID_ARGUMENTS', 'Specify --allow for a managed grant.');
       }
       await call('grant', {
-        managed: values.managed,
+        managed: values.managed, requireConversation: values['require-conversation'],
         displayName: values.name, role: values.role, permissions: values.allow ?? ['read'],
         sessions: values['all-sessions'] ? '*' : values.session ?? [],
         views: values['all-views'] ? '*' : values.view ?? [],
@@ -211,7 +212,7 @@ async function main() {
       return;
     }
     case 'new': {
-      const { values, positionals } = argumentsFor(args, {
+      const { values, positionals, conversationId } = conversationArgs(args, {
         name: STRING, cwd: STRING, program: STRING, cols: STRING, rows: STRING,
         'env-ref': { ...STRING, multiple: true }, wsl: BOOLEAN, 'env-refs-stdin': BOOLEAN, 'operation-id': STRING,
         'capture-output': BOOLEAN,
@@ -229,7 +230,7 @@ async function main() {
           'INVALID_ENV', 'Specify each --env-ref NAME=REF once.');
         envRefs[key] = ref;
       }
-      await call('create', { name: values.name, cwd: values.cwd || (process.env.VTB_SSH_HOST ? undefined : process.cwd()),
+      await call('create', { name: values.name, conversationId, cwd: values.cwd || (process.env.VTB_SSH_HOST ? undefined : process.cwd()),
         envRefs: Object.keys(envRefs).length ? envRefs : undefined, wsl: values.wsl,
         operationId: values['operation-id'], program: values.program, args: positionals, captureOutput: values['capture-output'],
         cols: integer(values.cols, 'cols'), rows: integer(values.rows, 'rows') },

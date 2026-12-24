@@ -169,6 +169,24 @@ const staleInitial = await fixture('observer', initial, rolePermissions.observer
 assert.doesNotMatch(staleInitial.writes.join(''), /LINE_|中文/);
 assert.match(await staleInitial.text(), /PRIVATE/);
 await staleInitial.close();
+// The attach reply and a control event can share one read even on an
+// otherwise idle PTY. Do not wait for another screen update to draw it.
+const grouped = await fixture('human', initial, rolePermissions.human, {
+  beforeAttach(setControl) { setControl(control('available', 2)); },
+});
+assert.match(await grouped.text(), /LINE_17/);
+assert.match(await grouped.text(), /AVAILABLE/);
+await grouped.close();
+const crossed = await fixture('observer', initial, rolePermissions.observer, {
+  beforeAttach(setControl) {
+    setControl(control('human', 2, randomUUID(), { private: true }));
+    setControl(control('available', 3));
+  },
+});
+assert.doesNotMatch(crossed.writes.join(''), /LINE_|中文/);
+crossed.render(await output('\x1b[2J\x1b[HNEW_PUBLIC_FRAME'));
+assert.match(await crossed.text(), /NEW_PUBLIC_FRAME/);
+await crossed.close();
 console.log('PASS opening blocks input, honors cancellation, applies latest size and masks a stale initial frame');
 
 const bar = await fixture('human');

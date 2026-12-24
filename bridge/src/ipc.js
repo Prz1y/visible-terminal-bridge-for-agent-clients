@@ -393,7 +393,8 @@ async function connectExisting(role, lifecycleEvents = false) {
     }, localHelloMs);
     requireValue(client.hello.access.principalId === credential.principalId && client.hello.runtimeId === instance, 'STALE_INSTANCE', 'Unexpected bridge runtime.');
     requireValue(!binding || client.hello.access.role !== 'control' &&
-      client.hello.access.role === (role ?? binding.policy.role) && client.hello.access.displayName === binding.policy.displayName,
+      client.hello.access.role === (role ?? binding.policy.role) && client.hello.access.displayName === binding.policy.displayName &&
+      client.hello.access.requireConversation === binding.policy.requireConversation,
     'FORBIDDEN', 'Unexpected managed identity.');
     return client;
   } catch (error) {

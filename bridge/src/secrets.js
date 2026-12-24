@@ -25,7 +25,7 @@ function retire(key, secret, state) {
 function lookup(ref) {
   const key = keyFor(ref);
   const secret = secrets.get(key);
-  if (secret?.state === 'available' && Date.now() >= secret.expires) retire(key, secret, 'expired');
+  if (secret?.state === 'available' && performance.now() >= secret.deadline) retire(key, secret, 'expired');
   return secret;
 }
 
@@ -38,17 +38,17 @@ export function registerSecret({ value, purpose = 'create-env', name, operationI
   requireValue(secrets.size < 4096, 'SECRET_LIMIT', 'Secret registration capacity reached.');
   const ref = randomUUID();
   const key = keyFor(ref);
-  const expires = Date.now() + ttlMs;
-  const secret = { value, expires, principalId, name, operationId, state: 'available' };
+  const expiresAt = new Date(Date.now() + ttlMs).toISOString();
+  const secret = { value, expiresAt, deadline: performance.now() + ttlMs, principalId, name, operationId, state: 'available' };
   secret.timer = setTimeout(() => retire(key, secret, 'expired'), ttlMs).unref();
   secrets.set(key, secret);
-  return { ref, expiresAt: new Date(expires).toISOString() };
+  return { ref, expiresAt };
 }
 
 export function secretStatus(ref, principalId, operator) {
   const secret = lookup(ref);
   if (!secret || !operator && secret.principalId !== principalId) return { state: 'unknown', expiresAt: null };
-  return { state: secret.state, expiresAt: new Date(secret.expires).toISOString() };
+  return { state: secret.state, expiresAt: secret.expiresAt };
 }
 
 export function revokeSecret(ref) {

@@ -42,7 +42,7 @@ export class SessionInput {
   status(principalId, operationId, conversationId) {
     const key = operationKey(principalId, operationId, conversationId);
     const record = this.records.get(key);
-    if (record?.expires <= Date.now()) this.records.delete(key);
+    if (record?.expires <= performance.now()) this.records.delete(key);
     return { ...(this.records.get(key)?.status ?? unknownOperation(this.session.id, operationId)) };
   }
 
@@ -57,7 +57,8 @@ export class SessionInput {
       session.decision(action, principalId, outcome, { reason, viewId, operationId, generation, conversationId: params.conversationId });
     if (params.operationId) {
       const old = this.records.get(key);
-      if (old && !(old.expires <= Date.now())) {
+      const now = performance.now();
+      if (old && !(old.expires <= now)) {
         if (old.digest !== digest) {
           decision('rejected', 'OPERATION_CONFLICT');
           throw new BridgeError('OPERATION_CONFLICT', 'This operation ID was already used with different input.');
@@ -68,7 +69,7 @@ export class SessionInput {
         throw new BridgeError(old.status.reason, 'The previous input was not confirmed. Check operation status.');
       }
       if (this.records.size >= capacity) {
-        for (const [id, record] of this.records) if (record.expires <= Date.now()) this.records.delete(id);
+        for (const [id, record] of this.records) if (record.expires <= now) this.records.delete(id);
         if (this.records.size >= capacity) {
           decision('rejected', 'OPERATION_LIMIT');
           throw new BridgeError('OPERATION_LIMIT', 'Input receipt capacity reached. Wait for older records to expire.');
@@ -90,8 +91,9 @@ export class SessionInput {
       try {
         validate();
         mark('queued');
-        return await this.serialize(async () => {
+        await this.serialize(async () => {
           validate();
+          const screen = session.pending;
           if (!viewId) {
             // Wake a waiting agent on revocation, even if output is stalled.
             let wake;
@@ -100,7 +102,7 @@ export class SessionInput {
             session.on('control', changed);
             signal?.addEventListener('abort', wake, { once: true });
             try {
-              await Promise.race([session.pending, revoked]);
+              await Promise.race([screen, revoked]);
             } finally {
               session.off('control', changed);
               signal?.removeEventListener('abort', wake);
@@ -108,11 +110,25 @@ export class SessionInput {
           }
           const data = encode();
           validate();
-          status.revision = session.revision;
-          // Output can arrive before the native write acknowledgement. Save
-          // only a count on the operation, never the marker or screen text.
-          if (params.observe?.text) record.beforeMatches = session.display.matchCount(status.revision, params.observe.text);
-          else if (!viewId && !params.observe) session.display.read(status.revision, false);
+          // Another output chunk or resize may have queued while the first
+          // one drained, before the parser has advanced the visible revision.
+          requireValue(params.expectRevision === undefined || screen === session.pending,
+            'SCREEN_CHANGED', 'The screen changed. Read it again before sending input.');
+          if (viewId) status.revision = session.revision;
+          else {
+            // Read behind all bytes received before submission, ahead of any
+            // reply. Both inline observation and a later wait use this base.
+            const marker = params.observe?.text;
+            const epoch = session.privacyEpoch;
+            const capture = () => {
+              status.revision = session.revision;
+              if (session.disposed || session.privacyEpoch !== epoch) return;
+              if (marker) record.beforeMatches = session.display.matchCount(status.revision, marker);
+              else if (!params.observe) session.display.read(status.revision, false);
+            };
+            if (screen === session.pending) capture();
+            else record.baseline = session.pending.then(capture).catch(() => { status.revision = null; });
+          }
           // A new holder cannot acknowledge a handoff while the preceding
           // writer's bytes are still in transit to the backend.
           this.writing = true;
@@ -124,8 +140,9 @@ export class SessionInput {
             this.writing = false;
           }
           mark('submitted');
-          return this.receipt(record, params.operationId);
         });
+        // A pending parser checkpoint must not hold the native write queue.
+        return this.receipt(record, params.operationId);
       } catch (error) {
         if (status.state === 'sent') {
           mark('unknown', 'STATE_UNKNOWN');
@@ -135,7 +152,7 @@ export class SessionInput {
         mark(code === 'DISCONNECTED' ? 'cancelled' : 'rejected', code);
         throw error;
       } finally {
-        record.expires = Date.now() + retentionMs;
+        record.expires = performance.now() + retentionMs;
         delete record.pending;
       }
     };
@@ -144,7 +161,11 @@ export class SessionInput {
     return pending;
   }
 
-  receipt({ status: { session, revision }, beforeMatches }, operationId) {
+  async receipt(record, operationId) {
+    if (record.baseline) await record.baseline;
+    const { status: { session, revision }, beforeMatches } = record;
+    requireValue(revision !== null,
+      'STATE_UNKNOWN', 'Input was submitted but the screen is unavailable. Do not replay.');
     return { submitted: true, session, revision, beforeMatches, ...(operationId && { operationId }) };
   }
 }

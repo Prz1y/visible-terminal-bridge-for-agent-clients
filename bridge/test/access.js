@@ -219,6 +219,51 @@ await isolated(async ({ file, env, cli, info, registration, peer, hello }) => {
   });
   console.log('PASS one delegated grant across CLI and shared stdio MCP, conversation isolation, opt-in and restrictions');
 
+  const strict = await cli('grant', '--name', displayName, '--role', 'agent', '--require-conversation',
+    '--session', session, ...agentPermissions.flatMap(p => ['--allow', p]));
+  const strictEnv = delegated(strict.principalId);
+  const strictId = await readCredential(strict.principalId);
+  const raw = await login(strictId);
+  assert.equal(raw.requireConversation, true);
+  const missing = 'CONVERSATION_REQUIRED';
+  await raw.denied(missing, 'acquire', { session, agent: displayName });
+  await raw.denied(missing, 'create', fixture);
+  await run(strictEnv, ['acquire', session, '--agent', displayName], missing);
+  await admin.denied('INVALID_PARAMS', 'grant', { displayName, role: 'observer', permissions: ['read'],
+    sessions: [session], views: [], requireConversation: true });
+  const launch = randomUUID();
+  const extra = await run({ ...strictEnv, VTB_CONVERSATION_ID: mine.conversationId },
+    ['new', '--operation-id', launch, '--program', process.execPath, '--', ...fixture.args]);
+  await adapter(strictEnv, true, async call => {
+    const upper = mine.conversationId.toUpperCase();
+    assert.equal((await call('info')).access.requireConversation, true);
+    const create = { ...fixture, operationId: launch };
+    await call('create', create, missing);
+    assert.equal((await call('create', { ...create, conversationId: upper })).id, extra.id);
+    await call('create', { ...create, conversationId: other.conversationId }, 'OPERATION_CONFLICT');
+    await call('acquire', { session }, missing);
+    const { lease, control: { generation } } = await call('acquire', mine);
+    const operationId = randomUUID();
+    for (const [method, params] of [
+      ['snapshot', {}], ['wait', { text: 'ignored' }], ['renew', { lease, generation }],
+      ['input', { lease, text: 'X' }], ['operation_status', { operationId }],
+      ['release', { lease }], ['close', { lease, confirm: true }],
+    ]) await call(method, { session, ...params }, missing);
+    await call('snapshot', other);
+    await call('input', { ...mine, lease, text: 'X' }, 'SCREEN_REQUIRED');
+    await call('snapshot', { session, conversationId: upper });
+    await call('input', { ...mine, lease, keys: ['left'], operationId });
+    assert.equal((await call('operation_status', { session, conversationId: upper, operationId })).state, 'submitted');
+    assert.equal((await call('operation_status', { ...other, operationId })).state, 'unknown');
+    // Matching the UUID cannot substitute for an independent grant.
+    await right.denied('AGENT_CONTROL', 'input', { ...mine, lease, keys: ['left'] });
+    await call('release', { ...mine, lease });
+  });
+  await admin.call('close', { session: extra.id });
+  await admin.call('forget', { session: extra.id });
+  await admin.call('revoke', { principalId: strict.principalId });
+  console.log('PASS shared grants require a conversation on wire, CLI and MCP, independently of role labels');
+
   const secret = randomBytes(24).toString('hex');
   secrets.push(secret);
   const { ref } = await admin.call('secret', { value: secret, principalId: a.principalId, name: 'VTB_TEST_SECRET' });

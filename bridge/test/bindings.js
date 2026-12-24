@@ -10,7 +10,7 @@ await isolated(async ({ file, env, cli, info, peer }) => {
   const read = async name => JSON.parse(await readFile(name, 'utf8'));
   const credential = id => file('client-' + id + '.json');
   const session = randomUUID(), view = randomUUID();
-  const options = ['grant', '--managed', '--name', 'fixture', '--role', 'agent', '--allow', 'read',
+  const options = ['grant', '--managed', '--require-conversation', '--name', 'fixture', '--role', 'agent', '--allow', 'read',
     '--allow', 'lease', '--session', session, '--view', view];
   const first = await cli(...options);
   const second = await cli(...options);
@@ -56,6 +56,10 @@ await isolated(async ({ file, env, cli, info, peer }) => {
     assert.ok(!result.isError);
     const { access, brokerInstanceId } = JSON.parse(result.content[0].text);
     assert.equal(brokerInstanceId, instance);
+    assert.equal(access.requireConversation, true);
+    const missing = await mcp.callTool({ name: 'terminal_acquire', arguments: { session } });
+    assert.ok(missing.isError);
+    assert.equal(JSON.parse(missing.content[0].text).code, 'CONVERSATION_REQUIRED');
     assert.deepEqual(access, { ...binding.policy, principalId: (await read(first.bindingFile)).principalId });
     assert.deepEqual((await run(['info'])).access, access);
     return access.principalId;

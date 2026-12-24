@@ -60,6 +60,32 @@ issued filenames to principal IDs for [instance-specific cleanup](BROKER.md).
 Reissue ordinary grants after restart. [Managed local bindings](BINDINGS.md) instead renew the explicit policy with a fresh principal and credential at startup. The live lifecycle feed requires `read` and
 enforces the same session and view visibility as inventory.
 
+## Shared agent grants
+
+For a client serving several chats, use matching builds with
+`grant.requireConversation` and `create.conversationId`. The operator can
+require [per-chat UUIDs](INPUT.md#sharing-a-client-across-conversations)
+on an agent grant with lease or create permission. For one existing session
+the following example grants read and input only.
+
+```powershell
+$writer = node src/cli.js grant --name shared --role agent --require-conversation --session $session.id --allow read --allow lease --allow input | ConvertFrom-Json
+```
+
+Verify `access.requireConversation` in `info` from the delegated client.
+Agent calls to create, acquire, snapshot, wait, input, renew, operation-status,
+release and close require the UUID. A missing ID fails with
+`CONVERSATION_REQUIRED`. An observer can read within its normal scope and
+cannot acknowledge a writer's handoff. Other permissions, including inventory,
+view management and log access, retain their usual grant scope.
+
+The option is off by default. Rotation and managed reissue preserve it.
+Existing grants are unchanged. Use compatible brokers and clients for
+strict credentials, including the SSH relay. A shared credential gives
+its holders the same authorized data access. Anyone using it can supply a
+known UUID. Use separate grants and restrict access to each credential for
+independent scopes and revocation.
+
 ## Grant rules
 
 `--allow` is repeatable. Omitting it grants just `read`. Otherwise supply the

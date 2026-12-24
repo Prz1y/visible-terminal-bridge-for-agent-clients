@@ -43,6 +43,10 @@ const required = {
   close: 'close', forget: 'forget',
 };
 
+const conversationMethods = new Set([
+  'create', 'acquire', 'renew', 'input', 'release', 'operation-status', 'close', 'snapshot', 'wait',
+]);
+
 // Every dispatch, including raw protocol requests, goes through this check.
 // Explicit null is discovery. Unclassified new methods fail closed.
 export function authorize(context, method, params, findView) {
@@ -50,6 +54,12 @@ export function authorize(context, method, params, findView) {
   if (permission !== null && !allowed(context, permission)) deny();
   if (method === 'secret-status' && !allowed(context, 'read') && !allowed(context, 'secret-use') && !allowed(context, 'secret')) deny();
   if (params.session && !visibleSession(context, params.session)) deny();
+  // Enforce the shared-client policy at the broker, including raw and relayed
+  // requests. Observer reads cannot acknowledge a handoff.
+  if (context.access.requireConversation && context.access.role === 'agent' && conversationMethods.has(method)) {
+    requireValue(params.conversationId, 'CONVERSATION_REQUIRED',
+      'This grant requires a stable conversationId UUID for each chat. Never share it across chats.');
+  }
   if (method === 'logs' && !allowed(context, params.recording ? 'recording' : 'audit')) deny();
   if (method === 'snapshot' && params.history && !allowed(context, 'history')) deny();
   if (method === 'create' && params.captureOutput && !allowed(context, 'history')) deny();
@@ -102,6 +112,8 @@ export function grant({ managed, ...params }, bindingId = managed ? randomUUID()
   const { permissions, role } = params;
   requireValue(permissions.every(p => rolePermissions[role].includes(p)), 'FORBIDDEN', 'Invalid role permissions.');
   const has = p => permissions.includes(p);
+  requireValue(!params.requireConversation || role === 'agent' && (has('lease') || has('create')),
+    'INVALID_PARAMS', 'Conversation enforcement requires an agent grant with lease or create permission.');
   requireValue((!has('audit') || has('read')) && (!has('recording') || has('audit') && has('history')),
     'INVALID_PARAMS', 'Audit requires read. Recording also requires audit and history.');
   requireValue((!has('history') && !has('attach') && !has('input') && !has('open') || has('read')) &&

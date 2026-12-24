@@ -23,8 +23,10 @@ export async function keepTerminal(terminal, policy, ended, terminate, ownerLost
   requireValue(process.platform === 'win32' && path.isAbsolute(root) && uuid.safeParse(session).success &&
     uuid.safeParse(brokerInstanceId).success && Number.isSafeInteger(ownerPid) && ownerPid > 0 &&
     recoveryWindow(String(milliseconds)) > 0, 'INVALID_RECOVERY', 'Invalid owner-loss policy.');
-  const claimBy = ownerLostAt + milliseconds;
-  const available = () => !ended() && Date.now() < claimBy;
+  // Promotion stays in this helper process. Only publish the UTC estimate.
+  const deadline = ownerLostAt + milliseconds;
+  const claimBy = Date.now() + Math.ceil(deadline - performance.now());
+  const available = () => !ended() && performance.now() < deadline;
   // A broken stdout pipe is insufficient evidence of a broker crash.
   for (let i = 0; i < 20; i++) {
     if (!available()) throw new Error('The recovery window ended.');
@@ -42,7 +44,7 @@ export async function keepTerminal(terminal, policy, ended, terminate, ownerLost
         }
         // Resolve the new endpoint before importing IPC, access or ownership.
         process.env.VTB_RUNTIME_DIR = runtime;
-        retained = { terminal, ended, terminate, claimBy, sourceSession: session, sourceInstance: brokerInstanceId };
+        retained = { terminal, ended, terminate, deadline, claimBy, sourceSession: session, sourceInstance: brokerInstanceId };
         await import('./broker.js');
         return;
       }

@@ -40,7 +40,8 @@ export const rolePermissions = {
 rolePermissions.control = [...new Set([...Object.values(rolePermissions).flat(), 'manage', 'secret', 'stop'])];
 const permissions = z.array(z.enum(rolePermissions.control));
 const displayName = label.max(128).regex(/\S/);
-const access = object({ principalId: uuid, displayName, role, permissions, ...scope });
+const requireConversation = z.literal(true).optional();
+const access = object({ principalId: uuid, displayName, role, permissions, ...scope, requireConversation });
 const principal = object({ principalId: uuid });
 const version = z.int().positive();
 const timeoutMs = z.int().min(1).max(300000).optional();
@@ -182,7 +183,7 @@ export const contract = {
     principalId: uuid, token: label.max(256), role: role.optional(), permissionProfile: string.nullable().optional(),
     lifecycleEvents: flag.optional(),
   }), object({ authenticated: z.literal(true), protocol: z.literal(protocol), ...instance, pid: z.int().positive(), capabilities: methods, access })),
-  grant: method(object({ displayName, role: delegatedRole, permissions, ...scope, managed: z.literal(true).optional() }),
+  grant: method(object({ displayName, role: delegatedRole, permissions, ...scope, requireConversation, managed: z.literal(true).optional() }),
     access.extend({ bindingFile: label.optional() })),
   rotate: method(principal, access),
   revoke: method(principal, principal.extend({ revoked: z.literal(true) })),
@@ -201,7 +202,7 @@ export const contract = {
   create: method(object({
     name: label.optional(), program: label.optional(), args: strings.optional(), cwd: label.optional(),
     ...size.partial().shape, envRefs: z.record(string, uuid).optional(), wsl: flag.optional(), operationId: uuid.optional(),
-    captureOutput: flag.optional(),
+    captureOutput: flag.optional(), conversationId,
   }), sessionInfo),
   output: method(target.extend({ after: count.optional(), limit: z.union([z.literal(0), count.min(4).max(262144)]).optional() }),
     target.extend({ capacityBytes: count, first: count, start: count, next: count, end: count,
@@ -245,7 +246,8 @@ export const methodNames = Object.keys(contract).filter(name => name !== 'hello'
 // Existing v2 peers accept an array of capability strings. Dotted names
 // describe behavior or optional fields, never new RPC methods.
 export const capabilities = [...methodNames, 'list.details', 'logs.details', 'grant.managed',
-  'acquire.conversationId', 'input.handoff', 'create.once', 'wait.fresh', 'close-view.human'];
+  'acquire.conversationId', 'input.handoff', 'create.once', 'wait.fresh', 'close-view.human',
+  'grant.requireConversation', 'create.conversationId'];
 
 export function validateRequest(message, brokerInstanceId) {
   requireValue(envelope.safeParse(message).success, 'INVALID_REQUEST', 'Invalid request envelope.');
@@ -261,7 +263,8 @@ export function validateRequest(message, brokerInstanceId) {
   requireValue(contract[method].params.safeParse(params).success, 'INVALID_PARAMS', 'Invalid method parameters.');
   requireValue(message.brokerInstanceId === undefined || message.brokerInstanceId === brokerInstanceId,
     'STALE_INSTANCE', 'The broker instance changed. Its old sessions cannot be resumed. Check remote work independently.');
-  return params;
+  // Equivalent UUID spellings must share the lease, receipt and audit scope.
+  return params.conversationId ? { ...params, conversationId: params.conversationId.toLowerCase() } : params;
 }
 
 export function negotiate({ minProtocol, maxProtocol, requireCapabilities = [] }, available = capabilities) {
