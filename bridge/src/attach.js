@@ -61,7 +61,7 @@ class TerminalView {
 
   get mouseMode() {
     const modes = this.frame?.modes;
-    return this.attached && this.interactive && !this.copy && !this.masked && modes?.sgrMouse && MOUSE[modes.mouseTracking];
+    return this.attached && !this.ended && this.interactive && !this.copy && !this.masked && modes?.sgrMouse && MOUSE[modes.mouseTracking];
   }
 
   get wheelHistory() {
@@ -301,6 +301,9 @@ export async function attachTerminal(client, session, viewId, { input = process.
       view.setControl(message.control);
       view.draw();
     } else if (message.event === 'lost' || message.event === 'exit') {
+      // A manual view stays open for the final frame. Discard any frozen
+      // screen and invalidate an outstanding scrollback request first.
+      view.copy = null;
       view.ended = message.event === 'lost' ? 'PTY lost. Outcome unknown.' :
         `Exited (${message.info.exit?.exitCode ?? 'unknown'})`;
       view.show('Press any key to detach.');

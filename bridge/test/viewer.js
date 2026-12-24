@@ -190,6 +190,30 @@ assert.equal(noHistory.tty.modes.mouseTrackingMode, 'none');
 await noHistory.close();
 console.log('PASS direct wheel history, local scrolling, latest live frame, private boundaries and copy fallback');
 
+// A manual viewer stays open on exit. Its final frame can arrive either
+// side of the end event, even while a history request is outstanding.
+for (const event of ['exit', 'lost']) {
+  const reader = await fixture('observer');
+  const pending = deferred();
+  if (event === 'lost') reader.client.snapshot = () => pending.promise;
+  reader.send(up);
+  assert.match(await reader.text(), /History/);
+  const final = { ...initial, revision: initial.revision + 1, grid: initial.grid.slice().reverse() };
+  if (event === 'exit') reader.render(final);
+  reader.event(event, { info: { exit: event === 'exit' ? { exitCode: 17 } : null } });
+  if (event === 'lost') {
+    reader.render(final);
+    pending.resolve({ grid: initial.grid, history: ['STALE_ROW'] });
+  }
+  const visible = await reader.text();
+  assert.match(visible, /^中文/);
+  assert.match(visible, event === 'exit' ? /Exited \(17\)/ : /PTY lost/);
+  assert.doesNotMatch(visible, /STALE_ROW/);
+  assert.equal(reader.tty.modes.mouseTrackingMode, 'none');
+  await reader.close();
+}
+console.log('PASS final output on exit or loss supersedes frozen and pending history');
+
 const pendingReady = deferred();
 const opening = await fixture('human', initial, rolePermissions.human, { ready: pendingReady.promise });
 assert.match(await opening.text(), /Opening\.\.\./);

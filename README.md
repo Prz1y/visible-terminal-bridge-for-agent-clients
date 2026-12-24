@@ -19,7 +19,9 @@ The bottom row shows who has control. Here is how it looks in Windows Terminal.
 | ![YOU](doc/images/20261224103600.png) | This window has control. Press `Ctrl+]`, release it, then press `g` to hand off. |
 | ![AVAILABLE](doc/images/20261224103607.png) | You can type immediately. An agent must request control first. |
 
-Scroll up to [review earlier output](doc/bridge/VIEWER.md#wheel-history) without taking control. Scroll to the bottom or press `Esc` to return live. Press `Ctrl+]` then `c` to select text or use `PgUp/PgDn` instead.
+In the `dev` viewer, scroll up to [review earlier output](doc/bridge/VIEWER.md#wheel-history) without taking control. Scroll to the bottom or press `Esc` to return live. To select text, press `Ctrl+]` then `c` at the current position.
+
+On **0.3.0**, use `Ctrl+]` then `c` and page with `PgUp/PgDn`. Windows Terminal can turn the wheel into arrow keys in that version and interrupt an agent's control.
 
 To prevent accidental takeovers, set `VTB_AUTO_TAKEOVER=0` in the client opening the view. While an agent holds the lease, press `Ctrl+]`, release it, then press `t`. Wait for `YOU` before typing. Blocked keys are discarded. [Takeover settings](doc/bridge/VIEWER.md#automatic-takeover)
 

@@ -19,7 +19,9 @@ VTB 让你和 AI Agent 共用一个终端。比如，Agent 通过 SSH 在服务�
 | ![YOU](images/20261224103600.png) | 你已接管。按 `Ctrl+]`，松开后再按 `g` 交还控制权。 |
 | ![AVAILABLE](images/20261224103607.png) | 现在无人操作。你可以直接输入，Agent 需要先申请输入权限。 |
 
-向上滚动鼠标就能[回看历史](bridge/VIEWER.zh-CN.md#滚轮回看)，不影响 Agent 操作。向下滚到底或按 `Esc` 返回实时画面。需要选中文字或用键盘翻页时，按 `Ctrl+]` 再按 `c`，用 `PgUp/PgDn` 翻页。
+使用 `dev` 版查看器时，向上滚动鼠标就能[回看历史](bridge/VIEWER.zh-CN.md#滚轮回看)，不影响 Agent 操作。向下滚到底或按 `Esc` 返回实时画面。想选中文字，按 `Ctrl+]` 再按 `c`，画面会停在当前位置。
+
+如果装的是 **0.3.0**，请按 `Ctrl+]` 再按 `c`，用 `PgUp/PgDn` 翻页。这个版本在 Windows Terminal 里滚动时，滚轮可能被转换成方向键，意外接管终端。
 
 如果担心误触，可以在打开窗口的客户端设置 `VTB_AUTO_TAKEOVER=0`。设置后，只有在 Agent 操作时，才需要先按 `Ctrl+]`，松开后按 `t`。等底栏显示 `YOU` 再输入，之前按下的键不会补发。[接管设置](bridge/VIEWER.zh-CN.md#自动接管)
 

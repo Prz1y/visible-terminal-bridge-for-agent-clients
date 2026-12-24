@@ -112,12 +112,16 @@ the first upward turn freezes up to 1,000 lines of scrollback in this view.
 Each reported step moves three lines. Other viewers and the program keep
 running. The status bar shows `History` and the distance from the frozen
 screen. Scroll back to the bottom or press **Esc** to see the latest output.
-Typing while browsing stays local.
+Typing while browsing stays local. If the PTY exits or is lost during
+review, a manual attachment leaves the frozen view and shows the last
+available screen. A lost PTY has no confirmed exit code.
 
 Press **Ctrl+]**, release it, then press **c** to switch to copy mode at
 the current position. This turns off mouse reporting so you can select text
 with the host. The same shortcut works directly from the live screen.
 Use **PgUp/PgDn** to page through history and **Esc** to return live.
+The host handles copying to the clipboard. Use these keys on 0.3.0 or
+when the host does not support wheel browsing.
 
 Wheel browsing requires SGR mouse reports and the normal screen buffer.
 Private sessions and alternate screens do not expose scrollback. Horizontal

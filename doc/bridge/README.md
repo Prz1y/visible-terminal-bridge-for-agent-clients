@@ -55,7 +55,7 @@ Matching `open` requests reuse the same view. Choose a different request ID for 
 
 Press **Ctrl+]**, release it, then press one of the keys shown on the bottom row. For example, `c Copy` freezes the screen for selection. Use `t Take over` to take control or `g Hand off` to give it back. The title carries the session and view IDs.
 
-Scroll up for [local history](VIEWER.md#wheel-history) without taking control. Scroll down to the bottom or press **Esc** to return live. For keyboard paging or text selection, press **Ctrl+]** then **c** and use **PgUp/PgDn**. This also works at the current scroll position.
+With the `dev` viewer and `history` permission, scroll up for [local history](VIEWER.md#wheel-history) without taking control. Scroll to the bottom or press **Esc** to return live. Press **Ctrl+]** then **c** to select text at the current position or page with **PgUp/PgDn**. Use this keyboard fallback on 0.3.0, where scrolling can trigger takeover.
 
 | Key | Action |
 | --- | --- |

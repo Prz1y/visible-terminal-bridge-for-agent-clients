@@ -75,13 +75,17 @@ For a lost input reply, use `terminal_operation_status` with the original operat
 | Situation | Result |
 | --- | --- |
 | Two agents request control | One principal gets the lease. Other authorized clients may observe. |
-| A person watches, changes focus or browses frozen history | The writer keeps control. |
-| A person types during an agent lease | By default the broker invalidates the lease and forwards the input. A supported mouse report can also count as input. |
-| The view has `VTB_AUTO_TAKEOVER=0` | While an agent owns input, ordinary keys, paste and mouse reports are discarded. Use `Ctrl+] t` and wait for `YOU`. Idle input works immediately. |
+| A person watches, changes focus or scrolls through history | The writer keeps control. Only that viewer freezes. |
+| A person types in a live view during an agent lease | By default the broker invalidates the lease and forwards the input. A click or drag in a mouse-enabled TUI can also count as input. |
+| The view has `VTB_AUTO_TAKEOVER=0` | During an agent lease the viewer discards ordinary keys, paste and mouse input intended for the program. Local browsing still works. Use `Ctrl+] t` and wait for `YOU` to take over. Idle input works immediately. |
 | Another human owns input or their window disconnected | An authorized interactive viewer must explicitly take over. Agents cannot take over from that person. |
 | A person presses `Ctrl+] g` | Input becomes available. No Enter is sent. The next agent must acquire and read again. |
 
 An unfinished command remains in the program's input buffer. Clear or finish it yourself before handing off if you do not want the next writer to continue it. Clients sharing a credential share a principal and its data access. Use a separate `conversationId` UUID per chat on creation, lease actions, screen reads, input and receipt queries. With RC.1 the operator can [require it](bridge/ACCESS.md#shared-agent-grants) using `--require-conversation`. That option is off by default. Separate grants allow independent access and revocation.
+
+In the `dev` viewer the first upward wheel step requests a [history snapshot](bridge/VIEWER.md#wheel-history). Further steps use the same local copy. The broker keeps sending live frames, so scrolling back to the bottom displays the latest one. The wheel sends no PTY input.
+
+![The agent still has control while the viewer looks three lines back](images/20261224104658.png)
 
 ## Which output should I read?
 
