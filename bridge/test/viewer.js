@@ -110,6 +110,86 @@ function deferred() {
   const promise = new Promise(done => { resolve = done; });
   return { promise, resolve };
 }
+
+// Wheel tracking belongs to the outer viewer. It must never grant the
+// underlying program mouse support or acquire human control.
+const up = '\x1b[<64;4;3M', down = '\x1b[<65;4;3M';
+for (const role of ['human', 'observer']) {
+  const reader = await fixture(role);
+  const top = async () => (await reader.text()).split('\n')[0];
+  const current = await top();
+  assert.equal(reader.tty.modes.mouseTrackingMode, 'vt200');
+  const { history } = reader.client.snapshot();
+  reader.send(down + '\x1b[<66;4;3M\x1b[<64;4;3m\x1b[<64;4;9M\x1b[<0;4;3M\x1b[<0;4;3m');
+  assert.equal(await top(), current);
+  assert.equal(reader.calls.length, 2);
+  reader.send('\x1b[<64;');
+  reader.send('4;3M');
+  assert.equal(await top(), history.at(-3));
+  assert.match(await reader.text(), /History.*3 lines back/);
+  reader.send('ignored\x03\x1b[A\x1b[<80;4;3M');
+  assert.equal(await top(), history.at(-6));
+  reader.send(up.repeat(4));
+  assert.equal(await top(), history[0]);
+  reader.render({ ...initial, revision: initial.revision + 1, grid: initial.grid.slice().reverse() });
+  assert.equal(await top(), history[0]);
+  reader.send(down.repeat(5));
+  assert.match(await top(), /中文/);
+  assert.doesNotMatch(await reader.text(), /lines back/);
+  assert.deepEqual(reader.calls.map(c => c.method), ['attach', 'view-ready', 'snapshot']);
+  reader.send(up);
+  const frozen = await top();
+  reader.send('\x1dc');
+  assert.equal(await top(), frozen);
+  assert.match(await reader.text(), /Copy \| 3 lines back/);
+  assert.equal(reader.tty.modes.mouseTrackingMode, 'none');
+  reader.send(down);
+  assert.equal(await top(), frozen);
+  reader.send('\x1b[5~');
+  assert.equal(await top(), history[0]);
+  reader.send('\x1b[6~\x1dl');
+  assert.match(await top(), /中文/);
+  assert.equal(reader.tty.modes.mouseTrackingMode, 'vt200');
+  assert.equal(reader.typed(), '');
+  await reader.close();
+}
+const pendingScroll = await fixture('human');
+const response = deferred();
+const page = pendingScroll.client.snapshot();
+pendingScroll.client.snapshot = () => response.promise;
+pendingScroll.send(up + up + down);
+assert.equal(pendingScroll.calls.filter(c => c.method === 'snapshot').length, 1);
+response.resolve(page);
+assert.match(await pendingScroll.text(), /History.*3 lines back/);
+pendingScroll.send('\x1b');
+await delay(60);
+assert.doesNotMatch(await pendingScroll.text(), /lines back/);
+pendingScroll.client.snapshot = () => ({ ...page, history: [] });
+pendingScroll.send(up);
+assert.doesNotMatch(await pendingScroll.text(), /lines back/);
+pendingScroll.client.snapshot = () => Promise.reject(Error('history unavailable'));
+pendingScroll.send(up);
+await pendingScroll.text();
+pendingScroll.client.snapshot = () => page;
+pendingScroll.send(up);
+assert.match(await pendingScroll.text(), /History.*3 lines back/);
+pendingScroll.send('\x1dl');
+const late = deferred();
+pendingScroll.client.snapshot = () => late.promise;
+pendingScroll.send(up);
+pendingScroll.setControl(control('human', 2, randomUUID(), { private: true }));
+late.resolve({ ...page, history: ['PRIVATE_HISTORY'] });
+pendingScroll.send(up);
+assert.doesNotMatch(await pendingScroll.text(), /PRIVATE_HISTORY|lines back/);
+assert.equal(pendingScroll.typed(), '');
+await pendingScroll.close();
+const noHistory = await fixture('human', initial, ['read', 'attach', 'human-input']);
+noHistory.send(up + down);
+assert.equal(noHistory.calls.length, 2);
+assert.equal(noHistory.tty.modes.mouseTrackingMode, 'none');
+await noHistory.close();
+console.log('PASS direct wheel history, local scrolling, latest live frame, private boundaries and copy fallback');
+
 const pendingReady = deferred();
 const opening = await fixture('human', initial, rolePermissions.human, { ready: pendingReady.promise });
 assert.match(await opening.text(), /Opening\.\.\./);

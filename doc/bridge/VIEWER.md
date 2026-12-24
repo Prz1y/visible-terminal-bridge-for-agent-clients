@@ -105,6 +105,25 @@ policies. Clients omit this field by default. Use matching versions
 for the opt-out. Do not retry with a weaker setting if an older broker
 rejects the request.
 
+## Wheel history
+
+Scroll up in the terminal to see earlier output. With `history` permission,
+the first upward turn freezes up to 1,000 lines of scrollback in this view.
+Each reported step moves three lines. Other viewers and the program keep
+running. The status bar shows `History` and the distance from the frozen
+screen. Scroll back to the bottom or press **Esc** to see the latest output.
+Typing while browsing stays local.
+
+Press **Ctrl+]**, release it, then press **c** to switch to copy mode at
+the current position. This turns off mouse reporting so you can select text
+with the host. The same shortcut works directly from the live screen.
+Use **PgUp/PgDn** to page through history and **Esc** to return live.
+
+Wheel browsing requires SGR mouse reports and the normal screen buffer.
+Private sessions and alternate screens do not expose scrollback. Horizontal
+wheel movement is ignored. Wheel reports never go to the PTY, even when
+you control a TUI.
+
 ## Keyboard and disclosure
 
 The bottom row shares one prefix across two shortcuts. In
@@ -167,11 +186,10 @@ the operator's control.
   UTF-16 code units are rejected. A host that sends plain keystrokes cannot
   distinguish a paste from typing.
 - Supported mouse reports use SGR cell coordinates in VT200, drag or any-event
-  tracking. The viewer ignores idle pointer motion, the status row and
-  vertical and horizontal wheel reports, even when you control a TUI.
-  Use **Ctrl+]** then **u** for history and **PgUp/PgDn** while frozen.
+  tracking. The viewer handles [wheel history](#wheel-history) locally and
+  ignores idle pointer motion and the status row.
   The viewer disables alternate scrolling (mode 1007) so Windows Terminal
-  does not turn wheel movements into arrows. Scrolling may do nothing.
+  does not turn wheel movements into arrows.
   On normal cleanup the viewer enables mode 1007, the Windows Terminal
   default. It does not detect a prior custom setting. A forced process
   termination can skip cleanup. A host that still sends arrow keys cannot

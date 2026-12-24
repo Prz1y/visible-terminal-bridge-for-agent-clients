@@ -393,6 +393,10 @@ try {
   await cli('line', session, '--lease', leaseA, '--text', windows
     ? "1..56 | ForEach-Object { 'VTB_HISTORY_' + $_ }"
     : 'i=1; while [ "$i" -le 56 ]; do echo VTB_HISTORY_$i; i=$((i+1)); done', '--until', 'VTB_HISTORY_56');
+  otherViewer.write('\x1b[<64;8;4M');
+  await eventually(() => watchText().includes('History | 3 lines back'), 'wheel opens local history');
+  otherViewer.write('\x1b[<65;8;4M');
+  await eventually(() => watchText().includes('Ctrl+] c Copy  u History'), 'wheel returns to live');
   otherViewer.write('FORBIDDEN\r\x1dt\x1dg\x1dc');
   await eventually(() => watchText().includes('Copy | 0'), 'frozen native view');
   otherViewer.write('\x1b[5~');

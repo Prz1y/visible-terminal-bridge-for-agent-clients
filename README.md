@@ -19,6 +19,8 @@ The bottom row shows who has control. Here is how it looks in Windows Terminal.
 | ![YOU](doc/images/20261224103600.png) | This window has control. Press `Ctrl+]`, release it, then press `g` to hand off. |
 | ![AVAILABLE](doc/images/20261224103607.png) | You can type immediately. An agent must request control first. |
 
+Scroll up to [review earlier output](doc/bridge/VIEWER.md#wheel-history) without taking control. Scroll to the bottom or press `Esc` to return live. Press `Ctrl+]` then `c` to select text or use `PgUp/PgDn` instead.
+
 To prevent accidental takeovers, set `VTB_AUTO_TAKEOVER=0` in the client opening the view. While an agent holds the lease, press `Ctrl+]`, release it, then press `t`. Wait for `YOU` before typing. Blocked keys are discarded. [Takeover settings](doc/bridge/VIEWER.md#automatic-takeover)
 
 ## Try it on Windows 11

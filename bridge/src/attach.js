@@ -64,6 +64,11 @@ class TerminalView {
     return this.attached && this.interactive && !this.copy && !this.masked && modes?.sgrMouse && MOUSE[modes.mouseTracking];
   }
 
+  get wheelHistory() {
+    return this.attached && !this.ended && this.frame && !this.control.private && !this.frame.private &&
+      this.access.permissions.includes('history') && (this.copy ? this.copy.wheel : this.frame.buffer === 'normal');
+  }
+
   setControl(control) {
     const prior = this.control;
     if (prior && control.generation < prior.generation) return;
@@ -144,7 +149,9 @@ class TerminalView {
     else if (!this.attached) message('Opening...');
     else if (this.copy && !this.prefix) {
       hint('Esc', 'Live');
-      message('Copy | ' + this.copy.offset + ' lines back | PgUp/PgDn');
+      const { wheel, offset } = this.copy;
+      message(wheel ? 'History | ' + offset + ' lines back | Ctrl+] c Copy' :
+        'Copy | ' + offset + ' lines back | PgUp/PgDn');
     } else {
       const history = !restricted && this.access.permissions.includes('history');
       const primary = hidden || (!this.interactive && !history && !this.copy) ? ['d', 'Detach'] : this.copy ? ['l', 'Live'] :
@@ -154,7 +161,7 @@ class TerminalView {
         const menu = [primary];
         if (primary[0] !== 'd') {
           menu.push(['d', 'Detach']);
-          if (!restricted && !this.copy) menu.push(['c', 'Copy']);
+          if (!restricted && (!this.copy || this.copy.wheel)) menu.push(['c', 'Copy']);
           if (history && (this.interactive || this.copy)) menu.push(['u', 'History']);
           if (!restricted && !this.needsTakeover && this.interactive && this.access.permissions.includes('private-input')) menu.push(['p', 'Private']);
           if (this.interactive && !this.needsTakeover && !this.copy) menu.push(['Ctrl+]', 'Literal']);
@@ -194,7 +201,8 @@ class TerminalView {
     }
     this.rows.length = count;
     const modes = frame && !copy && this.interactive ? frame.modes : {};
-    const mouse = this.mouseMode;
+    // Request SGR reports from the host without enabling mouse input in the PTY.
+    const mouse = this.mouseMode || (this.wheelHistory && MOUSE.vt200);
     const inputModes = `\x1b[?1${modes.applicationCursorKeys ? 'h' : 'l'}\x1b[?66${modes.applicationKeypad ? 'h' : 'l'}` +
       MOUSE_OFF + (mouse ? `\x1b[?1006h\x1b[?${mouse}h` : '');
     if (this.inputModes !== inputModes) {
@@ -220,26 +228,45 @@ class TerminalView {
     if (!this.copy) this.draw();
   }
 
-  async scroll(client, session, direction) {
+  async scroll(client, session, direction, wheel = false) {
     if (direction === 'l') {
       this.copy = null;
       this.show('');
       return;
     }
     if (!this.frame || this.control.private || this.frame.private) return this.show('History unavailable');
-    const copy = this.copy ??= { grid: this.frame.grid, offset: 0 };
-    this.show('');
-    if (direction === 'c') return;
+    if (wheel && !this.copy && direction === 'j') return;
+    const copy = this.copy ??= { grid: this.frame.grid, offset: 0, wheel };
+    if (direction === 'c') {
+      copy.wheel = false;
+      return this.show('');
+    }
     if (!this.access.permissions.includes('history')) return this.show('History permission required | Esc Live');
+    // Coalesce rapid turns while the one frozen history snapshot is in flight.
+    const step = wheel ? 3 : this.height;
+    copy.offset = Math.max(0, Math.min(copy.history?.length ?? 1000, copy.offset + (direction === 'u' ? step : -step)));
     if (!copy.history) {
-      copy.request ??= client.request('snapshot', { session, history: 1000, structured: true });
-      const snapshot = await copy.request;
-      if (this.copy !== copy || snapshot.private) return;
+      if (copy.request) return;
+      this.show('');
+      let snapshot;
+      try {
+        copy.request = client.request('snapshot', { session, history: 1000, structured: true });
+        snapshot = await copy.request;
+      } catch (error) {
+        if (this.copy !== copy) return;
+        this.copy = null;
+        throw error;
+      }
+      if (this.copy !== copy) return;
+      if (snapshot.private) {
+        this.copy = null;
+        return this.show('History unavailable');
+      }
       copy.history = snapshot.history ?? [];
       copy.grid = snapshot.grid;
+      copy.offset = Math.min(copy.offset, copy.history.length);
     }
-    const amount = direction === 'u' ? this.height : -this.height;
-    copy.offset = Math.max(0, Math.min(copy.history.length, copy.offset + amount));
+    if (copy.wheel && !copy.offset) this.copy = null;
     this.show('');
   }
 }
@@ -378,9 +405,15 @@ export async function attachTerminal(client, session, viewId, { input = process.
       send(view.frame?.modes.bracketedPaste ? `\x1b[200~${text}\x1b[201~` : text);
     },
     mouse(sequence, button, col, row) {
-      // The low five bits encode wheel direction and Shift, Alt and Ctrl.
-      if ((button & ~0x1f) === 0x40) return;
       const size = viewportSize(output);
+      if ((button & ~0x1f) === 0x40) {
+        // Ignore horizontal motion, release reports and the status row.
+        if (!finished && view.wheelHistory && !(button & 2) && sequence.endsWith('M') &&
+            col > 0 && col <= size.cols && row > 0 && row <= size.rows) {
+          view.scroll(client, session, button & 1 ? 'j' : 'u', true).catch(reportError);
+        }
+        return;
+      }
       if (!view.mouseMode || (button & 32) && (button & 3) === 3) return;
       if (col > 0 && col <= Math.min(size.cols, view.frame.size.cols) &&
           row > 0 && row <= Math.min(size.rows, view.frame.size.rows)) send(sequence);

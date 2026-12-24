@@ -55,7 +55,7 @@ node $cli close-view $tab.viewId
 
 **先按 `Ctrl+]`，松开后再按底栏列出的一个键。** `c Copy` 会冻结画面，方便选中文字。按 `t Take over` 接管，接管后按 `Ctrl+]` 再按 `g Hand off` 交还。窗口标题里保留了会话和视图的 ID。
 
-新版查看器在 Windows Terminal 里滚动鼠标不会改变控制权。即使在 TUI 中，滚轮报告也会被忽略。要查看历史，按 **Ctrl+]** 再按 **u**，然后用 **PgUp/PgDn** 翻页。[鼠标行为](VIEWER.zh-CN.md)
+向上滚动鼠标就能[回看历史](VIEWER.zh-CN.md#滚轮回看)，不会抢走控制权。向下滚到底或按 **Esc** 返回实时画面。也可以按 **Ctrl+]** 再按 **c**，用 **PgUp/PgDn** 翻页或选中文字。这个快捷键会保留当前回看位置。
 
 | 按键 | 作用 |
 | --- | --- |
