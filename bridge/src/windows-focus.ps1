@@ -48,14 +48,14 @@ function Write-FocusResult([string]$Reason) {
     @{ focused = $Reason -eq 'focused'; reason = $Reason } | ConvertTo-Json -Compress
 }
 
-# Retry observations only. The caller also caps the entire process at 5 s.
-function Wait-ForValue([scriptblock]$Read) {
+# Retry observations only. The caller also caps the entire process at 8 s.
+function Wait-ForValue([scriptblock]$Read, [int]$TimeoutMs = 500, [int]$IntervalMs = 50) {
     $timer = [Diagnostics.Stopwatch]::StartNew()
     do {
         $value = & $Read
         if ($value) { return $value }
-        Start-Sleep -Milliseconds 40
-    } while ($timer.ElapsedMilliseconds -lt 500)
+        Start-Sleep -Milliseconds $IntervalMs
+    } while ($timer.ElapsedMilliseconds -lt $TimeoutMs)
 }
 
 function Get-VisibleWindowPid([IntPtr]$Hwnd) {
@@ -69,11 +69,12 @@ function Get-VisibleWindowPid([IntPtr]$Hwnd) {
 $initialForeground = [Desktop]::GetForegroundWindow()
 $handle = [IntPtr]$WindowHandle
 if (!$Focus -and !$WindowHandle -and $Title) {
-    # The render acknowledgement can precede WT publishing its title and UIA tree.
+    # Cold-starting Windows Terminal can take over 1 s before its window and title appear.
+    # Returning immediately on first match keeps warm starts at 0 ms extra wait.
     $handle = Wait-ForValue {
         $candidate = [Desktop]::FindWindow('CASCADIA_HOSTING_WINDOW_CLASS', $Title)
         if ([Desktop]::IsWindowVisible($candidate)) { $candidate }
-    }
+    } -TimeoutMs 3000 -IntervalMs 50
 }
 $owner = if ($handle) { Get-VisibleWindowPid $handle }
 if (!$owner -or ($Focus -and !$WindowPid) -or ($WindowPid -and $owner -ne $WindowPid) -or

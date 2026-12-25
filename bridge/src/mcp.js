@@ -1,8 +1,11 @@
 import { randomUUID } from 'node:crypto';
+import { statSync } from 'node:fs';
+import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import * as z from 'zod/v4';
+import { BridgeError } from './errors.js';
 import { implementation } from './ipc.js';
 import { invoke } from './adapter.js';
 import { contract, inputFields, uuid } from './protocol.js';
@@ -20,11 +23,32 @@ function conciseSchema(field) {
   return field;
 }
 
+export function resolveDefaultCwd(flagValue, env = process.env) {
+  const fromFlag = flagValue !== undefined;
+  const raw = fromFlag ? flagValue : env.VTB_DEFAULT_CWD;
+  if (raw === undefined || (!fromFlag && raw === '')) return undefined;
+  const trimmed = raw.trim();
+  if (!trimmed) throw new BridgeError('INVALID_ARGUMENTS', 'Specify a non-empty directory for --default-cwd.');
+  if (env.VTB_SSH_HOST !== undefined) return trimmed;
+  const resolved = path.resolve(trimmed);
+  let stats;
+  try {
+    stats = statSync(resolved);
+  } catch {
+    throw new BridgeError('INVALID_ARGUMENTS', `Default working directory does not exist: ${resolved}`);
+  }
+  if (!stats.isDirectory()) {
+    throw new BridgeError('INVALID_ARGUMENTS', `Default working directory is not a directory: ${resolved}`);
+  }
+  return resolved;
+}
+
 export async function runMcp(args = []) {
   const { values } = parseArgs({ args, options: {
     'allow-write': { type: 'boolean', default: false }, agent: { type: 'string' },
-    compact: { type: 'boolean', default: false },
+    compact: { type: 'boolean', default: false }, 'default-cwd': { type: 'string' },
   } });
+  const defaultCwd = resolveDefaultCwd(values['default-cwd']);
   const agent = values.agent || `mcp-${randomUUID().slice(0, 8)}`;
   const role = values['allow-write'] ? 'agent' : 'observer';
   const server = new McpServer(implementation);
@@ -110,7 +134,7 @@ export async function runMcp(args = []) {
     register('terminal_create', {
       description: 'Create a PTY. Keep the chat conversationId and save an operationId UUID for retries. captureOutput retains 16 MiB of nonsecret logs. Use local secret --stdin references in envRefs, never values.',
       inputSchema: contract.create.params.shape,
-    }, params => call('create', { ...params, cwd: params.cwd || (process.env.VTB_SSH_HOST ? undefined : process.cwd()) }, { autoStart: true }));
+    }, params => call('create', { ...params, cwd: params.cwd || defaultCwd || (process.env.VTB_SSH_HOST ? undefined : process.cwd()) }, { autoStart: true }));
     register('terminal_attach', {
       description: 'Open a Windows Terminal view. Check state=attached. Reuses the current launch unless given a distinct requestId.',
       inputSchema: named('open'),

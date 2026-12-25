@@ -7,7 +7,7 @@ Use this when adding VTB to an agent framework, desktop app or tool runner. This
 ## Pick the boundary
 
 - **CLI.** Spawn the executable with an argument array. Read stdout as JSON, check the process exit code and handle stderr separately. Use stdin for a lease. `attach` requires an interactive TTY. `logs --jsonl` and `relay` use streaming formats.
-- **MCP.** Launch `node /absolute/path/to/cli.js mcp --compact` with the assigned environment. Use an MCP SDK for initialization, `tools/list` and `tools/call`. VTB tool handlers serialize the payload in a text content item. Check `isError` and the content type before parsing. Also handle SDK validation and transport errors independently.
+- **MCP.** Launch `node /absolute/path/to/cli.js mcp --compact` with the assigned environment. Pass `--default-cwd DIR` (or set `VTB_DEFAULT_CWD`) when GUI hosts inherit `System32` or an IDE install directory; explicit `cwd` on `terminal_create` always takes priority. Use an MCP SDK for initialization, `tools/list` and `tools/call`. VTB tool handlers serialize the payload in a text content item. Check `isError` and the content type before parsing. Also handle SDK validation and transport errors independently.
 - **Relay.** Launch `node /absolute/path/to/cli.js relay` under an explicitly delegated identity. Exchange VTB JSON lines. A custom client can use this public entry point without importing internal modules.
 - **Local IPC.** Connect directly to the private endpoint if you need native transport control. You are responsible for verifying runtime and credential ownership, negotiating version 3, handling events and reconnecting. [Direct client example](bridge/PROTOCOL.md#minimal-local-example)
 

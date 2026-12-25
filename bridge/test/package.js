@@ -41,7 +41,15 @@ for (const name of guides) {
 const schema = JSON.parse(await readFile(join(installed, 'protocol.schema.json'), 'utf8'));
 assert.ok(schema.$defs['request.hello'] && schema.$defs['request.subscribe']);
 assert.deepEqual(JSON.parse(await run(join(installed, 'src', 'schema.js'))), schema);
-console.log('PASS clean prefix install, CLI, export and public sample', pkg.version, pkg.files, 'files');
+const mcpExample = JSON.parse(await readFile(join(cwd, '..', 'doc', 'antigravity', 'mcp_config.example.json'), 'utf8'));
+const vtbServer = mcpExample?.mcpServers?.['visible-terminal-bridge'];
+assert.ok(vtbServer && typeof vtbServer.command === 'string' && vtbServer.command.length > 0);
+assert.ok(Array.isArray(vtbServer.args) && vtbServer.args.includes('mcp') && vtbServer.args.includes('--compact'));
+assert.ok(vtbServer.env && typeof vtbServer.env === 'object');
+for (const key of ['VTB_RUNTIME_DIR', 'VTB_CREDENTIAL_FILE', 'VTB_BROKER_INSTANCE_ID', 'VTB_AUTO_TAKEOVER']) {
+  assert.equal(typeof vtbServer.env[key], 'string', 'Missing mcp_config.example.json env key ' + key);
+}
+console.log('PASS clean prefix install, CLI, export, mcp_config.example.json and public sample', pkg.version, pkg.files, 'files');
 await assert.rejects(access(env.VTB_RUNTIME_DIR), { code: 'ENOENT' });
 const started = JSON.parse(await run(cli, 'start'));
 assert.equal(started.runtimeId, info.runtimeId);

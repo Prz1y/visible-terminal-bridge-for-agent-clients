@@ -1,8 +1,36 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
+import { resolveDefaultCwd } from '../src/mcp.js';
 import { cliPath, cwd, exec, isolated } from './wire.js';
+
+// Unit checks for --default-cwd and VTB_DEFAULT_CWD resolution & validation.
+{
+  const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'vtb-default-cwd-'));
+  const otherDir = path.join(tmpDir, 'other');
+  const filePath = path.join(tmpDir, 'not-a-dir.txt');
+  await fs.mkdir(otherDir);
+  await fs.writeFile(filePath, 'x');
+  try {
+    assert.equal(resolveDefaultCwd(undefined, {}), undefined);
+    assert.equal(resolveDefaultCwd(undefined, { VTB_DEFAULT_CWD: '' }), undefined);
+    assert.equal(resolveDefaultCwd(undefined, { VTB_DEFAULT_CWD: tmpDir }), path.resolve(tmpDir));
+    assert.equal(resolveDefaultCwd(otherDir, { VTB_DEFAULT_CWD: tmpDir }), path.resolve(otherDir));
+    assert.equal(resolveDefaultCwd('/remote/project', { VTB_SSH_HOST: 'example' }), '/remote/project');
+    assert.throws(() => resolveDefaultCwd('', {}), error => error.code === 'INVALID_ARGUMENTS');
+    assert.throws(() => resolveDefaultCwd(path.join(tmpDir, 'missing'), {}), error => error.code === 'INVALID_ARGUMENTS');
+    assert.throws(() => resolveDefaultCwd(filePath, {}), error => error.code === 'INVALID_ARGUMENTS');
+    assert.throws(() => resolveDefaultCwd(undefined, { VTB_DEFAULT_CWD: path.join(tmpDir, 'missing') }),
+      error => error.code === 'INVALID_ARGUMENTS');
+  } finally {
+    await fs.rm(tmpDir, { recursive: true, force: true });
+  }
+  console.log('PASS resolveDefaultCwd priority and directory validation');
+}
 
 await isolated(async ({ cli, info, env }) => {
   const session = (await cli('new', '--name', 'adapter', '--program', process.execPath, '--', 'test/tui-fixture.js')).id;
@@ -116,6 +144,81 @@ await isolated(async ({ cli, info, env }) => {
     assert.ok(log.entries.some(e => e.operationId === actionId && e.conversationTag));
     assert.ok(!JSON.stringify(log).includes(conversationId));
     console.log('PASS conversation-bound MCP and CLI reconnects, explicit flag precedence and scoped receipts');
+
+    // Verify --default-cwd and VTB_DEFAULT_CWD end-to-end through stdio MCP.
+    const tmpRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'vtb-mcp-cwd-'));
+    const defaultDir = path.join(tmpRoot, 'default-dir');
+    const explicitDir = path.join(tmpRoot, 'explicit-dir');
+    const envDir = path.join(tmpRoot, 'env-dir');
+    await fs.mkdir(defaultDir);
+    await fs.mkdir(explicitDir);
+    await fs.mkdir(envDir);
+    const norm = async p => (await fs.realpath(p)).toLowerCase();
+    try {
+      await assert.rejects(
+        exec(process.execPath, [cliPath, 'mcp', '--default-cwd', path.join(tmpRoot, 'nope')],
+          { cwd, env, windowsHide: true, timeout: 15000 }),
+        error => JSON.parse(error.stderr).error.code === 'INVALID_ARGUMENTS',
+      );
+      const cwdClient = new Client({ name: 'default-cwd-test', version: '1' });
+      await cwdClient.connect(new StdioClientTransport({
+        command: process.execPath,
+        args: [cliPath, 'mcp', '--allow-write', '--agent', 'cwd-agent', '--default-cwd', defaultDir],
+        cwd, env: { ...env, VTB_DEFAULT_CWD: envDir },
+      }));
+      try {
+        assert.equal((await cwdClient.listTools()).tools.length, 20);
+        const callCwd = async (name, args) => JSON.parse((await cwdClient.callTool({ name, arguments: args })).content[0].text);
+        const sDefault = await callCwd('terminal_create', {
+          name: 'uses-default-cwd', program: process.execPath,
+          args: ['-e', "console.log('CWD_OUT=' + process.cwd()); setTimeout(() => {}, 60000);"],
+        });
+        const wDefault = await callCwd('terminal_wait', { session: sDefault.id, text: 'CWD_OUT=' });
+        assert.equal(wDefault.matched, true);
+        const lineDefault = wDefault.snapshot.lines.find(l => l.includes('CWD_OUT='));
+        assert.equal(await norm(lineDefault.split('CWD_OUT=')[1].trim()), await norm(defaultDir));
+        await cli('close', sDefault.id);
+        await cli('forget', sDefault.id);
+
+        const sExplicit = await callCwd('terminal_create', {
+          name: 'uses-explicit-cwd', cwd: explicitDir, program: process.execPath,
+          args: ['-e', "console.log('CWD_EXP=' + process.cwd()); setTimeout(() => {}, 60000);"],
+        });
+        const wExplicit = await callCwd('terminal_wait', { session: sExplicit.id, text: 'CWD_EXP=' });
+        assert.equal(wExplicit.matched, true);
+        const lineExplicit = wExplicit.snapshot.lines.find(l => l.includes('CWD_EXP='));
+        assert.equal(await norm(lineExplicit.split('CWD_EXP=')[1].trim()), await norm(explicitDir));
+        await cli('close', sExplicit.id);
+        await cli('forget', sExplicit.id);
+      } finally {
+        await cwdClient.close();
+      }
+
+      const envClient = new Client({ name: 'env-cwd-test', version: '1' });
+      await envClient.connect(new StdioClientTransport({
+        command: process.execPath,
+        args: [cliPath, 'mcp', '--allow-write', '--agent', 'env-cwd-agent'],
+        cwd, env: { ...env, VTB_DEFAULT_CWD: envDir },
+      }));
+      try {
+        const callEnv = async (name, args) => JSON.parse((await envClient.callTool({ name, arguments: args })).content[0].text);
+        const sEnv = await callEnv('terminal_create', {
+          name: 'uses-env-cwd', program: process.execPath,
+          args: ['-e', "console.log('CWD_ENV=' + process.cwd()); setTimeout(() => {}, 60000);"],
+        });
+        const wEnv = await callEnv('terminal_wait', { session: sEnv.id, text: 'CWD_ENV=' });
+        assert.equal(wEnv.matched, true);
+        const lineEnv = wEnv.snapshot.lines.find(l => l.includes('CWD_ENV='));
+        assert.equal(await norm(lineEnv.split('CWD_ENV=')[1].trim()), await norm(envDir));
+        await cli('close', sEnv.id);
+        await cli('forget', sEnv.id);
+      } finally {
+        await envClient.close();
+      }
+      console.log('PASS MCP --default-cwd, VTB_DEFAULT_CWD, explicit cwd priority and tool count 20');
+    } finally {
+      await fs.rm(tmpRoot, { recursive: true, force: true });
+    }
   } finally {
     await client.close();
   }

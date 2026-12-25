@@ -7,7 +7,7 @@
 ## 选择调用接口
 
 - **CLI**。通过参数数组启动程序，把标准输出解析为 JSON，核对退出码，单独处理标准错误。通过标准输入传递租约。`attach` 需要真实交互终端。`logs --jsonl` 和 `relay` 使用流式格式。
-- **MCP**。使用给定的环境启动 `node /absolute/path/to/cli.js mcp --compact`。用 MCP SDK 完成初始化、`tools/list` 和 `tools/call`。VTB 把工具处理结果序列化到文本内容项里。解析前检查 `isError` 和内容类型，另行处理 SDK 参数校验错误和传输故障。
+- **MCP**。使用给定的环境启动 `node /absolute/path/to/cli.js mcp --compact`。若 GUI 宿主默认继承 `System32` 或 IDE 安装目录，可传入 `--default-cwd DIR`（或设置 `VTB_DEFAULT_CWD`），`terminal_create` 显式传入的 `cwd` 始终优先。用 MCP SDK 完成初始化、`tools/list` 和 `tools/call`。VTB 把工具处理结果序列化到文本内容项里。解析前检查 `isError` 和内容类型，另行处理 SDK 参数校验错误和传输故障。
 - **Relay**。使用明确授权的委派身份启动 `node /absolute/path/to/cli.js relay`，逐行交换 VTB JSON 消息。自研客户端可以只用这个公开入口，无需导入 VTB 内部模块。
 - **本地 IPC**。如果需要自己管理原生传输，可以直接连接私有端点。客户端负责核对运行目录及凭据归属，协商协议 3，处理事件和重连。[直接连接示例](bridge/PROTOCOL.zh-CN.md#最小本地示例)
 
