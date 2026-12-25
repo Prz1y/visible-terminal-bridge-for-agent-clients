@@ -52,6 +52,7 @@ const conversationId = uuid.optional();
 const viewTarget = object({ viewId: uuid });
 const autoTakeover = z.literal(false).optional();
 const status = z.enum(['active', 'exited', 'lost', 'all']);
+const holdOnExit = z.enum(['never', 'onError', 'always']);
 
 export const envelope = object({
   id: requestId, method: label.max(64), params: z.unknown(), brokerInstanceId: uuid.optional(),
@@ -203,7 +204,7 @@ export const contract = {
   create: method(object({
     name: label.optional(), program: label.optional(), args: strings.optional(), cwd: label.optional(),
     ...size.partial().shape, envRefs: z.record(string, uuid).optional(), wsl: flag.optional(), operationId: uuid.optional(),
-    captureOutput: flag.optional(), conversationId,
+    captureOutput: flag.optional(), holdOnExit: holdOnExit.optional(), conversationId,
   }), sessionInfo),
   output: method(target.extend({ after: count.optional(), limit: z.union([z.literal(0), count.min(4).max(262144)]).optional() }),
     target.extend({ capacityBytes: count, first: count, start: count, next: count, end: count,
@@ -247,7 +248,7 @@ export const methodNames = Object.keys(contract).filter(name => name !== 'hello'
 // Dotted names describe behavior or optional fields, never new RPC methods.
 export const capabilities = [...methodNames, 'list.details', 'logs.details', 'grant.managed',
   'acquire.conversationId', 'input.handoff', 'create.once', 'wait.fresh', 'close-view.human',
-  'grant.requireConversation', 'create.conversationId'];
+  'grant.requireConversation', 'create.conversationId', 'create.holdOnExit'];
 
 export function validateRequest(message, brokerInstanceId) {
   requireValue(envelope.safeParse(message).success, 'INVALID_REQUEST', 'Invalid request envelope.');

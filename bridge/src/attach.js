@@ -30,6 +30,13 @@ function safeText(value) {
   return String(value).replace(/[\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/g, '');
 }
 
+function localTime(iso) {
+  const date = iso ? new Date(iso) : new Date();
+  if (Number.isNaN(date.getTime())) return '';
+  const pad = n => String(n).padStart(2, '0');
+  return `${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
+}
+
 function viewportSize(output) {
   return { cols: Math.max(2, Math.min(1000, output.columns)), rows: Math.max(1, Math.min(500, output.rows - 1)) };
 }
@@ -80,7 +87,7 @@ class TerminalView {
   }
 
   get wheelHistory() {
-    return this.attached && !this.ended && this.frame && !this.control.private && !this.frame.private &&
+    return this.attached && this.frame && !this.control.private && !this.frame.private &&
       this.access.permissions.includes('history') && (this.copy ? this.copy.wheel : this.frame.buffer === 'normal');
   }
 
@@ -163,10 +170,25 @@ class TerminalView {
     if (this.message) message(this.message);
     else if (!this.attached) message('Opening...');
     else if (this.copy && !this.prefix) {
-      hint('Esc', 'Live');
+      hint('Esc', this.ended ? 'Final' : 'Live');
       const { wheel, offset } = this.copy;
       message(wheel ? 'History | ' + offset + ' lines back | Ctrl+] c Copy' :
         'Copy | ' + offset + ' lines back | PgUp/PgDn');
+    } else if (this.ended) {
+      const history = !restricted && this.access.permissions.includes('history');
+      if (this.prefix) {
+        const menu = [['d', 'Close']];
+        if (!restricted && (!this.copy || this.copy.wheel)) menu.push(['c', 'Copy']);
+        if (history) menu.push(['u', 'History']);
+        if (this.copy) menu.push(['l', 'Final']);
+        for (const item of menu) if (!hint(...item)) break;
+      } else {
+        if (!restricted && !hidden) {
+          hint('Ctrl+] c', 'Copy');
+          if (history) hint('PgUp/PgDn', 'Scroll');
+        }
+        if (!hint('Enter/q', 'Close')) hint('q', 'Close');
+      }
     } else {
       const history = !restricted && this.access.permissions.includes('history');
       const primary = hidden || (!this.interactive && !history && !this.copy) ? ['d', 'Detach'] : this.copy ? ['l', 'Live'] :
@@ -316,12 +338,15 @@ export async function attachTerminal(client, session, viewId, { input = process.
       view.setControl(message.control);
       view.draw();
     } else if (message.event === 'lost' || message.event === 'exit') {
-      // A manual view stays open for the final frame. Discard any frozen
-      // screen and invalidate an outstanding scrollback request first.
+      // A held or manual view stays open for the final frame. Discard any
+      // frozen screen and invalidate an outstanding scrollback request first.
       view.copy = null;
-      view.ended = message.event === 'lost' ? 'PTY lost. Outcome unknown.' :
-        `Exited (${message.info.exit?.exitCode ?? 'unknown'})`;
-      view.show('Press any key to detach.');
+      const stamp = localTime(message.event === 'lost' ? message.info?.lostAt : message.info?.exitedAt);
+      const suffix = stamp ? ` ${stamp}` : '';
+      view.ended = message.event === 'lost'
+        ? `PTY lost. Outcome unknown.${suffix}`
+        : `Exited (${message.info?.exit?.exitCode ?? 'unknown'})${suffix}`;
+      view.show('');
     }
   }
 
@@ -361,8 +386,7 @@ export async function attachTerminal(client, session, viewId, { input = process.
   }
 
   function send(text) {
-    if (!text || finished) return;
-    if (view.ended) return finish(view.ended);
+    if (!text || finished || view.ended) return;
     if (!view.attached || view.copy) return;
     if (!view.interactive) return view.show('Read only. Nothing sent.');
     if (view.needsTakeover) return view.show(TAKEOVER_HINT);
@@ -373,28 +397,39 @@ export async function attachTerminal(client, session, viewId, { input = process.
 
   function keys(chunk) {
     if (finished) return;
-    if (view.ended) return finish(view.ended);
-    if (view.copy && !view.prefix && chunk[0] !== PREFIX) {
+    if (view.copy && !view.prefix && !chunk.includes(PREFIX)) {
       const direction = { '\x1b[5~': 'u', '\x1b[6~': 'j', '\x1b': 'l' }[chunk];
       if (direction) view.scroll(client, session, direction).catch(reportError);
+      return;
+    }
+    if (view.ended && !view.prefix && !chunk.includes(PREFIX)) {
+      if (chunk === '\x1b[5~') {
+        if (view.attached) view.scroll(client, session, 'u').catch(reportError);
+        return;
+      }
+      if (chunk === '\x1b[6~') return;
+      if (chunk === '\r' || chunk === '\n' || chunk === 'q' || chunk === 'Q') return finish(view.ended);
       return;
     }
     let text = '';
     for (const character of chunk) {
       if (!view.prefix) {
         if (character === PREFIX) {
-          send(text);
+          if (!view.ended) send(text);
           text = '';
           view.prefix = true;
           view.show('');
+        } else if (view.ended && !view.copy && (character === '\r' || character === '\n' || character === 'q' || character === 'Q')) {
+          return finish(view.ended);
         } else text += character;
         continue;
       }
       view.prefix = false;
       view.show('');
-      if (character === 'd') return finish('Detached. The shared session remains available.');
+      if (character === 'd') return finish(view.ended || 'Detached. The shared session remains available.');
       if (!view.attached) return;
       if ('cujl'.includes(character)) view.scroll(client, session, character).catch(reportError);
+      else if (view.ended) return;
       else if (view.needsTakeover && character !== 't') return view.show(TAKEOVER_HINT);
       else if (character === 'g' && view.control.private) view.show('End private mode before handoff.');
       else if (character === 'g') request('human-grant');
@@ -441,7 +476,7 @@ export async function attachTerminal(client, session, viewId, { input = process.
   const handleResize = () => {
     if (finished) return;
     view.draw();
-    if (access.permissions.includes('resize')) request('resize', viewportSize(output));
+    if (!view.ended && access.permissions.includes('resize')) request('resize', viewportSize(output));
   };
   const handleSignal = () => finish('Detached. The shared session remains available.');
   const handleClose = () => finish(`Disconnected. Outcome unknown. Reattach to ${session} if still running.`);

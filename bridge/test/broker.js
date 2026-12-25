@@ -13,7 +13,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { startPty } from '../src/pty.js';
 import { TerminalSession } from '../src/session.js';
-import { cliPath, connect, cwd, exec, isolatedEnvironment, removeEmptyRuntime, startupTimeout } from './wire.js';
+import { cliPath, connect, cwd, exec, isolated, isolatedEnvironment, removeEmptyRuntime, startupTimeout } from './wire.js';
 
 const windows = process.platform === 'win32';
 const runtime = await fs.mkdtemp(path.join(os.tmpdir(), 'vtb-lifecycle-'));
@@ -230,6 +230,111 @@ async function interruptedClaim(old) {
   await until(() => gone(claimantPid), 'claimant fixture exit');
   assert.notEqual(claimantPid, old.pid);
   await fs.rename(marker, file('broker.owner', claimantPid + '.' + randomUUID()));
+}
+
+async function holdOnExitIntegration() {
+  await isolated(async ({ peer: mkPeer, hello, env: isoEnv }) => {
+    const admin = await mkPeer();
+    await admin.call('hello', { ...hello, role: 'control' });
+    const waitExited = id => until(async () => {
+      const snap = await admin.call('snapshot', { session: id });
+      return snap.status === 'exited' ? snap : null;
+    }, 'fast session exit ' + id);
+
+    // 1. Fast-exit holdOnExit: 'always' -> honest exited status, real CLI viewer stays open,
+    // supports copy mode and explicit dismiss, session stays snapshottable and forgettable.
+    const always = await admin.call('create', { name: 'hold-always', holdOnExit: 'always',
+      program: process.execPath, args: ['-e', "console.log('HOLD_ALWAYS_OUT')"] });
+    const alwaysSnap = await waitExited(always.id);
+    assert.equal(alwaysSnap.status, 'exited');
+    assert.equal(alwaysSnap.exit.exitCode, 0);
+    assert.ok(alwaysSnap.lines.join('\n').includes('HOLD_ALWAYS_OUT'));
+
+    const display = new xterm.Terminal({ cols: 100, rows: 24, allowProposedApi: true });
+    let heldViewerEnded = false;
+    const heldViewer = startPty({ program: process.execPath, args: [cliPath, 'attach', always.id],
+      cols: display.cols, rows: display.rows, cwd, env: isoEnv }, data => display.write(data), () => { heldViewerEnded = true; });
+    try {
+      const heldPid = await heldViewer.started;
+      const rendered = () => {
+        const buf = display.buffer.active;
+        return Array.from({ length: display.rows }, (_, i) => buf.getLine(buf.baseY + i)?.translateToString(true) ?? '').join('\n');
+      };
+      await until(() => rendered().includes('HOLD_ALWAYS_OUT') && /Exited \(0\) \d\d:\d\d:\d\d/.test(rendered()) && rendered().includes('Ctrl+] c Copy'),
+        'held viewer renders final output and exit status bar');
+      // Accidental key does not dismiss; Ctrl+] c enters copy mode without closing.
+      await heldViewer.write('x\x1dc');
+      await until(() => rendered().includes('Copy | 0 lines back'), 'exited viewer enters copy mode');
+      assert.equal(heldViewerEnded, false);
+      await heldViewer.write('\x1dl');
+      await until(() => !rendered().includes('Copy |'), 'exited viewer leaves copy mode');
+      await heldViewer.write('q');
+      await until(() => heldViewerEnded && gone(heldPid), 'exited viewer closes on q');
+    } finally {
+      if (!heldViewerEnded) await heldViewer.close().catch(() => {});
+      display.dispose();
+    }
+    const postDismiss = await admin.call('snapshot', { session: always.id });
+    assert.equal(postDismiss.status, 'exited');
+    assert.ok(postDismiss.lines.join('\n').includes('HOLD_ALWAYS_OUT'));
+    await admin.call('forget', { session: always.id });
+
+    // 2. holdOnExit: 'onError' rejects late open on exit 0, allows late readOnly open on exit 7
+    const errZero = await admin.call('create', { name: 'err-zero', holdOnExit: 'onError',
+      program: process.execPath, args: ['-e', "console.log('ERR_ZERO')"] });
+    const errNonZero = await admin.call('create', { name: 'err-nonzero', holdOnExit: 'onError',
+      program: process.execPath, args: ['-e', "console.log('ERR_NONZERO');process.exit(7)"] });
+    assert.equal((await waitExited(errZero.id)).exit.exitCode, 0);
+    assert.equal((await waitExited(errNonZero.id)).exit.exitCode, 7);
+    await admin.denied('SESSION_EXITED', 'open', { session: errZero.id });
+    // LOCALAPPDATA is empty so launch fails cleanly without opening a desktop window,
+    // proving openView accepted the exited onError session and forced readOnly.
+    const lateOpen = await admin.call('open', { session: errNonZero.id });
+    assert.equal(lateOpen.readOnly, true);
+    assert.equal(lateOpen.state, 'failed');
+    assert.ok(['LAUNCH_FAILED', 'UNSUPPORTED_HOST'].includes(lateOpen.reason));
+    await admin.call('forget', { session: errZero.id });
+    await admin.call('forget', { session: errNonZero.id });
+
+    // 3. Real broker FIFO eviction (VTB_MAX_VIEWS=2): held exited views never starve a live session.
+    const ex1 = await admin.call('create', { name: 'fifo-1', holdOnExit: 'always',
+      program: process.execPath, args: ['-e', "console.log('FIFO_ONE')"] });
+    const ex2 = await admin.call('create', { name: 'fifo-2', holdOnExit: 'always',
+      program: process.execPath, args: ['-e', "console.log('FIFO_TWO')"] });
+    await waitExited(ex1.id);
+    await waitExited(ex2.id);
+    const live = await admin.call('create', { name: 'fifo-live',
+      program: process.execPath, args: ['-e', "console.log('FIFO_LIVE');setTimeout(()=>{},20000)"] });
+    assert.ok((await admin.call('wait', { session: live.id, text: 'FIFO_LIVE' })).matched);
+    const p1 = await mkPeer();
+    const p2 = await mkPeer();
+    const p3 = await mkPeer();
+    await p1.call('hello', { ...hello, role: 'observer' });
+    await p2.call('hello', { ...hello, role: 'observer' });
+    await p3.call('hello', { ...hello, role: 'observer' });
+    const a1 = await p1.call('attach', { session: ex1.id, cols: 80, rows: 24 });
+    const a2 = await p2.call('attach', { session: ex2.id, cols: 80, rows: 24 });
+    assert.equal(a1.frame.status, 'exited');
+    assert.equal(a2.frame.status, 'exited');
+    // Attaching a live view evicts oldest held exited view (ex1) instead of hitting VIEW_LIMIT.
+    const a3 = await p3.call('attach', { session: live.id, cols: 80, rows: 24 });
+    assert.equal(a3.frame.status, 'running');
+    await p1.call('ping');
+    assert.ok(p1.events.some(e => e.event === 'detach'), 'oldest held view detached');
+    const items = await admin.call('list');
+    const firstItem = items.find(s => s.id === ex1.id);
+    assert.equal(firstItem.viewerCount, 0);
+    assert.equal(firstItem.views[0].reason, 'HELD_VIEW_LIMIT');
+    assert.equal(items.find(s => s.id === ex2.id).viewerCount, 1);
+    assert.equal(items.find(s => s.id === live.id).viewerCount, 1);
+    // Evicted session remains readable and forgettable.
+    assert.ok((await admin.call('snapshot', { session: ex1.id })).lines.join('\n').includes('FIFO_ONE'));
+    await admin.call('forget', { session: ex1.id });
+    await admin.call('close', { session: live.id });
+    await admin.call('forget', { session: live.id });
+    await admin.call('forget', { session: ex2.id });
+    console.log('PASS broker holdOnExit lifecycle, real exited viewer UX, late open gate, and FIFO eviction');
+  }, { VTB_MAX_SESSIONS: '4', VTB_MAX_VIEWS: '2', VTB_RETAIN_SESSIONS: '4', VTB_RETAIN_VIEWS: '2', LOCALAPPDATA: '' });
 }
 
 async function delayedClose() {
@@ -465,6 +570,7 @@ try {
   assert.equal((await cli('info')).health.status, 'offline');
   console.log('PASS failed auto-start diagnosed without publishing a broker');
   await delayedClose();
+  await holdOnExitIntegration();
 } finally {
   for (const socket of sockets) socket.destroy();
   await mcp?.close();

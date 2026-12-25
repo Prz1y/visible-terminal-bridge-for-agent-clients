@@ -34,6 +34,7 @@ await isolated(async ({ cli, info, env }) => {
     const online = await tool('info');
     assert.equal(online.transport, 'local');
     assert.ok(online.capabilities.features.includes('acquire.conversationId'));
+    assert.ok(online.capabilities.features.includes('create.holdOnExit'));
     const [item] = await tool('list');
     assert.equal(item.captureOutput, false);
     assert.equal(item.recoveryMs, 0);
@@ -54,7 +55,28 @@ await isolated(async ({ cli, info, env }) => {
     assert.equal(same.id, bare.id);
     await cli('close', same.id);
     await cli('forget', same.id);
-    console.log('PASS shared creation receipt across MCP and CLI and negotiated capture status');
+    // holdOnExit exposed on MCP terminal_create and CLI new --hold-on-exit
+    await assert.rejects(exec(process.execPath, [cliPath, 'new', '--hold-on-exit', 'invalid'], { cwd, env, windowsHide: true }),
+      error => JSON.parse(error.stderr).error.code === 'INVALID_ARGUMENTS');
+    const holdId = randomUUID();
+    const held = await tool('create', { name: 'held-exit', operationId: holdId, holdOnExit: 'always',
+      program: process.execPath, args: ['-e', "console.log('MCP_HOLD_OK')"] });
+    const heldDup = await cli('new', '--name', 'held-exit', '--operation-id', holdId, '--hold-on-exit', 'always',
+      '--program', process.execPath, '--', '-e', "console.log('MCP_HOLD_OK')");
+    assert.equal(heldDup.id, held.id);
+    await tool('create', { name: 'held-exit', operationId: holdId, holdOnExit: 'onError',
+      program: process.execPath, args: ['-e', "console.log('MCP_HOLD_OK')"] }, 'OPERATION_CONFLICT');
+    let heldSnap;
+    for (let i = 0; i < 100; i++) {
+      heldSnap = await tool('snapshot', { session: held.id });
+      if (heldSnap.status === 'exited') break;
+      await new Promise(resolve => setTimeout(resolve, 40));
+    }
+    assert.equal(heldSnap.status, 'exited');
+    assert.equal(heldSnap.exit.exitCode, 0);
+    assert.ok(heldSnap.lines.join('\n').includes('MCP_HOLD_OK'));
+    await tool('forget', { session: held.id });
+    console.log('PASS shared creation receipt across MCP and CLI, holdOnExit, and negotiated capture status');
     assert.equal(online.brokerInstanceId, info.brokerInstanceId);
     const { lease, control } = await tool('acquire', { session, ttlMs: 60000 });
     const { generation } = control;

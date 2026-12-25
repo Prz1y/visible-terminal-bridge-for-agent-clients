@@ -10,7 +10,7 @@ import { attachTerminal } from '../src/attach.js';
 import { ScreenState } from '../src/screen.js';
 import { rolePermissions } from '../src/protocol.js';
 import { TerminalSession } from '../src/session.js';
-import { attachViewer, closeView, endViews, listViews, resizeViewer, viewerReady } from '../src/views.js';
+import { attachViewer, closeView, endViews, listViews, openView, resizeViewer, viewerReady } from '../src/views.js';
 
 // Cover the default independently of the developer's environment.
 delete process.env.VTB_AUTO_TAKEOVER;
@@ -190,7 +190,7 @@ assert.equal(noHistory.tty.modes.mouseTrackingMode, 'none');
 await noHistory.close();
 console.log('PASS direct wheel history, local scrolling, latest live frame, private boundaries and copy fallback');
 
-// A manual viewer stays open on exit. Its final frame can arrive either
+// A held or manual viewer stays open on exit. Its final frame can arrive either
 // side of the end event, even while a history request is outstanding.
 for (const event of ['exit', 'lost']) {
   const reader = await fixture('observer');
@@ -200,19 +200,67 @@ for (const event of ['exit', 'lost']) {
   assert.match(await reader.text(), /History/);
   const final = { ...initial, revision: initial.revision + 1, grid: initial.grid.slice().reverse() };
   if (event === 'exit') reader.render(final);
-  reader.event(event, { info: { exit: event === 'exit' ? { exitCode: 17 } : null } });
+  reader.event(event, { info: { exit: event === 'exit' ? { exitCode: 17 } : null,
+    ...(event === 'exit' ? { exitedAt: '2026-12-25T16:12:20.000Z' } : { lostAt: '2026-12-25T16:12:20.000Z' }) } });
   if (event === 'lost') {
     reader.render(final);
     pending.resolve({ grid: initial.grid, history: ['STALE_ROW'] });
   }
   const visible = await reader.text();
   assert.match(visible, /^中文/);
-  assert.match(visible, event === 'exit' ? /Exited \(17\)/ : /PTY lost/);
+  assert.match(visible, event === 'exit' ? /Exited \(17\) \d\d:\d\d:\d\d/ : /PTY lost\. Outcome unknown\. \d\d:\d\d:\d\d/);
   assert.doesNotMatch(visible, /STALE_ROW/);
-  assert.equal(reader.tty.modes.mouseTrackingMode, 'none');
+  // Wheel history stays available after exit so scrollback and copy work.
+  assert.equal(reader.tty.modes.mouseTrackingMode, 'vt200');
   await reader.close();
 }
 console.log('PASS final output on exit or loss supersedes frozen and pending history');
+
+// Ended viewer supports wheel scrollback, PgUp/PgDn, Ctrl+] c copy mode, and
+// ignores accidental keys while dismissing cleanly on Enter, q, or Ctrl+] d.
+for (const dismiss of ['\r', 'q', '\x1dd']) {
+  const ended = await fixture('human');
+  const { history } = ended.client.snapshot();
+  ended.event('exit', { info: { exit: { exitCode: 0 }, exitedAt: '2026-12-25T08:09:10.000Z' } });
+  const bar = (await ended.text()).split('\n').at(-1);
+  assert.match(bar, /Exited \(0\) \d\d:\d\d:\d\d/);
+  assert.match(bar, /Ctrl\+\] c Copy/);
+  assert.match(bar, /Enter\/q Close/);
+  assert.equal(ended.tty.modes.mouseTrackingMode, 'vt200');
+  // Ordinary keys, Ctrl+C, arrows, and paste do not close or send input.
+  ended.send('x\x03\x1b[A\x1b[200~pasted\x1b[201~');
+  assert.equal(ended.typed(), '');
+  // Mouse wheel scrolls history while ended.
+  ended.send(up);
+  assert.match(await ended.text(), /History \| 3 lines back/);
+  assert.equal((await ended.text()).split('\n')[0], history.at(-3));
+  ended.send(down);
+  assert.doesNotMatch(await ended.text(), /lines back/);
+  // PgUp opens scrollback and Esc returns to final screen without closing.
+  ended.send('\x1b[5~');
+  assert.match(await ended.text(), /Copy \|/);
+  ended.send('\x1b');
+  await delay(60);
+  assert.doesNotMatch(await ended.text(), /lines back/);
+  // Ctrl+] c enters copy mode, turns off mouse tracking, ignores q/Enter, and Esc exits copy mode.
+  ended.send('\x1dc');
+  assert.match(await ended.text(), /Copy \| 0 lines back/);
+  assert.equal(ended.tty.modes.mouseTrackingMode, 'none');
+  ended.send('q\r');
+  ended.send('\x1b[5~');
+  assert.match(await ended.text(), /Copy \| 8 lines back/);
+  ended.send('\x1dl');
+  assert.doesNotMatch(await ended.text(), /lines back/);
+  assert.equal(ended.tty.modes.mouseTrackingMode, 'vt200');
+  assert.equal(ended.typed(), '');
+  // Explicit dismiss closes cleanly.
+  ended.send(dismiss);
+  await tick();
+  assert.equal(ended.input.isRaw, false);
+  assert.equal(ended.client.listenerCount('event'), 0);
+  ended.tty.dispose();
+}
+console.log('PASS exited viewer wheel scrollback, PgUp/PgDn, copy mode and explicit dismissal');
 
 const pendingReady = deferred();
 const opening = await fixture('human', initial, rolePermissions.human, { ready: pendingReady.promise });
@@ -641,3 +689,207 @@ try {
   fastExit.dispose();
 }
 console.log('PASS a session exit overtaking initial frame preparation is reflected in the attached frame');
+
+// Test holdOnExit policy matrix, fast-exit-before-attach, and held-view FIFO cap.
+{
+  const mkContext = (role, activeViews = 8) => {
+    const events = [];
+    return {
+      access: { role, principalId: randomUUID(), sessions: '*', views: '*', permissions: rolePermissions[role] },
+      limits: { activeViews, retainedViews: activeViews },
+      events,
+      notify(_, event, data) { events.push({ event, ...data }); },
+    };
+  };
+  const openStub = async (ctx, sess, opts = {}) => {
+    let launched;
+    const opening = openView(ctx, sess, opts, view => { launched = view; });
+    await tick();
+    const viewerCtx = mkContext(launched.readOnly ? 'observer' : 'control', ctx.limits.activeViews);
+    const attached = await attachViewer(viewerCtx, sess, { viewId: launched.viewId, viewerPid: process.pid, cols: 90, rows: 24 });
+    // Clear windowId so viewerReady does not spawn powershell on Windows.
+    delete launched.windowId;
+    await viewerReady(launched);
+    const opened = await opening;
+    return { opened, attached, viewerCtx, view: launched };
+  };
+
+  // 1. shouldHoldOnExit policy matrix
+  const policyAlways = new TerminalSession({ program: 'p', holdOnExit: 'always' });
+  policyAlways.status = 'exited';
+  policyAlways.exit = { exitCode: 0 };
+  assert.equal(policyAlways.shouldHoldOnExit(), true);
+  policyAlways.dispose();
+
+  const policyOnError = new TerminalSession({ program: 'p', holdOnExit: 'onError' });
+  policyOnError.status = 'exited';
+  policyOnError.exit = { exitCode: 0 };
+  assert.equal(policyOnError.shouldHoldOnExit(), false);
+  policyOnError.exit = { exitCode: 2 };
+  assert.equal(policyOnError.shouldHoldOnExit(), true);
+  policyOnError.exit = { exitCode: 0, signal: 9 };
+  assert.equal(policyOnError.shouldHoldOnExit(), true);
+  policyOnError.status = 'lost';
+  policyOnError.exit = null;
+  assert.equal(policyOnError.shouldHoldOnExit(), true);
+  policyOnError.dispose();
+
+  const policyNever = new TerminalSession({ program: 'p' });
+  policyNever.status = 'exited';
+  policyNever.exit = { exitCode: 1 };
+  assert.equal(policyNever.shouldHoldOnExit(), false);
+  policyNever.dispose();
+
+  // 2. holdOnExit: 'always' keeps window view attached on exitCode 0; closing view keeps session readable
+  const alwaysSess = new TerminalSession({ program: 'always', holdOnExit: 'always' });
+  alwaysSess.pty = { async resize() {} };
+  const adminCtx = mkContext('control');
+  try {
+    alwaysSess.enqueueOutput('ALWAYS_FINAL_OUTPUT\r\n');
+    await alwaysSess.pending;
+    const { opened, viewerCtx } = await openStub(adminCtx, alwaysSess);
+    assert.equal(opened.kind, 'window');
+    assert.equal(opened.state, 'attached');
+    alwaysSess.status = 'exited';
+    alwaysSess.exit = { exitCode: 0 };
+    endViews(alwaysSess, { keepManual: true, keepAll: alwaysSess.shouldHoldOnExit() });
+    const after = listViews(adminCtx, alwaysSess);
+    assert.equal(after.viewerCount, 1);
+    assert.equal(after.views[0].state, 'attached');
+    assert.equal(alwaysSess.status, 'exited');
+    closeView(opened.viewId);
+    assert.equal(viewerCtx.viewer, null);
+    assert.equal(listViews(adminCtx, alwaysSess).viewerCount, 0);
+    const snap = await alwaysSess.snapshot();
+    assert.equal(snap.status, 'exited');
+    assert.ok(snap.lines.join('\n').includes('ALWAYS_FINAL_OUTPUT'));
+  } finally {
+    endViews(alwaysSess, { forget: true });
+    alwaysSess.dispose();
+  }
+
+  // 3. holdOnExit: 'onError' disconnects window on exit 0, holds on nonzero and lost
+  for (const scenario of [
+    { name: 'zero', status: 'exited', exit: { exitCode: 0 }, expected: 'disconnected' },
+    { name: 'nonzero', status: 'exited', exit: { exitCode: 1 }, expected: 'attached' },
+    { name: 'lost', status: 'lost', exit: null, expected: 'attached' },
+  ]) {
+    const s = new TerminalSession({ program: 'err-' + scenario.name, holdOnExit: 'onError' });
+    s.pty = { async resize() {} };
+    try {
+      const { opened } = await openStub(adminCtx, s);
+      s.status = scenario.status;
+      s.exit = scenario.exit;
+      endViews(s, { keepManual: true, keepAll: s.shouldHoldOnExit() });
+      const [v] = listViews(adminCtx, s).views;
+      assert.equal(v.state, scenario.expected, scenario.name);
+      if (scenario.expected === 'disconnected') assert.equal(v.reason, 'SESSION_EXITED');
+      assert.equal(v.viewId, opened.viewId);
+    } finally {
+      endViews(s, { forget: true });
+      s.dispose();
+    }
+  }
+
+  // 4. Fast-exit-before-attach race: openView succeeds on exited holdOnExit session (and mid-closing),
+  // delivering final output + readOnly view; refused on holdOnExit: 'never' or onError exit 0.
+  const fastAlways = new TerminalSession({ program: 'fast-always', holdOnExit: 'always' });
+  const fastNever = new TerminalSession({ program: 'fast-never', holdOnExit: 'never' });
+  const fastZeroErr = new TerminalSession({ program: 'fast-zero-err', holdOnExit: 'onError' });
+  const fastLostErr = new TerminalSession({ program: 'fast-lost-err', holdOnExit: 'onError' });
+  const fastClosing = new TerminalSession({ program: 'fast-closing', holdOnExit: 'always' });
+  try {
+    fastAlways.enqueueOutput('FAST_EXIT_VISIBLE\r\n');
+    await fastAlways.pending;
+    fastAlways.status = 'exited';
+    fastAlways.exit = { exitCode: 0 };
+    const res = await openStub(adminCtx, fastAlways);
+    assert.equal(res.opened.state, 'attached');
+    assert.equal(res.opened.readOnly, true);
+    assert.equal(res.attached.frame.status, 'exited');
+    assert.equal(res.attached.frame.exit.exitCode, 0);
+    assert.ok(res.attached.frame.rows.join('\n').includes('FAST_EXIT_VISIBLE'));
+
+    fastNever.status = 'exited';
+    fastNever.exit = { exitCode: 0 };
+    await assert.rejects(openView(adminCtx, fastNever, {}, () => {}), { code: 'SESSION_EXITED' });
+
+    fastZeroErr.status = 'exited';
+    fastZeroErr.exit = { exitCode: 0 };
+    await assert.rejects(openView(adminCtx, fastZeroErr, {}, () => {}), { code: 'SESSION_EXITED' });
+
+    fastLostErr.status = 'lost';
+    fastLostErr.exit = null;
+    const lostRes = await openStub(adminCtx, fastLostErr);
+    assert.equal(lostRes.opened.state, 'attached');
+    assert.equal(lostRes.opened.readOnly, true);
+    assert.equal(lostRes.attached.frame.status, 'lost');
+
+    // Mid-flush closing state settles to exited before openView decides
+    fastClosing.ended = true;
+    fastClosing.status = 'closing';
+    let launchedClosing;
+    const closingPromise = openView(adminCtx, fastClosing, {}, view => { launchedClosing = view; });
+    await tick();
+    assert.equal(launchedClosing, undefined);
+    fastClosing.status = 'exited';
+    fastClosing.exit = { exitCode: 0 };
+    fastClosing.emit('end');
+    await tick();
+    assert.ok(launchedClosing && launchedClosing.readOnly);
+    const closingViewer = mkContext('observer');
+    await attachViewer(closingViewer, fastClosing, { viewId: launchedClosing.viewId, viewerPid: process.pid, cols: 80, rows: 24 });
+    delete launchedClosing.windowId;
+    await viewerReady(launchedClosing);
+    assert.equal((await closingPromise).state, 'attached');
+  } finally {
+    for (const s of [fastAlways, fastNever, fastZeroErr, fastLostErr, fastClosing]) {
+      endViews(s, { forget: true });
+      s.dispose();
+    }
+  }
+
+  // 5. Held Exited Views FIFO eviction cap prevents starving live sessions
+  const capAdmin = mkContext('control', 2);
+  const h1 = new TerminalSession({ program: 'h1', holdOnExit: 'always' });
+  const h2 = new TerminalSession({ program: 'h2', holdOnExit: 'always' });
+  const h3 = new TerminalSession({ program: 'h3', holdOnExit: 'always' });
+  const live = new TerminalSession({ program: 'live' });
+  live.pty = { async resize() {} };
+  try {
+    for (const s of [h1, h2, h3]) {
+      s.enqueueOutput('OUT_' + s.program + '\r\n');
+      await s.pending;
+      s.status = 'exited';
+      s.exit = { exitCode: 0 };
+    }
+    const r1 = await openStub(capAdmin, h1);
+    const r2 = await openStub(capAdmin, h2);
+    assert.equal(listViews(capAdmin, h1).viewerCount, 1);
+    assert.equal(listViews(capAdmin, h2).viewerCount, 1);
+    // 3rd held exited view evicts oldest (h1) via FIFO
+    const r3 = await openStub(capAdmin, h3);
+    assert.equal(listViews(capAdmin, h1).viewerCount, 0);
+    assert.equal(listViews(capAdmin, h1).views[0].reason, 'HELD_VIEW_LIMIT');
+    assert.ok(r1.viewerCtx.events.some(e => e.event === 'detach'));
+    assert.equal(listViews(capAdmin, h2).viewerCount, 1);
+    assert.equal(listViews(capAdmin, h3).viewerCount, 1);
+    // Evicted session remains snapshottable
+    assert.ok((await h1.snapshot()).lines.join('\n').includes('OUT_h1'));
+    // Opening a live view evicts oldest remaining held view (h2) instead of throwing VIEW_LIMIT
+    const liveRes = await openStub(capAdmin, live);
+    assert.equal(liveRes.opened.state, 'attached');
+    assert.equal(listViews(capAdmin, h2).viewerCount, 0);
+    assert.equal(listViews(capAdmin, h2).views[0].reason, 'HELD_VIEW_LIMIT');
+    assert.ok(r2.viewerCtx.events.some(e => e.event === 'detach'));
+    assert.equal(listViews(capAdmin, h3).viewerCount, 1);
+    assert.equal(listViews(capAdmin, live).viewerCount, 1);
+    assert.ok(r3.opened.state === 'attached');
+  } finally {
+    for (const s of [h1, h2, h3, live]) {
+      endViews(s, { forget: true });
+      s.dispose();
+    }
+  }
+  console.log('PASS holdOnExit policies, fast-exit-before-attach, and held exited view FIFO eviction cap');
+}

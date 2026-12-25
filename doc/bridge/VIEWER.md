@@ -113,8 +113,24 @@ Each reported step moves three lines. Other viewers and the program keep
 running. The status bar shows `History` and the distance from the frozen
 screen. Scroll back to the bottom or press **Esc** to see the latest output.
 Typing while browsing stays local. If the PTY exits or is lost during
-review, a manual attachment leaves the frozen view and shows the last
-available screen. A lost PTY has no confirmed exit code.
+review, a held or manual attachment leaves the frozen view and shows the last
+available screen in read-only ended state with the exit code and local time
+(`HH:MM:SS`). A lost PTY has no confirmed exit code.
+
+While ended, mouse wheel scrolling, **PgUp/PgDn**, and **Ctrl+]** then **c**
+(copy mode) continue to work so you can inspect and copy scrollback without
+closing the window. Press **Esc** (or **Ctrl+]** then **l**) to return to the
+final screen, and press **Enter**, **q**, or **Ctrl+]** then **d** to dismiss
+the viewer. Dismissing only disconnects the viewer; the exited session remains
+readable via `snapshot` until forgotten.
+
+When a session is created with `holdOnExit: "always"` or
+`holdOnExit: "onError"` (nonzero exit, signal, or lost PTY), all attached views
+stay open after exit and `open` can still attach a read-only held view if the
+program exited before attach completed. Held exited views share a bounded FIFO
+cap (matching `activeViews`, default 16); when full or when a live session
+needs view capacity, the oldest held exited view is detached with
+`HELD_VIEW_LIMIT` so live sessions are never starved.
 
 Press **Ctrl+]**, release it, then press **c** to switch to copy mode at
 the current position. This turns off mouse reporting so you can select text

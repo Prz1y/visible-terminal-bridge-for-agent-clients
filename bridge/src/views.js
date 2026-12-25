@@ -9,6 +9,8 @@ import { launch, windowOperation } from './windows-terminal.js';
 // in primary-view election, in handshake order (independent of launch order).
 const records = new Map();
 const connected = new Set();
+// FIFO queue of active/opening views held open on exited or lost sessions.
+const heldExitedViews = new Set();
 
 function primary(session) {
   return [...connected].find(view => view.session === session && !view.readOnly && allowed(view.context, 'resize'));
@@ -28,13 +30,45 @@ export function listViews(context, session) {
   return { viewerCount: views.filter(view => view.state === 'attached').length, views };
 }
 
+function trackHeldView(view) {
+  heldExitedViews.add(view);
+  const maxHeld = view.activeLimit ?? 16;
+  while (heldExitedViews.size > maxHeld) {
+    const oldest = heldExitedViews.values().next().value;
+    if (oldest === view) break;
+    disconnect(oldest, 'HELD_VIEW_LIMIT');
+  }
+}
+
 function record(context, session, kind, readOnly, automatic) {
-  const active = [...records.values()].filter(view => view.session === session &&
-    (view.state === 'opening' || view.state === 'attached'));
-  requireValue(active.length < context.limits.activeViews, 'VIEW_LIMIT', 'Active view capacity reached for this session.');
+  const isActive = view => view.state === 'opening' || view.state === 'attached';
+  const sessionActive = () => [...records.values()].filter(view => view.session === session && isActive(view));
+  const totalActive = () => [...records.values()].filter(isActive).length;
+  const isExitedSession = session.status === 'exited' || session.status === 'lost';
+  // Never let held exited views starve live sessions or exceed the held cap.
+  if (isExitedSession) {
+    while (heldExitedViews.size >= context.limits.activeViews) {
+      const oldest = heldExitedViews.values().next().value;
+      if (!oldest) break;
+      disconnect(oldest, 'HELD_VIEW_LIMIT');
+    }
+  } else {
+    while (totalActive() >= context.limits.activeViews && heldExitedViews.size > 0) {
+      const oldest = heldExitedViews.values().next().value;
+      if (!oldest) break;
+      disconnect(oldest, 'HELD_VIEW_LIMIT');
+    }
+  }
+  while (sessionActive().length >= context.limits.activeViews) {
+    const oldestOnSession = [...heldExitedViews].find(view => view.session === session);
+    if (!oldestOnSession) break;
+    disconnect(oldestOnSession, 'HELD_VIEW_LIMIT');
+  }
+  requireValue(sessionActive().length < context.limits.activeViews, 'VIEW_LIMIT', 'Active view capacity reached for this session.');
   const view = { viewId: randomUUID(), ownerId: context.access.principalId, session, kind, readOnly, autoTakeover: automatic, state: 'opening',
-    retention: context.limits.retainedViews };
+    retention: context.limits.retainedViews, activeLimit: context.limits.activeViews };
   records.set(view.viewId, view);
+  if (isExitedSession) heldExitedViews.add(view);
   view.timer = setTimeout(() => {
     if (view.state === 'opening') disconnect(view, 'ATTACH_TIMEOUT');
   }, 12000);
@@ -69,23 +103,38 @@ function attached(view) {
   view.session.emit('state', 'attached', view);
 }
 
-export function openView(context, session, { tabOf, requestId = 'default', readOnly = false, autoTakeover: requested }) {
-  session.ensureRunning();
+export async function openView(context, session, { tabOf, requestId = 'default', readOnly = false, autoTakeover: requested }, launcher = launch) {
+  if (session.status === 'closing' && session.ended && !session.closeRequested && session.holdOnExit !== 'never') {
+    await new Promise(resolve => {
+      const done = () => {
+        session.off('end', done);
+        session.off('dispose', done);
+        resolve();
+      };
+      session.once('end', done);
+      session.once('dispose', done);
+      if (session.status !== 'closing' || session.disposed) done();
+    });
+  }
+  const holdingExited = session.status !== 'running' && !session.closeRequested && session.shouldHoldOnExit();
+  if (!holdingExited) session.ensureRunning();
+  requireValue(!session.disposed, 'SESSION_NOT_FOUND', 'No such terminal session.');
   requireValue(typeof requestId === 'string' && requestId.length > 0 && requestId.length <= 128,
     'INVALID_REQUEST_ID', 'Use a nonempty request ID of at most 128 characters.');
   const host = tabOf === undefined ? null : findView(tabOf);
   requireValue(!host || host.state === 'attached' && host.windowId,
     'INVALID_HOST', 'Target an attached bridge-launched window or tab.');
   const kind = host ? 'tab' : 'window';
-  const automatic = readOnly || (autoTakeover() && requested !== false);
+  const effectiveReadOnly = readOnly || (holdingExited && !session.envRecipient);
+  const automatic = effectiveReadOnly || (autoTakeover() && requested !== false);
   for (const view of records.values()) {
     if (view.session === session && visibleView(context, view) && view.kind === kind && view.requestId === requestId &&
-        view.readOnly === readOnly && view.autoTakeover === automatic && (!host || host.windowId === view.windowId)) {
+        view.readOnly === effectiveReadOnly && view.autoTakeover === automatic && (!host || host.windowId === view.windowId)) {
       if (view.state === 'opening') return view.opening;
       if (view.state === 'attached') return openResult(view);
     }
   }
-  const view = record(context, session, kind, readOnly, automatic);
+  const view = record(context, session, kind, effectiveReadOnly, automatic);
   view.requestId = requestId;
   view.windowId = host?.windowId || `vtb-${view.viewId}`;
   view.expectedHandle = host?.identity?.hwnd;
@@ -95,7 +144,7 @@ export function openView(context, session, { tabOf, requestId = 'default', readO
     if (view.state === 'opening') disconnect(view, reason);
   };
   try {
-    launch(view, fail);
+    launcher(view, fail);
   } catch {
     fail('LAUNCH_FAILED');
   }
@@ -105,6 +154,7 @@ export function openView(context, session, { tabOf, requestId = 'default', readO
 function disconnect(view, reason) {
   const { session, context, listeners } = view;
   const wasPrimary = primary(session) === view;
+  heldExitedViews.delete(view);
   if (context) {
     context.viewer = null;
     if (reason) context.notify(view, 'detach');
@@ -139,10 +189,15 @@ export function closeView(viewId) {
   return describe(view);
 }
 
-export function endViews(session, { forget = false, keepManual = false } = {}) {
-  for (const view of records.values()) {
-    if (view.session !== session || keepManual && view.kind === 'manual') continue;
-    if (view.state === 'attached' || view.state === 'opening') {
+export function endViews(session, { forget = false, keepManual = false, keepAll = false } = {}) {
+  for (const view of [...records.values()]) {
+    if (view.session !== session) continue;
+    const activeView = view.state === 'attached' || view.state === 'opening';
+    if (!forget && activeView && (keepAll || keepManual && view.kind === 'manual')) {
+      trackHeldView(view);
+      continue;
+    }
+    if (activeView) {
       disconnect(view, session.status === 'lost' ? 'SESSION_LOST' : 'SESSION_EXITED');
     }
     if (forget) records.delete(view.viewId);

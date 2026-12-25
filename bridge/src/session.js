@@ -52,12 +52,14 @@ function keySequence(name, modes) {
 }
 
 export class TerminalSession extends EventEmitter {
-  constructor({ name, program, cols = 100, rows = 30, envRecipient = null, captureOutput = false }) {
+  constructor({ name, program, cols = 100, rows = 30, envRecipient = null, captureOutput = false, holdOnExit = 'never' }) {
     super();
     validateSize(cols, rows);
+    requireValue(['never', 'onError', 'always'].includes(holdOnExit), 'INVALID_PARAMS', 'Invalid holdOnExit policy.');
     this.id = randomUUID();
     this.name = name || this.id.slice(0, 8);
     this.program = program;
+    this.holdOnExit = holdOnExit;
     this.status = 'running';
     this.exit = null;
     this.createdAt = new Date().toISOString();
@@ -172,6 +174,15 @@ export class TerminalSession extends EventEmitter {
       status: this.status, exit: this.exit, size: { cols: this.terminal.cols, rows: this.terminal.rows },
       control: { ...this.control },
     };
+  }
+
+  shouldHoldOnExit() {
+    if (this.holdOnExit === 'always') return true;
+    if (this.holdOnExit === 'onError') {
+      return this.status === 'lost' ||
+        Boolean(this.exit && (this.exit.exitCode !== 0 || this.exit.signal != null));
+    }
+    return false;
   }
 
   ensureRunning() {

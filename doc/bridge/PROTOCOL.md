@@ -90,13 +90,13 @@ session scope. A view grant never widens the session scope.
 | output | `history` on the exact session. Opt-in PTY output by UTF-8 byte cursor. See [capture and gaps](OUTPUT.md). |
 | subscribe, unsubscribe | `read` on the session. Return an initial structured snapshot, then ordered [screen and control events](SCREEN.md) until cancellation, disconnect or forget. |
 | logs | `read` and `audit` on the session, plus `history` and `recording` for a content timeline. [Journal status, pagination, gaps and offline export](AUDIT.md). |
-| create | `create`. Each env reference additionally requires `secret-use` and matching recipient, variable and any bound creation UUID. Optional `captureOutput: true` needs `history` and excludes env references. |
+| create | `create`. Each env reference additionally requires `secret-use` and matching recipient, variable and any bound creation UUID. Optional `captureOutput: true` needs `history` and excludes env references. Optional `holdOnExit` (`never`, `onError`, `always`) keeps views open after exit or loss without faking `running`. |
 | secret, revoke-secret | Operator `secret`. Register through a trusted input channel, or invalidate a pending reference. |
 | secret-status | `read`, `secret-use` or `secret`. Status only, restricted to the recipient and local control role. |
 | acquire, renew, release | `lease` on the session. Delegated labels come from the grant. Renew requires the current lease and generation. Optional `ttlMs` applies on acquisition or renewal. |
 | input | `input` and current principal's lease. One of text, one line or named keys. Optional generation, operationId, revision guard and one observation mode. Quiet must be shorter than timeout. |
 | operation-status | `read` on the session. Query one input UUID for the authenticated principal and conversation. |
-| open | `open` permits a local operator window or tab. Pass `readOnly: true` for an observer. The default is interactive. A tab also needs visibility of the host view and its session. Every view descriptor reports its `readOnly` flag. See [native viewers](VIEWER.md). |
+| open | `open` permits a local operator window or tab. Pass `readOnly: true` for an observer. The default is interactive. When `holdOnExit` applies to an already-exited or lost session, `open` attaches a read-only held view for its final screen. A tab also needs visibility of the host view and its session. Every view descriptor reports its `readOnly` flag. See [native viewers](VIEWER.md). |
 | focus, close-view | `focus` or `close-view` on a visible view. Closing another principal's view also needs `close-others`. Agents cannot detach a view holding human control, even one they opened. Closing a view preserves the PTY. |
 | attach, view-ready, detach | `attach` on the session. Create a manual viewer, acknowledge rendering, release the connection's view. Omit viewerPid for an immediately ready manual view. Only the local operator can bind a pending desktop launch. |
 | human-input, human-takeover, human-grant | `human-input` on the bound view. Actual input takes control by default. With automatic takeover disabled, an active agent lease requires an explicit human takeover first. |
@@ -133,6 +133,7 @@ the capabilities of the connected broker as well as its own.
 | `wait.fresh` | [Fresh text matching](INPUT.md#waiting-for-text) on observed input and waits with a baseline. |
 | `create.once` | [Creation deduplication](INPUT.md#once-per-terminal-creation) for a supplied operation UUID. |
 | `create.conversationId` | `create` accepts a chat UUID and compares it when checking an operation retry. |
+| `create.holdOnExit` | `create` accepts `holdOnExit: "never" \| "onError" \| "always"` (default `"never"`). Matching exits or lost PTYs keep attached views open in read-only ended state and allow late `open` after a fast exit; held exited views are FIFO-evicted (`HELD_VIEW_LIMIT`) so live sessions are never starved. |
 | `grant.requireConversation` | The operator may issue [shared agent grants](ACCESS.md#shared-agent-grants) with `requireConversation: true`. These grants carry this field in `access` and require matching clients. |
 | `list.details` | `list({details:true})` adds `captureOutput` and `recoveryMs`. A zero grace period means the PTY has no pending owner-loss protection. |
 | `logs.details` | `logs({details:true})` includes session-scoped conversation tags where available. |

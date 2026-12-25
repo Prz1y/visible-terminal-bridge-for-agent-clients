@@ -101,7 +101,7 @@ async function newSession(context, request) {
   // exactly the options that will reach the backend, before consuming refs.
   const params = {
     program: process.platform === 'win32' ? 'powershell.exe' : process.env.SHELL || '/bin/sh',
-    args: [], cols: 100, rows: 30, envRefs: {}, wsl: false, captureOutput: false, ...request,
+    args: [], cols: 100, rows: 30, envRefs: {}, wsl: false, captureOutput: false, holdOnExit: 'never', ...request,
     cwd: path.resolve(request.cwd || process.cwd()), operationId: request.operationId?.toLowerCase(),
   };
   const key = params.operationId && principalId + '/' + params.operationId;
@@ -123,7 +123,7 @@ async function newSession(context, request) {
   }
   requireValue(starting.size + sessions.size - retained.size < health.limits.activeSessions,
     'SESSION_LIMIT', 'Active session capacity reached. Inspect active sessions.');
-  const { name, args, cols, rows, captureOutput, program, cwd } = params;
+  const { name, args, cols, rows, captureOutput, holdOnExit, program, cwd } = params;
   requireValue(typeof program === 'string' && program.length > 0 && Array.isArray(args) &&
     args.every(argument => typeof argument === 'string'), 'INVALID_PROGRAM', 'Specify a program and string arguments.');
   requireValue(name === undefined || typeof name === 'string' && name.trim().length > 0 &&
@@ -136,7 +136,7 @@ async function newSession(context, request) {
   requireValue(!captureOutput || !envRecipient,
     'PRIVATE_SESSION', 'Output capture cannot be combined with private environment references.');
   const env = childEnvironment(params, principalId);
-  const session = new TerminalSession({ name, program, cols, rows, envRecipient, captureOutput });
+  const session = new TerminalSession({ name, program, cols, rows, envRecipient, captureOutput, holdOnExit });
   // Capture the authenticated creator once, independently of subsequent leases.
   const { displayName, role } = context.access;
   session.createdBy = { principalId, displayName, role };
@@ -200,7 +200,7 @@ function registerSession(session, principalId) {
   lifecycle(session, 'created', null, principalId);
   const retain = () => {
     lifecycle(session, session.status);
-    endViews(session, { keepManual: !session.closeRequested });
+    endViews(session, { keepManual: !session.closeRequested, keepAll: !session.closeRequested && session.shouldHoldOnExit() });
     retained.add(session);
     if (retained.size > health.limits.retainedSessions) forget(retained.values().next().value);
   };

@@ -25,7 +25,7 @@ await isolated(async ({ cli, info, registration, peer, hello }) => {
   await c.denied('INVALID_PARAMS', 'hello', { ...hello, requireCapabilities: Array(65).fill('list') });
   await c.denied('AUTHENTICATION_FAILED', 'ping');
   const params = { ...hello, minProtocol: 1, maxProtocol: 3, requireCapabilities:
-    ['snapshot', 'list', 'list.details', 'logs.details', 'input.handoff', 'create.once', 'wait.fresh'] };
+    ['snapshot', 'list', 'list.details', 'logs.details', 'input.handoff', 'create.once', 'wait.fresh', 'create.holdOnExit'] };
   const guard = { brokerInstanceId: registration.brokerInstanceId };
   await c.denied('STALE_INSTANCE', 'hello', params, { brokerInstanceId: randomUUID() });
   conforms('request.hello', { id: 8, method: 'hello', params, ...guard });
@@ -74,7 +74,11 @@ await isolated(async ({ cli, info, registration, peer, hello }) => {
   await c.denied('INVALID_PARAMS', 'snapshot', { session, history: '0' });
   await c.denied('INVALID_PARAMS', 'acquire', { session: name, agent: 'test' });
   await c.denied('INVALID_PARAMS', 'close', { session: name });
+  for (const mode of ['never', 'onError', 'always']) {
+    conforms('request.create', { id: 9, method: 'create', params: { holdOnExit: mode } });
+  }
   await c.denied('INVALID_PARAMS', 'create', { program: 'bad', extra: true });
+  await c.denied('INVALID_PARAMS', 'create', { holdOnExit: 'bad' });
   await c.denied('INVALID_PARAMS', 'input', { session, lease: randomUUID(), line: '', text: '' });
   await c.denied('INVALID_REQUEST', 'list', {}, { extra: true });
   await c.denied('STALE_INSTANCE', 'list', {}, { brokerInstanceId: randomUUID() });
@@ -198,8 +202,10 @@ await isolated(async ({ peer, hello, file }) => {
   assert.equal(entry.createdBy.displayName, 'creator');
   assert.equal(entry.createdBy.principalId, credentials.principalId);
   assert.equal((await a.call('create', { ...request, operationId: request.operationId.toUpperCase() })).id, first.id);
+  assert.equal((await a.call('create', { ...request, holdOnExit: 'never' })).id, first.id);
   assert.equal((await admin.call('list', { status: 'active' })).length, 1);
   await a.denied('OPERATION_CONFLICT', 'create', { ...request, cols: 99 });
+  await a.denied('OPERATION_CONFLICT', 'create', { ...request, holdOnExit: 'always' });
   await a.denied('SESSION_LIMIT', 'create', { ...request, operationId: randomUUID() });
   await admin.call('close', { session: first.id });
 

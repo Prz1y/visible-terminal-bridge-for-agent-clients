@@ -33,13 +33,13 @@
 | output | 精确会话的 `history`。按 UTF-8 字节游标读取已启用的 PTY 输出。参见[采集与缺口](OUTPUT.zh-CN.md)。 |
 | subscribe, unsubscribe | 会话的 `read`。先返回结构化快照，再按顺序发送[屏幕和控制事件](SCREEN.zh-CN.md)，直到取消、断开或忘记会话。 |
 | logs | 会话的 `read` 和 `audit`，查看内容时间线还需 `history` 和 `recording`。参见[日志状态、分页、缺口和离线导出](AUDIT.zh-CN.md)。 |
-| create | `create`。每个环境变量引用另需 `secret-use`，接收方、变量和绑定的创建 UUID 必须匹配。可选的 `captureOutput: true` 需要 `history`，与环境变量引用互斥。 |
+| create | `create`。每个环境变量引用另需 `secret-use`，接收方、变量和绑定的创建 UUID 必须匹配。可选的 `captureOutput: true` 需要 `history`，与环境变量引用互斥。可选的 `holdOnExit`（`never`、`onError`、`always`）在进程退出或丢失后保留视图，且仍如实上报 `exited`/`lost`。 |
 | secret, revoke-secret | 操作员 `secret`。通过可信输入通道登记，或使待用引用失效。 |
 | secret-status | `read`、`secret-use` 或 `secret`。只返回状态，限接收方和本地 control 角色。 |
 | acquire, renew, release | 会话的 `lease`。委派显示名来自授权。续租需要当前租约和代次。申请和续租均可指定 `ttlMs`。 |
 | input | `input` 和当前主体的有效租约。文本、单行命令或命名按键三选一。可指定代次、operationId、屏幕版本保护和一种观察模式。静默期必须短于超时。 |
 | operation-status | 会话的 `read`。按认证主体及对话查询一个输入 UUID 的回执。 |
-| open | `open` 允许启动本地操作员窗口或标签页。旁观传 `readOnly: true`，默认为交互。打开标签页还需能看到宿主视图和所属会话。每个视图描述都含 `readOnly` 标记。见[原生查看器](VIEWER.zh-CN.md)。 |
+| open | `open` 允许启动本地操作员窗口或标签页。旁观传 `readOnly: true`，默认为交互。若已退出或丢失的会话满足 `holdOnExit`，`open` 允许打开只读保留视图查看最终画面。打开标签页还需能看到宿主视图和所属会话。每个视图描述都含 `readOnly` 标记。见[原生查看器](VIEWER.zh-CN.md)。 |
 | focus, close-view | 可见视图上的 `focus` 或 `close-view`。关闭其他主体的视图还要 `close-others`。即使视图由 Agent 打开，Agent 也不能分离持有人工控制权的视图。关闭视图保留 PTY。 |
 | attach, view-ready, detach | 会话的 `attach`。建立手动查看器、确认渲染、释放本连接的视图。省略 viewerPid 时手动视图立即就绪。只有本地操作员可绑定待连接的桌面视图。 |
 | human-input, human-takeover, human-grant | 绑定视图的 `human-input`。默认实际输入即接管。禁用自动接管且 Agent 租约有效时，需要人先显式接管。 |
@@ -65,6 +65,7 @@
 | `wait.fresh` | 观察输入及带基线的等待使用[新文本匹配](INPUT.zh-CN.md#等待文本)。 |
 | `create.once` | 提供操作 UUID 时进行[创建去重](INPUT.zh-CN.md#每次创建只启动一个终端)。 |
 | `create.conversationId` | `create` 接收对话 UUID，检查操作重试时也比较该字段。 |
+| `create.holdOnExit` | `create` 接收 `holdOnExit: "never" \| "onError" \| "always"`（默认 `"never"`）。命中退出或丢失条件时，已连接视图保持只读结束状态，且支持短命令快速退出后补开视图；保留的已退出视图按 FIFO 淘汰（`HELD_VIEW_LIMIT`），绝不挤占活跃会话。 |
 | `grant.requireConversation` | 操作员可为[共享 Agent 授权](ACCESS.zh-CN.md#多个对话共用一份授权)指定 `requireConversation: true`。此类授权在 `access` 中携带该字段，客户端也需支持。 |
 | `list.details` | `list({details:true})` 增加 `captureOutput` 和 `recoveryMs`。宽限期为零表示原所有者丢失时没有恢复保护。 |
 | `logs.details` | `logs({details:true})` 在有记录时包含会话范围的对话标签。 |
