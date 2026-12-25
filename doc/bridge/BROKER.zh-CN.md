@@ -48,7 +48,7 @@ Windows 会报告 PowerShell 验证失败的阶段。准备运行目录时，冷
 | `exited` | 已观察到本地 PTY 退出。检查 `exit`、`exitedAt` 和最终画面。 |
 | `lost` | PTY 所有权结束但没有退出证据。检查 `lostAt`。最后可用画面仍可读取，`exit` 为 null。 |
 
-`createdAt` 和结束时间均为 UTC。记录只描述本地启动的程序。`sshConnection` 和 `remoteTask` 都保持 `unknown`。shell 存活、本地 SSH 退出或 Broker 重启，都无法确认远程结果。继续操作前另查远程证据。
+`createdAt` 和结束时间均为 UTC。记录只描述本地启动的程序。会话上下文（`commandKind`、`target`、`targetSource`、`remoteTask`、`taskSource`）仅在创建时记录经脱敏白名单校验的声明值或静态解析的 `ssh`/`scp`/`sftp` 目标，绝不保存原始参数或凭据。shell 存活、本地 SSH 退出或 Broker 重启，都无法确认远程结果。继续操作前另查远程证据。
 
 ## 两种恢复选项
 

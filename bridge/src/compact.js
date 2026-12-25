@@ -3,6 +3,14 @@
 function session(value) {
   const out = { ...value, control: { ...value.control } };
   for (const key of ['exit', 'exitedAt', 'lostAt']) if (out[key] === null) delete out[key];
+  if (out.target === null) {
+    delete out.target;
+    delete out.targetSource;
+  }
+  if (out.remoteTask === null) {
+    delete out.remoteTask;
+    delete out.taskSource;
+  }
   for (const key of ['agent', 'viewId', 'principalId', 'expiresAt']) {
     if (out.control[key] === null) delete out.control[key];
   }
@@ -13,6 +21,11 @@ function session(value) {
     delete out.createdAt;
     delete out.program;
     delete out.name;
+    delete out.commandKind;
+    delete out.target;
+    delete out.targetSource;
+    delete out.remoteTask;
+    delete out.taskSource;
   }
   return out;
 }

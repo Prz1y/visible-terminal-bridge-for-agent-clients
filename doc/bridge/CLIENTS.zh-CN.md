@@ -59,7 +59,7 @@ $held.lease | vt-bridge release $id --conversation-id $chat --lease-stdin
 - 用 `since`、`wait --after` 或带 `--expect` 及一次观察的写入复用最后一个准确版本。空闲终端优先用 `events` 加上次控制代次和超时来等变化，减少轮询。与 Broker 协商[实时增量](PROTOCOL.zh-CN.md#可选的实时增量)。先应用 `scrollUp` 再改行。收到完整响应时替换基线。完整等待和输入观察可能省略 `incremental`。
 - `lineBlocks` 和 `historyBlocks` 可以代替行和历史。字符串展开成一行，`{repeat,text}` 精确重复，`{prefix,values,suffix}` 按 values 顺序每个值生成一行。原样拼接前缀、值和后缀。可见屏幕用空字符串补齐到 `size.rows`，历史不补行。保留真实尾随空格。
 - 结构化 `layout` 按从零开始的行号记录特例。默认每列一个 Unicode 码点，行末为空单元格。`spans` 从 `col` 开始，覆盖 `count` 个字形，使用指定宽度（默认 1）、颜色和样式。`joined` 的每对值为单个字形的列号和码点数。`empty` 的每对值为用空格表示的行内空白单元格的列号和宽度。遵循 `wrapped` 和逐行 `cols`。有变化的行整体替换旧行及其布局。
-- 缺失的终端模式为 false，鼠标跟踪为 `none`。省略的可选控制者字段、退出时间及结果为 null。缺失的控制标记为 false。只从匹配的增量基线继承名称、程序和创建时间。事件先合并 `info` 再应用快照。审计页对每条记录先应用 `common`，再应用记录自己的字段。
+- 缺失的终端模式为 false，鼠标跟踪为 `none`。省略的可选控制者字段、退出时间及结果为 null。省略的 `target` 或 `remoteTask` 为 null 且对应来源为 `unknown`。缺失的控制标记为 false。只从匹配的增量基线继承不可变的会话标识字段（名称、程序、创建时间与上下文）。事件先合并 `info` 再应用快照。审计页对每条记录先应用 `common`，再应用记录自己的字段。
 - 高速 SOL 类日志可用[分页输出或连续导出](OUTPUT.zh-CN.md)。只有显式导出才会写入本地采集文件。
 
 已装 Python 和 tiktoken 时，运行 `npm run test:compact -- --measure` 可复现大小对比。普通测试和运行都不需要这两项。统计对象为面向模型的合成结果文本和序列化工具定义。实际计费取决于宿主和分词器。

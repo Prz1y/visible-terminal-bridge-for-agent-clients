@@ -22,7 +22,9 @@ command line, ordinary terminal input or MCP tool arguments.
   An unbound self-registration permits one variable chosen at launch.
   `ttlMs` ranges from 1,000 to 300,000 and defaults to 300,000.
 * Use structured `create` parameters with `program`, `args` and
-  `envRefs: { NAME: reference }`. Supply the matching `operationId` when
+  `envRefs: { NAME: reference }`. Optional `target` and `remoteTask` carry
+  sanitized nonsecret context only; never place passwords, tokens or key
+  paths in them. Supply the matching `operationId` when
   bound. It restricts reference use. On a broker advertising `create.once`,
   this ID also [deduplicates creation](INPUT.md#once-per-terminal-creation).
   Operation UUID case is immaterial. Keep the exact one-use reference.

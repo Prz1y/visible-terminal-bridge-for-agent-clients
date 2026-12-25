@@ -16,7 +16,7 @@
     "schema": "node src/schema.js",
     "test:access": "node test/access.js",
     "test:bindings": "node test/bindings.js",
-    "test:protocol": "node test/protocol.js",
+    "test:protocol": "node test/context.js && node test/protocol.js",
     "test:pty": "node test/pty.js",
     "test:broker": "node test/broker.js",
     "test:recovery": "node test/recovery.js",

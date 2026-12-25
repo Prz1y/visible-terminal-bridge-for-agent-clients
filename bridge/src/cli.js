@@ -11,7 +11,7 @@ const HELP = `Visible Terminal Bridge
   start [--foreground]                   Start the local broker
   recover [OLD_SESSION_UUID]             List surviving Windows PTYs or attach as operator
   relay                                  Serve an authorized SSH stdio connection
-  new [--name NAME] [--cwd DIR] [--program FILE] [--capture-output | --env-ref NAME=REF ...] [--wsl] [-- ARG ...]
+  new [--name NAME] [--cwd DIR] [--program FILE] [--target HOST] [--remote-task TEXT] [--capture-output | --env-ref NAME=REF ...] [--wsl] [-- ARG ...]
   grant --name NAME --role ROLE [--managed] [--require-conversation] [--allow PERMISSION]... [--session ID | --all-sessions] [--view ID | --all-views]
                                          --require-conversation enforces per-chat UUIDs on shared agent grants.
                                          --managed requires --allow and renews the grant on broker startup.
@@ -214,6 +214,7 @@ async function main() {
     case 'new': {
       const { values, positionals, conversationId } = conversationArgs(args, {
         name: STRING, cwd: STRING, program: STRING, cols: STRING, rows: STRING,
+        target: STRING, 'remote-task': STRING,
         'env-ref': { ...STRING, multiple: true }, wsl: BOOLEAN, 'env-refs-stdin': BOOLEAN, 'operation-id': STRING,
         'capture-output': BOOLEAN,
       });
@@ -232,6 +233,7 @@ async function main() {
       }
       await call('create', { name: values.name, conversationId, cwd: values.cwd || (process.env.VTB_SSH_HOST ? undefined : process.cwd()),
         envRefs: Object.keys(envRefs).length ? envRefs : undefined, wsl: values.wsl,
+        target: values.target, remoteTask: values['remote-task'],
         operationId: values['operation-id'], program: values.program, args: positionals, captureOutput: values['capture-output'],
         cols: integer(values.cols, 'cols'), rows: integer(values.rows, 'rows') },
       { autoStart: true });

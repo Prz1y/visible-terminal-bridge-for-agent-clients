@@ -61,6 +61,13 @@ function sameScreen(full, small, base) {
     assert.equal(small.status, full.status);
     assert.deepEqual(small.exit ?? null, full.exit);
     assert.equal(small.private, full.private);
+    if (!small.incremental) {
+      assert.equal(small.commandKind, full.commandKind);
+      assert.equal(small.target ?? null, full.target);
+      assert.equal(small.targetSource ?? 'unknown', full.targetSource);
+      assert.equal(small.remoteTask ?? null, full.remoteTask);
+      assert.equal(small.taskSource ?? 'unknown', full.taskSource);
+    }
     assert.deepEqual({ agent: null, principalId: null, viewId: null, expiresAt: null,
       private: false, disconnected: false, ...small.control }, full.control);
   }
@@ -103,6 +110,22 @@ try {
   assert.deepEqual(expand(grouped.historyBlocks), history);
   terminal.display.clear();
   assert.ok(terminal.screen(first.revision).lines);
+  assert.equal('target' in small, false);
+  assert.equal('remoteTask' in small, false);
+  const withContext = new TerminalSession({
+    name: 'ssh-ctx', program: 'ssh.exe', args: ['-l', 'ops', '10.8.149.17'], remoteTask: 'check disk', cols: 30, rows: 8,
+  });
+  try {
+    const listed = compactResult('list', [withContext.info(), terminal.info()]);
+    assert.equal(listed[0].commandKind, 'ssh');
+    assert.equal(listed[0].target, 'ops@10.8.149.17');
+    assert.equal(listed[0].targetSource, 'parsed');
+    assert.equal(listed[0].remoteTask, 'check disk');
+    assert.equal(listed[0].taskSource, 'declared');
+    assert.equal(listed[1].commandKind, 'other');
+    assert.ok(!('target' in listed[1]) && !('targetSource' in listed[1]));
+    assert.ok(!('remoteTask' in listed[1]) && !('taskSource' in listed[1]));
+  } finally { withContext.dispose(); }
   console.log('PASS lossless styles, wide and joined glyphs, internal blanks, explicit spaces, wrapping and invalidated bases');
 } finally { terminal.dispose(); }
 

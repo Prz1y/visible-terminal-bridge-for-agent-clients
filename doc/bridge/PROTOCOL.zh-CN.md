@@ -6,6 +6,8 @@
 
 `list` 的每一项都含有 `createdBy`，记录创建时的认证身份 `principalId`、`displayName` 和 `role`。交接控制权不会改变创建者。恢复会话时若来源未知则返回 `null`。此字段与 `details` 无关。
 
+每条会话记录都包含创建时生成的脱敏上下文字段：`commandKind`（`ssh`、`scp`、`sftp`、`shell`、`other`）、`target`（可为 `null` 的 `[user@]host`，最长 255 字符）、`targetSource`（`declared`、`parsed`、`unknown`）、`remoteTask`（可为 `null` 的单行文本，最长 128 字符）及 `taskSource`（`declared`、`unknown`）。原始参数、路径和秘密绝不会存入上下文。缺少创建信息的恢复会话返回 `commandKind: "other"`、空的 `target`/`remoteTask` 以及 `unknown` 来源。
+
 `src/protocol.js` 定义方法、结果、错误和事件。可以在源码的 `bridge/` 目录或已安装的包根目录执行 `node src/schema.js`。源码还支持 `npm run --silent schema`。安装包包含 `protocol.schema.json`（draft 2020-12）。使用 `$defs["request.<method>"]`、`$defs["success.<method>"]`、`$defs.error` 和 `$defs.event`。按响应 ID 关联的原请求方法选择成功结果定义。运行时还检查状态、授权、平台、字节限制和字段之间的关系。
 
 ## 传输规则
@@ -33,7 +35,7 @@
 | output | 精确会话的 `history`。按 UTF-8 字节游标读取已启用的 PTY 输出。参见[采集与缺口](OUTPUT.zh-CN.md)。 |
 | subscribe, unsubscribe | 会话的 `read`。先返回结构化快照，再按顺序发送[屏幕和控制事件](SCREEN.zh-CN.md)，直到取消、断开或忘记会话。 |
 | logs | 会话的 `read` 和 `audit`，查看内容时间线还需 `history` 和 `recording`。参见[日志状态、分页、缺口和离线导出](AUDIT.zh-CN.md)。 |
-| create | `create`。每个环境变量引用另需 `secret-use`，接收方、变量和绑定的创建 UUID 必须匹配。可选的 `captureOutput: true` 需要 `history`，与环境变量引用互斥。 |
+| create | `create`。每个环境变量引用另需 `secret-use`，接收方、变量和绑定的创建 UUID 必须匹配。可选的 `captureOutput: true` 需要 `history`，与环境变量引用互斥。可选的非敏感 `target` 和 `remoteTask` 用于声明会话上下文。 |
 | secret, revoke-secret | 操作员 `secret`。通过可信输入通道登记，或使待用引用失效。 |
 | secret-status | `read`、`secret-use` 或 `secret`。只返回状态，限接收方和本地 control 角色。 |
 | acquire, renew, release | 会话的 `lease`。委派显示名来自授权。续租需要当前租约和代次。申请和续租均可指定 `ttlMs`。 |
@@ -67,6 +69,7 @@
 | `create.conversationId` | `create` 接收对话 UUID，检查操作重试时也比较该字段。 |
 | `grant.requireConversation` | 操作员可为[共享 Agent 授权](ACCESS.zh-CN.md#多个对话共用一份授权)指定 `requireConversation: true`。此类授权在 `access` 中携带该字段，客户端也需支持。 |
 | `list.details` | `list({details:true})` 增加 `captureOutput` 和 `recoveryMs`。宽限期为零表示原所有者丢失时没有恢复保护。 |
+| `list.context` | 会话记录返回脱敏的 `commandKind`、`target`、`targetSource`、`remoteTask` 和 `taskSource`，且 `create` 接受可选的 `target` 和 `remoteTask`。 |
 | `logs.details` | `logs({details:true})` 在有记录时包含会话范围的对话标签。 |
 | `acquire.conversationId`、`grant.managed` | 显式公布 0.3.0 已加入的对话绑定和托管授权。 |
 

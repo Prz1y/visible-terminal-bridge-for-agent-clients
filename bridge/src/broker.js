@@ -123,7 +123,7 @@ async function newSession(context, request) {
   }
   requireValue(starting.size + sessions.size - retained.size < health.limits.activeSessions,
     'SESSION_LIMIT', 'Active session capacity reached. Inspect active sessions.');
-  const { name, args, cols, rows, captureOutput, program, cwd } = params;
+  const { name, args, cols, rows, captureOutput, program, cwd, target, remoteTask } = params;
   requireValue(typeof program === 'string' && program.length > 0 && Array.isArray(args) &&
     args.every(argument => typeof argument === 'string'), 'INVALID_PROGRAM', 'Specify a program and string arguments.');
   requireValue(name === undefined || typeof name === 'string' && name.trim().length > 0 &&
@@ -136,7 +136,7 @@ async function newSession(context, request) {
   requireValue(!captureOutput || !envRecipient,
     'PRIVATE_SESSION', 'Output capture cannot be combined with private environment references.');
   const env = childEnvironment(params, principalId);
-  const session = new TerminalSession({ name, program, cols, rows, envRecipient, captureOutput });
+  const session = new TerminalSession({ name, program, args, target, remoteTask, cols, rows, envRecipient, captureOutput });
   // Capture the authenticated creator once, independently of subsequent leases.
   const { displayName, role } = context.access;
   session.createdBy = { principalId, displayName, role };

@@ -16,7 +16,7 @@
 | CLI | MCP | 协议 3 | 说明 |
 | --- | --- | --- | --- |
 | `info` / `list` | `terminal_info` / `terminal_list` | `info` / `list` | 检查实例与授权范围。 |
-| `new` | `terminal_create` | `create` | 新建 PTY，创建者获得该会话的访问权。 |
+| `new` | `terminal_create` | `create` | 新建 PTY，创建者获得该会话的访问权。支持 `list.context` 时可传可选的非敏感 `target` 和 `remoteTask`。 |
 | `open` | `terminal_attach` | `open` | 打开或复用桌面视图，检查状态。 |
 | `focus` / `close-view` | `terminal_focus` / `terminal_close_view` | `focus` / `close-view` | 操作目标是 viewId。 |
 | `read` / `wait` | `terminal_snapshot` / `terminal_wait` | `snapshot` / `wait` | 读取完整画面、结构化网格、增量或等待指定文字。 |

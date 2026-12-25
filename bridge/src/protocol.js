@@ -72,10 +72,14 @@ const control = object({
   owner: z.enum(['available', 'agent', 'human']), agent: string.nullable(), principalId: uuid.nullable(), generation: count,
   expiresAt: timestamp.nullable(), viewId: uuid.nullable(), disconnected: flag, private: flag,
 });
+const commandKind = z.enum(['ssh', 'scp', 'sftp', 'shell', 'other']);
+const targetSource = z.enum(['parsed', 'declared', 'unknown']);
+const taskSource = z.enum(['declared', 'unknown']);
 const sessionInfo = object({
   id: uuid, name: label, pid: z.int().positive(), program: label, status: z.enum(['running', 'closing', 'exited', 'lost']),
   createdAt: timestamp, exitedAt: timestamp.nullable(), lostAt: timestamp.nullable(),
-  sshConnection: z.literal('unknown'), remoteTask: z.literal('unknown'), private: flag,
+  commandKind, target: string.max(255).nullable(), targetSource,
+  remoteTask: string.max(128).nullable(), taskSource, private: flag,
   exit: object({ exitCode: z.int(), signal: z.int().optional() }).nullable(), size, control,
 });
 const view = object({
@@ -204,6 +208,7 @@ export const contract = {
     name: label.optional(), program: label.optional(), args: strings.optional(), cwd: label.optional(),
     ...size.partial().shape, envRefs: z.record(string, uuid).optional(), wsl: flag.optional(), operationId: uuid.optional(),
     captureOutput: flag.optional(), conversationId,
+    target: string.max(255).optional(), remoteTask: string.max(128).optional(),
   }), sessionInfo),
   output: method(target.extend({ after: count.optional(), limit: z.union([z.literal(0), count.min(4).max(262144)]).optional() }),
     target.extend({ capacityBytes: count, first: count, start: count, next: count, end: count,
@@ -245,7 +250,7 @@ export const contract = {
 };
 export const methodNames = Object.keys(contract).filter(name => name !== 'hello');
 // Dotted names describe behavior or optional fields, never new RPC methods.
-export const capabilities = [...methodNames, 'list.details', 'logs.details', 'grant.managed',
+export const capabilities = [...methodNames, 'list.details', 'list.context', 'logs.details', 'grant.managed',
   'acquire.conversationId', 'input.handoff', 'create.once', 'wait.fresh', 'close-view.human',
   'grant.requireConversation', 'create.conversationId'];
 

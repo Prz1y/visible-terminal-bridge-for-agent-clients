@@ -34,17 +34,29 @@ await isolated(async ({ cli, info, env }) => {
     const online = await tool('info');
     assert.equal(online.transport, 'local');
     assert.ok(online.capabilities.features.includes('acquire.conversationId'));
+    assert.ok(online.capabilities.features.includes('list.context'));
     const [item] = await tool('list');
     assert.equal(item.captureOutput, false);
     assert.equal(item.recoveryMs, 0);
     const creationId = randomUUID();
     const created = await tool('create', { name: 'retry', operationId: creationId, program: process.execPath,
-      args: ['test/tui-fixture.js'], captureOutput: true });
+      args: ['test/tui-fixture.js'], captureOutput: true, target: 'root@10.8.149.176', remoteTask: 'check\n20T\tR67' });
+    assert.equal(created.commandKind, 'other');
+    assert.equal(created.target, 'root@10.8.149.176');
+    assert.equal(created.targetSource, 'declared');
+    assert.equal(created.remoteTask, 'check 20T R67');
+    assert.equal(created.taskSource, 'declared');
     const repeated = await cli('new', '--name', 'retry', '--operation-id', creationId, '--capture-output',
+      '--target', 'root@10.8.149.176', '--remote-task', 'check\n20T\tR67',
       '--program', process.execPath, '--', 'test/tui-fixture.js');
     assert.equal(repeated.id, created.id);
     assert.equal(repeated.pid, created.pid);
-    assert.equal((await tool('list')).find(i => i.id === repeated.id).captureOutput, true);
+    const listedRetry = (await tool('list')).find(i => i.id === repeated.id);
+    assert.equal(listedRetry.captureOutput, true);
+    assert.equal(listedRetry.target, 'root@10.8.149.176');
+    assert.equal(listedRetry.remoteTask, 'check 20T R67');
+    await tool('create', { name: 'retry', operationId: creationId, program: process.execPath,
+      args: ['test/tui-fixture.js'], captureOutput: true, target: 'root@10.8.149.176', remoteTask: 'different' }, 'OPERATION_CONFLICT');
     await cli('close', repeated.id);
     await cli('forget', repeated.id);
     const defaultId = randomUUID();

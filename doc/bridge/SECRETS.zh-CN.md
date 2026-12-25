@@ -9,7 +9,7 @@
 让明文只经过可信的本地管道，例如 `secret --stdin`。本地操作员的 `secret` 请求接收一行非空文本，最多 8,192 个 UTF-8 字节，唯一用途为 `create-env`。登记后返回一次性引用 UUID 和 UTC 过期时间。不要把引用、凭据和租约写入诊断信息、会话记录或源码库。切勿把明文放在命令行、普通终端输入或 MCP 工具参数中。
 
 - `principalId` 默认为操作员。委派给其他主体时，接收方需有 `secret-use` 权限，引用必须绑定 `name`（精确的环境变量名）、`operationId`（创建 UUID）或两者。为自己登记且未绑定时，可在启动时选择一个变量。`ttlMs` 的范围为 1,000–300,000，默认 300,000。
-- 通过结构化 `create` 参数提交 `program`、`args` 和 `envRefs: { NAME: reference }`。有操作绑定时提供匹配的 `operationId` 来限制引用用途。Broker 公布 `create.once` 能力时，该 ID 还用于[创建去重](INPUT.zh-CN.md#每次创建只启动一个终端)。操作 UUID 大小写不影响匹配。保留一次性引用的原值。Windows 使用 `wsl: true` 时，通过 `WSLENV` 中的 `/u` 转发选定的变量名。
+- 通过结构化 `create` 参数提交 `program`、`args` 和 `envRefs: { NAME: reference }`。可选的 `target` 和 `remoteTask` 仅用于脱敏的非敏感上下文，切勿在其中写入密码、令牌或密钥路径。有操作绑定时提供匹配的 `operationId` 来限制引用用途。Broker 公布 `create.once` 能力时，该 ID 还用于[创建去重](INPUT.zh-CN.md#每次创建只启动一个终端)。操作 UUID 大小写不影响匹配。保留一次性引用的原值。Windows 使用 `wsl: true` 时，通过 `WSLENV` 中的 `/u` 转发选定的变量名。
 - 所有引用都匹配后才会消耗。映射中重复使用同一引用会失败。Broker 在尝试启动的前一刻消耗引用，即使原生启动失败也不会退回。客户端超时或断开都无法撤销消耗，也无法证明启动成功与否。已受理的创建请求若使用同一操作 ID 和完全相同的参数重试，只要原会话仍被保留，就会取回该会话，不再次消耗引用。启动失败或结果不明时，先查会话清单和引用状态，再决定是否发起新操作。
 - `revoke-secret {ref}` 使未使用的引用失效。轮换或撤销接收方凭据时，其待用引用也会失效。接收方或本地 control 连接可调用 `secret-status {ref}` 查询 `available`、`revoked`、`expired`、`consumed` 或 `unknown` 及 `expiresAt`。使用、过期或撤销时，Broker 会释放对明文值的引用，非活动状态保留五分钟。每个 Broker 最多保留 4,096 条，以 UUID 摘要索引。重启后记录丢失。JavaScript 和操作系统无法保证物理内存被擦除。
 

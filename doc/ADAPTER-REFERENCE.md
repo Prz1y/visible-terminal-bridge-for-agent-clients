@@ -16,7 +16,7 @@ Use this when adding VTB to an agent framework, desktop app or tool runner. This
 | CLI | MCP | Protocol 3 | Notes |
 | --- | --- | --- | --- |
 | `info` / `list` | `terminal_info` / `terminal_list` | `info` / `list` | Check the instance and granted scope. |
-| `new` | `terminal_create` | `create` | A new PTY. The creator gains access to that session. |
+| `new` | `terminal_create` | `create` | A new PTY. The creator gains access to that session. Accepts optional nonsecret `target` and `remoteTask` when `list.context` is advertised. |
 | `open` | `terminal_attach` | `open` | Open or reuse a desktop view. Inspect state. |
 | `focus` / `close-view` | `terminal_focus` / `terminal_close_view` | `focus` / `close-view` | Target a viewId. |
 | `read` / `wait` | `terminal_snapshot` / `terminal_wait` | `snapshot` / `wait` | Select full, structured, incremental or literal wait. |

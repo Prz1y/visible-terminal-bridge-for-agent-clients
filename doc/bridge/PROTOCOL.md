@@ -6,6 +6,8 @@ This build requires protocol 3. The broker, viewers, CLI, MCP server and SSH rel
 
 Every `list` entry includes `createdBy` with the authenticated `principalId`, `displayName` and `role` at creation. A handoff does not change the creator. Recovered sessions without a known creator return `null`. This field is independent of `details`.
 
+Every session record carries sanitized context fields derived at creation: `commandKind` (`ssh`, `scp`, `sftp`, `shell`, `other`), `target` (nullable `[user@]host`, max 255 chars), `targetSource` (`declared`, `parsed`, `unknown`), `remoteTask` (nullable single-line text, max 128 chars) and `taskSource` (`declared`, `unknown`). Raw command arguments, paths and secrets are never stored. Recovered sessions without creation context report `commandKind: "other"`, null `target`/`remoteTask` and `unknown` sources.
+
 The `src/protocol.js` file
 defines the methods, results, errors and events. Run `node src/schema.js`
 from the source `bridge/` directory or the installed package root. The
@@ -90,7 +92,7 @@ session scope. A view grant never widens the session scope.
 | output | `history` on the exact session. Opt-in PTY output by UTF-8 byte cursor. See [capture and gaps](OUTPUT.md). |
 | subscribe, unsubscribe | `read` on the session. Return an initial structured snapshot, then ordered [screen and control events](SCREEN.md) until cancellation, disconnect or forget. |
 | logs | `read` and `audit` on the session, plus `history` and `recording` for a content timeline. [Journal status, pagination, gaps and offline export](AUDIT.md). |
-| create | `create`. Each env reference additionally requires `secret-use` and matching recipient, variable and any bound creation UUID. Optional `captureOutput: true` needs `history` and excludes env references. |
+| create | `create`. Each env reference additionally requires `secret-use` and matching recipient, variable and any bound creation UUID. Optional `captureOutput: true` needs `history` and excludes env references. Optional nonsecret `target` and `remoteTask` declare session context. |
 | secret, revoke-secret | Operator `secret`. Register through a trusted input channel, or invalidate a pending reference. |
 | secret-status | `read`, `secret-use` or `secret`. Status only, restricted to the recipient and local control role. |
 | acquire, renew, release | `lease` on the session. Delegated labels come from the grant. Renew requires the current lease and generation. Optional `ttlMs` applies on acquisition or renewal. |
@@ -135,6 +137,7 @@ the capabilities of the connected broker as well as its own.
 | `create.conversationId` | `create` accepts a chat UUID and compares it when checking an operation retry. |
 | `grant.requireConversation` | The operator may issue [shared agent grants](ACCESS.md#shared-agent-grants) with `requireConversation: true`. These grants carry this field in `access` and require matching clients. |
 | `list.details` | `list({details:true})` adds `captureOutput` and `recoveryMs`. A zero grace period means the PTY has no pending owner-loss protection. |
+| `list.context` | Session records expose sanitized `commandKind`, `target`, `targetSource`, `remoteTask` and `taskSource`, and `create` accepts optional `target` and `remoteTask`. |
 | `logs.details` | `logs({details:true})` includes session-scoped conversation tags where available. |
 | `acquire.conversationId`, `grant.managed` | Explicit advertisement of conversation binding and managed grants introduced in 0.3.0. |
 

@@ -94,9 +94,12 @@ a reply leaves the action's outcome unknown. Never resend automatically.
 | `lost` | PTY ownership ended without exit evidence. See `lostAt`. The last available screen remains readable. `exit` stays null. |
 
 `createdAt` and end times are UTC. All records describe the launched local
-program. Both `sshConnection` and `remoteTask` remain `unknown`. Neither a
-live shell, a closed local SSH process nor a broker restart can establish a
-remote result. Check remote evidence separately before taking further action.
+program. Session context (`commandKind`, `target`, `targetSource`, `remoteTask`,
+`taskSource`) records only sanitized allowlist metadata derived at creation from
+explicit declarations or static `ssh`/`scp`/`sftp` arguments, never raw command
+arguments or credentials. Neither a live shell, a closed local SSH process nor a
+broker restart can establish a remote result. Check remote evidence separately
+before taking further action.
 
 ## Separate recovery options
 

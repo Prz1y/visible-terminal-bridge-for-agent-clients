@@ -4,6 +4,7 @@ import { createHmac, randomBytes, randomUUID } from 'node:crypto';
 import { startPty } from './pty.js';
 import { SessionInput } from './input.js';
 import { OutputBuffer } from './output.js';
+import { deriveSessionContext } from './context.js';
 import xterm from '@xterm/headless';
 import { BridgeError, requireValue } from './errors.js';
 
@@ -52,12 +53,13 @@ function keySequence(name, modes) {
 }
 
 export class TerminalSession extends EventEmitter {
-  constructor({ name, program, cols = 100, rows = 30, envRecipient = null, captureOutput = false }) {
+  constructor({ name, program, args = [], target, remoteTask, cols = 100, rows = 30, envRecipient = null, captureOutput = false }) {
     super();
     validateSize(cols, rows);
     this.id = randomUUID();
     this.name = name || this.id.slice(0, 8);
     this.program = program;
+    this.context = deriveSessionContext({ program, args, target, remoteTask });
     this.status = 'running';
     this.exit = null;
     this.createdAt = new Date().toISOString();
@@ -168,7 +170,7 @@ export class TerminalSession extends EventEmitter {
     return {
       id: this.id, name: this.name, pid: this.pid, program: this.program,
       createdAt: this.createdAt, exitedAt: this.exitedAt, lostAt: this.lostAt,
-      sshConnection: 'unknown', remoteTask: 'unknown', private: this.isPrivate(),
+      ...this.context, private: this.isPrivate(),
       status: this.status, exit: this.exit, size: { cols: this.terminal.cols, rows: this.terminal.rows },
       control: { ...this.control },
     };

@@ -8,11 +8,11 @@ import { cwd, isolated } from './wire.js';
 await isolated(async ({ env, peer, hello }) => {
   const admin = await peer();
   await admin.call('hello', { ...hello, role: 'control' });
-  const create = name => admin.call('create', { name, program: process.execPath, cwd, args: ['-e',
+  const create = (name, extra = {}) => admin.call('create', { name, program: process.execPath, cwd, args: ['-e',
     "process.stdin.setRawMode(true); process.stdin.on('data', d => console.log('INPUT_' + d));" +
-    "console.log('READY_' + process.argv[1]);", name] });
+    "console.log('READY_' + process.argv[1]);", name], ...extra });
   const a = await create('alpha');
-  const b = await create('beta');
+  const b = await create('beta', { target: 'root@10.8.149.176', remoteTask: 'check 20T R67' });
   const session = a.id;
   const { lease } = await admin.call('acquire', { session, agent: 'Writer', ttlMs: 60000 });
   const tty = new xterm.Terminal({ cols: 110, rows: 24, allowProposedApi: true });
@@ -45,6 +45,8 @@ await isolated(async ({ env, peer, hello }) => {
     assert.ok(!screen().includes('INPUT_A'));
     await app.write('d');
     await see(b.id);
+    await see('Target   root@10.8.149.176 (declared)');
+    await see('Remote task  check 20T R67');
     await app.write('d');
     await see('READY_beta');
     await app.write('\x1b[A');

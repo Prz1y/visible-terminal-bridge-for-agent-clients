@@ -109,6 +109,7 @@ async function request(method, params, { role, autoStart = false, exact = false,
     // Require deduplication before relying on a create operation ID.
     if (method === 'create' && params.operationId) need('create.once');
     if (method === 'create' && params.conversationId) need('create.conversationId');
+    if (method === 'create' && (params.target !== undefined || params.remoteTask !== undefined)) need('list.context');
     if (method === 'grant' && params.requireConversation) need('grant.requireConversation');
     if (method === 'close-view' && client.hello.access.role === 'agent') need('close-view.human');
     if (method === 'acquire' || method === 'input') need('input.handoff');

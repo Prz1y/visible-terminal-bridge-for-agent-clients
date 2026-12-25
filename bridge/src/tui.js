@@ -55,11 +55,16 @@ function layout({ items, index, frame, details, footer, message, query }) {
   else {
     rows.push(bar + field(details ? ' Details' : ' Preview   |   Read only   |   ' + row.name, width));
     if (details) {
-      rows.push(...['Session  ' + row.id, 'Program  ' + row.program + '  PID ' + row.pid,
+      const info = [
+        'Session  ' + row.id, 'Program  ' + row.program + '  PID ' + row.pid,
         'Created  ' + localTime(row.createdAt) + '  ' + (row.createdBy?.displayName ?? 'Unknown'),
         'Control  ' + owner(row) + '  |  ' + row.status + '  |  ' + row.viewerCount + ' views',
         'Size     ' + row.size.cols + ' x ' + row.size.rows +
-          (row.captureOutput === undefined ? '' : '  |  Capture ' + (row.captureOutput ? 'on' : 'off'))].map(label));
+          (row.captureOutput === undefined ? '' : '  |  Capture ' + (row.captureOutput ? 'on' : 'off')),
+      ];
+      if (row.target) info.push('Target   ' + row.target + ' (' + row.targetSource + ')');
+      if (row.remoteTask) info.push('Remote task  ' + row.remoteTask);
+      rows.push(...info.map(label));
     } else if (row.private) rows.push(label('Private session'));
     else if (frame?.id === row.id) {
       const room = Math.max(0, body - rows.length);

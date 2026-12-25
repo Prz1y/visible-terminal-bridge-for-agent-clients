@@ -125,9 +125,10 @@ for machine replay. The viewer, PTY, grants and on-disk audit format are unchang
   blank cells represented by spaces. Honor `wrapped` and any row-specific
   `cols`. A changed row replaces the entire prior row, including its layout.
 - Missing terminal modes mean false or mouse tracking `none`. Omitted
-  optional owner fields and exit timestamps/results are null. Missing
-  control flags are false. Inherit only name, program and creation time
-  from a matching delta base. For an event, merge its `info` before its
+  optional owner fields and exit timestamps/results are null. Omitted `target`
+  or `remoteTask` fields are null with `unknown` source. Missing
+  control flags are false. Inherit only immutable session identity fields
+  (name, program, creation time and context) from a matching delta base. For an event, merge its `info` before its
   snapshot. For audit pages apply `common` to each entry before its fields.
 - For rapid SOL-style logs use [paged output or continuous export](OUTPUT.md).
   Only explicit export writes a local capture file.

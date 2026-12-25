@@ -289,7 +289,12 @@ async function loseConpty(client, reg, session) {
   assert.equal(snapshot.status, 'lost');
   assert.ok(snapshot.lostAt && !snapshot.exitedAt);
   assert.equal(snapshot.exit, null);
-  assert.equal(snapshot.remoteTask, 'unknown');
+  assert.equal(snapshot.commandKind, 'other');
+  assert.equal(snapshot.target, null);
+  assert.equal(snapshot.targetSource, 'unknown');
+  assert.equal(snapshot.remoteTask, null);
+  assert.equal(snapshot.taskSource, 'unknown');
+  assert.ok(!('sshConnection' in snapshot));
   await client.denied('SESSION_LOST', 'acquire', { ...target, agent: 'test' });
   assert.deepEqual((await client.call('list', { status: 'lost' })).map(s => s.id), [session.id]);
   const saved = file('lost.vt');
@@ -324,8 +329,12 @@ try {
   const a = await create(admin, 'first', true);
   const b = await create(admin, 'second');
   assert.ok(!gone(a.pid) && !gone(b.pid) && a.pid !== b.pid);
-  assert.equal(a.sshConnection, 'unknown');
-  assert.equal(a.remoteTask, 'unknown');
+  assert.equal(a.commandKind, 'shell');
+  assert.equal(a.target, null);
+  assert.equal(a.targetSource, 'unknown');
+  assert.equal(a.remoteTask, null);
+  assert.equal(a.taskSource, 'unknown');
+  assert.ok(!('sshConnection' in a));
   assert.ok(Date.parse(a.createdAt) && a.exitedAt === null);
   assert.ok((await admin.call('wait', { session: b.id, text: 'READY second ' + b.pid })).matched);
   await admin.denied('SESSION_LIMIT', 'create', {});

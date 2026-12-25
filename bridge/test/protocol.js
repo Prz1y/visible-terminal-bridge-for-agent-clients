@@ -25,7 +25,7 @@ await isolated(async ({ cli, info, registration, peer, hello }) => {
   await c.denied('INVALID_PARAMS', 'hello', { ...hello, requireCapabilities: Array(65).fill('list') });
   await c.denied('AUTHENTICATION_FAILED', 'ping');
   const params = { ...hello, minProtocol: 1, maxProtocol: 3, requireCapabilities:
-    ['snapshot', 'list', 'list.details', 'logs.details', 'input.handoff', 'create.once', 'wait.fresh'] };
+    ['snapshot', 'list', 'list.details', 'list.context', 'logs.details', 'input.handoff', 'create.once', 'wait.fresh'] };
   const guard = { brokerInstanceId: registration.brokerInstanceId };
   await c.denied('STALE_INSTANCE', 'hello', params, { brokerInstanceId: randomUUID() });
   conforms('request.hello', { id: 8, method: 'hello', params, ...guard });
@@ -61,6 +61,12 @@ await isolated(async ({ cli, info, registration, peer, hello }) => {
   conforms('success.list', details);
   assert.equal(details.result[0].captureOutput, false);
   assert.equal(details.result[0].recoveryMs, 0);
+  assert.equal(list.result[0].commandKind, 'other');
+  assert.equal(list.result[0].target, null);
+  assert.equal(list.result[0].targetSource, 'unknown');
+  assert.equal(list.result[0].remoteTask, null);
+  assert.equal(list.result[0].taskSource, 'unknown');
+  assert.ok(!('sshConnection' in list.result[0]));
   assert.deepEqual(list.result[0].createdBy, {
     principalId: hello.principalId, displayName: 'Local operator', role: 'control',
   });
@@ -147,6 +153,21 @@ await isolated(async ({ cli, info, registration, peer, hello }) => {
     assert.equal(item.viewId, ['attached', 'detached'].includes(item.transition) ? viewId : null);
   }
   console.log('PASS guarded hello and ping, opt-in lifecycle order, instance and view identity');
+  const contextual = await c.request('create', {
+    name: 'wire-context', program: process.execPath, args: ['test/tui-fixture.js'],
+    target: 'root@10.8.149.176', remoteTask: 'check\n20T\tR67\x07',
+  });
+  conforms('success.create', contextual);
+  assert.equal(contextual.result.commandKind, 'other');
+  assert.equal(contextual.result.target, 'root@10.8.149.176');
+  assert.equal(contextual.result.targetSource, 'declared');
+  assert.equal(contextual.result.remoteTask, 'check 20T R67');
+  assert.equal(contextual.result.taskSource, 'declared');
+  await cli('close', contextual.result.id);
+  await cli('forget', contextual.result.id);
+  await c.denied('INVALID_PARAMS', 'create', { program: process.execPath, target: 'a'.repeat(256) });
+  await c.denied('INVALID_PARAMS', 'create', { program: process.execPath, remoteTask: 'a'.repeat(129) });
+  console.log('PASS Protocol 3 session context wire validation and sanitization');
 });
 
 await isolated(async ({ peer, hello, file }) => {
