@@ -23,6 +23,7 @@
 | `events` | `terminal_events` | `subscribe` / `unsubscribe` | 适配器调用有等待上限，协议订阅可以保持连接。 |
 | `acquire` / `renew` / `release` | `terminal_acquire` / `terminal_renew` / `terminal_release` | `acquire` / `renew` / `release` | 租约属于一个授权身份。 |
 | `line` / `text` / `key` | `terminal_input` | `input` | line、text、keys 三选一。 |
+| — | `terminal_put_text` | `snapshot` + `input` | MCP 层（仅 `--allow-write`）原子分块投递 UTF-8 脚本/文本（`<=256 KiB`），含远端 SHA-256 校验与可选语法检查。 |
 | `operation-status` | `terminal_operation_status` | `operation-status` | 用提交时的身份查询输入 UUID。 |
 | `output` | `terminal_output` | `output` | 按字节位置读取捕获内容。写本地文件由 CLI 完成。 |
 | `secret-status` | `terminal_secret_status` | `secret-status` | 只能查引用状态。 |
@@ -167,6 +168,7 @@ node "--env-file=$envFile" .\bridge\examples\client.mjs screen $id
 | `SCREEN_REQUIRED` / `SCREEN_CHANGED` | 获取新的授权快照，重新判断输入是否仍然合适。 |
 | `PRIVATE_SESSION` / `PRIVATE_RESIDUE` | 作废缓存，等待私密模式确认结束。 |
 | `OUTPUT_DISABLED` / `OUTPUT_GAP` | 检查创建时是否开启捕获以及最早可读位置。明确报告丢失的部分。 |
+| `PAYLOAD_TOO_LARGE` / `ALTERNATE_BUFFER` / `SHELL_NOT_READY` | `terminal_put_text` 仅支持 `<=256 KiB` 且处于空闲 POSIX shell 的会话；更大文件或二进制文件请改用 `scp`（可配合 `holdOnExit: "always"`）或受控局域网 HTTP，并先退出全屏 TUI。 |
 | `TAKEOVER_REQUIRED` / `INVALID_TAKEOVER` | Agent 持有租约时先按 `Ctrl+] t`。配置值只接受 `0` 或 `1`。 |
 | `RESTRICTED_PROFILE` | 遵守宿主限制。不要在适配器中修改权限配置。 |
 

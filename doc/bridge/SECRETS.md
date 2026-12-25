@@ -14,7 +14,9 @@ operator's `secret` request takes one nonempty line of up to 8,192 UTF-8
 bytes. Its only purpose is `create-env`. Registration returns a one-use
 reference UUID and UTC expiry. Keep references, credentials and leases out
 of diagnostics, transcripts and source control. Never place plaintext in a
-command line, ordinary terminal input or MCP tool arguments.
+command line, ordinary terminal input or MCP tool arguments (including
+`terminal_put_text` `content`; `terminal_put_text` also omits `content` from
+its results, error snippets and audit metadata).
 
 * `principalId` defaults to the operator. Delegating to another principal
   requires that principal's `secret-use` permission and a binding to

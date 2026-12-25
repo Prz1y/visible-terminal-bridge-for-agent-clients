@@ -23,6 +23,7 @@ Use this when adding VTB to an agent framework, desktop app or tool runner. This
 | `events` | `terminal_events` | `subscribe` / `unsubscribe` | Bounded adapter wait or a persistent protocol subscription. |
 | `acquire` / `renew` / `release` | `terminal_acquire` / `terminal_renew` / `terminal_release` | `acquire` / `renew` / `release` | A lease belongs to one principal. |
 | `line` / `text` / `key` | `terminal_input` | `input` | Send exactly one of line, text or keys. |
+| — | `terminal_put_text` | `snapshot` + `input` | MCP-layer (`--allow-write`) atomic POSIX chunked UTF-8 file delivery (`<=256 KiB`) with SHA-256 and optional syntax check. |
 | `operation-status` | `terminal_operation_status` | `operation-status` | Query an input UUID as the submitting principal. |
 | `output` | `terminal_output` | `output` | Read captured bytes. Saving to a file is a CLI action. |
 | `secret-status` | `terminal_secret_status` | `secret-status` | Query reference status only. |
@@ -167,6 +168,7 @@ A screen revision is not an output byte offset. For opt-in capture, check `gap` 
 | `SCREEN_REQUIRED` / `SCREEN_CHANGED` | Take a fresh authorized snapshot and reassess the intended input. |
 | `PRIVATE_SESSION` / `PRIVATE_RESIDUE` | Drop cached content and wait for a confirmed end to private mode. |
 | `OUTPUT_DISABLED` / `OUTPUT_GAP` | Check capture at creation and the earliest retained offset. Report missing output. |
+| `PAYLOAD_TOO_LARGE` / `ALTERNATE_BUFFER` / `SHELL_NOT_READY` | For `terminal_put_text`: files >256 KiB must use `scp` (e.g. with `holdOnExit: "always"`) or controlled LAN HTTP; exit full-screen TUIs and verify an idle POSIX shell before delivery. |
 | `TAKEOVER_REQUIRED` / `INVALID_TAKEOVER` | Use Ctrl+] then t during an agent lease. The setting accepts only `0` or `1`. |
 | `RESTRICTED_PROFILE` | Respect the host restriction. Never change the profile from inside an adapter. |
 

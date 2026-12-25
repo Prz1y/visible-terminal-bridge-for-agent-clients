@@ -58,6 +58,12 @@ $held.lease | vt-bridge release $id --lease-stdin --conversation-id $chat
 
 会话在状态变化和提交时产生内部 `decision` 事件，包含 UTC 时间、动作、主体、会话、视图、代次、操作 ID、结果和原因码，不含输入、标签、租约或凭据。`npm run test:lease` 覆盖可重复的阻塞场景，并通过公开协议验证真实 PTY 中的计数器。
 
+### 分块文本投递（`terminal_put_text`）
+
+在开启写入的 MCP 模式（`--allow-write`）下，`terminal_put_text` 在进程内编排现有 `snapshot` 与 `input` RPC，不新增 Broker 协议方法。工具严格校验 POSIX 绝对路径 `remotePath`，拒绝超过 256 KiB 的 UTF-8 内容（返回 `PAYLOAD_TOO_LARGE`，建议改用带 `holdOnExit: "always"` 的 `scp` 或受控局域网 HTTP），拒绝备用缓冲区会话（`ALTERNATE_BUFFER`），并在创建任何临时文件前先执行防回显的空闲 POSIX shell 探测（失败返回 `SHELL_NOT_READY`）。
+
+Base64 分片（`chunkBytes` 512–2048，默认 1500；每行严格 `<3072` 字节）在当前租约下写入 `${remotePath}.vtb-tmp.<id>`。分片传输途中遇任何错误（`LEASE_REVOKED`、`HUMAN_CONTROL`、`STATE_UNKNOWN`、`SCREEN_CHANGED`、`SESSION_EXITED` 或超时）会立即中止，不再发送后续分片或清理按键，不触碰目标文件，并上报 `interruptedAtChunk`。全部分片写完后，远端先解码并校验 SHA-256（`sha256sum || shasum -a 256`），按需执行语法检查（`bash -n`、`sh -n` 或 `python3 -m py_compile`）与 `chmod`，全部通过后才通过 `mv -f` 原子替换目标文件；任一步校验失败均会清理临时文件且绝不覆盖原目标文件。
+
 ## 每次创建只启动一个终端
 
 从 hello 确认 `create.once` 能力。每次准备创建新终端时，先生成并保存新的 `operationId` UUID，即使没有使用秘密引用也一样。省略 ID 会发起一次独立的启动请求。ID 以当前实例内通过认证的主体为范围。首个受理的启动请求绑定其参数。用相同有效参数重复请求时，会等待原启动完成，或返回已有 PTY 的当前信息。比较之前会补默认值，省略参数列表等同于空列表。参数顺序必须一致。操作 UUID 大小写和 JSON 对象成员顺序无关紧要。

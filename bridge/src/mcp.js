@@ -5,6 +5,7 @@ import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import * as z from 'zod/v4';
 import { implementation } from './ipc.js';
 import { invoke } from './adapter.js';
+import { putText, putTextInputSchema } from './put-text.js';
 import { contract, inputFields, uuid } from './protocol.js';
 
 // Keep the UUID validator and JSON Schema format. Repeating its full regex
@@ -136,6 +137,27 @@ export async function runMcp(args = []) {
       inputSchema: { ...inputFields, session },
     }, (params, extra) => call('input', params, { signal: extra.signal,
       timeoutMs: params.observe ? (params.observe.timeoutMs ?? 10000) + 3000 : undefined }));
+    register('terminal_put_text', {
+      description: 'Atomically deliver a UTF-8 script or text file (<=256 KiB) to an idle POSIX shell under an active lease via base64 chunks, remote SHA-256 verification, optional syntax check and chmod. Stops immediately on takeover or revocation without touching the target.',
+      inputSchema: { ...putTextInputSchema, session },
+    }, async (params, extra) => {
+      try {
+        const result = await putText(params, { role, signal: extra.signal });
+        return {
+          ...(result.ok ? {} : { isError: true }),
+          content: [{ type: 'text', text: JSON.stringify(result) }],
+        };
+      } catch (error) {
+        return {
+          isError: true,
+          content: [{ type: 'text', text: JSON.stringify({
+            ok: false,
+            code: error.code || 'BRIDGE_ERROR',
+            message: error.name === 'BridgeError' ? error.message : 'Terminal request failed.',
+          }) }],
+        };
+      }
+    });
     register('terminal_release', {
       description: 'Release the agent input lease without closing or interrupting the terminal session.',
       inputSchema: named('release'),

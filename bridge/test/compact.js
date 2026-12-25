@@ -149,9 +149,11 @@ await isolated(async ({ cli, env, info, peer, hello }) => {
     const reader = await client('--compact');
     const names = c => c.tools.map(t => t.name);
     assert.equal(reader.tools.length, 10);
-    assert.equal(compact.tools.length, 20);
+    assert.equal(compact.tools.length, 21);
     assert.deepEqual(names(standard), names(compact));
     assert.ok(!names(reader).includes('terminal_input'));
+    assert.ok(!names(reader).includes('terminal_put_text'));
+    assert.ok(names(compact).includes('terminal_put_text'));
     const input = compact.tools.find(t => t.name === 'terminal_input');
     assert.equal(input.inputSchema.properties.lease.format, 'uuid');
     assert.equal(input.inputSchema.properties.lease.pattern, undefined);

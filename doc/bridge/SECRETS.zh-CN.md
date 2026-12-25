@@ -6,7 +6,7 @@
 
 ## 启动可信程序
 
-让明文只经过可信的本地管道，例如 `secret --stdin`。本地操作员的 `secret` 请求接收一行非空文本，最多 8,192 个 UTF-8 字节，唯一用途为 `create-env`。登记后返回一次性引用 UUID 和 UTC 过期时间。不要把引用、凭据和租约写入诊断信息、会话记录或源码库。切勿把明文放在命令行、普通终端输入或 MCP 工具参数中。
+让明文只经过可信的本地管道，例如 `secret --stdin`。本地操作员的 `secret` 请求接收一行非空文本，最多 8,192 个 UTF-8 字节，唯一用途为 `create-env`。登记后返回一次性引用 UUID 和 UTC 过期时间。不要把引用、凭据和租约写入诊断信息、会话记录或源码库。切勿把明文放在命令行、普通终端输入或 MCP 工具参数中（包括 `terminal_put_text` 的 `content`；该工具也不会在返回值、错误片段或审计元数据中回显或记录 `content` 正文）。
 
 - `principalId` 默认为操作员。委派给其他主体时，接收方需有 `secret-use` 权限，引用必须绑定 `name`（精确的环境变量名）、`operationId`（创建 UUID）或两者。为自己登记且未绑定时，可在启动时选择一个变量。`ttlMs` 的范围为 1,000–300,000，默认 300,000。
 - 通过结构化 `create` 参数提交 `program`、`args` 和 `envRefs: { NAME: reference }`。有操作绑定时提供匹配的 `operationId` 来限制引用用途。Broker 公布 `create.once` 能力时，该 ID 还用于[创建去重](INPUT.zh-CN.md#每次创建只启动一个终端)。操作 UUID 大小写不影响匹配。保留一次性引用的原值。Windows 使用 `wsl: true` 时，通过 `WSLENV` 中的 `/u` 转发选定的变量名。

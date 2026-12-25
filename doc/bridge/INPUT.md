@@ -149,6 +149,28 @@ outcome and reason code. These events omit input, labels, leases and credentials
 Run `npm run test:lease` for deterministic blocking cases and a real PTY
 counter through the public protocol.
 
+### Chunked text delivery (`terminal_put_text`)
+
+In write-enabled MCP mode (`--allow-write`), `terminal_put_text` orchestrates
+existing `snapshot` and `input` RPCs in-process without adding broker wire
+methods. It validates a strict POSIX absolute `remotePath`, rejects UTF-8
+payloads above 256 KiB (`PAYLOAD_TOO_LARGE`, recommending `scp` with
+`holdOnExit: "always"` or controlled LAN HTTP), refuses alternate-buffer
+sessions (`ALTERNATE_BUFFER`), and runs an echo-immune POSIX shell preflight
+probe (`SHELL_NOT_READY`) before creating temporary files.
+
+Base64 chunks (`chunkBytes` 512–2048, default 1500; every line `<3072` bytes)
+stream to `${remotePath}.vtb-tmp.<id>` under the active lease. On any
+mid-chunk error (`LEASE_REVOKED`, `HUMAN_CONTROL`, `STATE_UNKNOWN`,
+`SCREEN_CHANGED`, `SESSION_EXITED`, or timeout), delivery stops immediately
+without sending further chunks or cleanup keystrokes, leaves `remotePath`
+untouched, and reports `interruptedAtChunk`. After all chunks land, the remote
+shell decodes, verifies SHA-256 (`sha256sum || shasum -a 256`), runs optional
+syntax verification (`bash -n`, `sh -n`, or `python3 -m py_compile`) and
+optional `chmod`, and only then atomically replaces `remotePath` via `mv -f`.
+Any verification failure cleans up temporary files and never overwrites the
+target.
+
 ## Once per terminal creation
 
 Discover `create.once` in hello. Generate and save a new `operationId` UUID
