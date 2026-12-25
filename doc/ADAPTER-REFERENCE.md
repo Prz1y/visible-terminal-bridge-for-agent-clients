@@ -7,7 +7,7 @@ Use this when adding VTB to an agent framework, desktop app or tool runner. This
 ## Pick the boundary
 
 - **CLI.** Spawn the executable with an argument array. Read stdout as JSON, check the process exit code and handle stderr separately. Use stdin for a lease. `attach` requires an interactive TTY. `logs --jsonl` and `relay` use streaming formats.
-- **MCP.** Launch `node /absolute/path/to/cli.js mcp --compact` with the assigned environment. Use an MCP SDK for initialization, `tools/list` and `tools/call`. VTB tool handlers serialize the payload in a text content item. Check `isError` and the content type before parsing. Also handle SDK validation and transport errors independently.
+- **MCP.** Launch `node /absolute/path/to/cli.js mcp --compact` (or `--compact=lean` / `--lean` for leaner `snapshot`/`input` payloads) with the assigned environment. Use an MCP SDK for initialization, `tools/list` and `tools/call`. The server returns concise usage `instructions` on `initialize` and reuses one persistent broker connection across calls (reconnecting automatically only on strictly read-only calls, never replaying mutating calls). VTB tool handlers serialize the payload in a text content item. Check `isError` and the content type before parsing. Also handle SDK validation and transport errors independently.
 - **Relay.** Launch `node /absolute/path/to/cli.js relay` under an explicitly delegated identity. Exchange VTB JSON lines. A custom client can use this public entry point without importing internal modules.
 - **Local IPC.** Connect directly to the private endpoint if you need native transport control. You are responsible for verifying runtime and credential ownership, negotiating version 3, handling events and reconnecting. [Direct client example](bridge/PROTOCOL.md#minimal-local-example)
 
@@ -150,7 +150,7 @@ A relay hello **omits** `token` and `principalId`. The relay authenticates local
 2. Accept a delta only if the base revision and identity match. Shift rows up by `scrollUp` first, then replace each affected text row and its cells. Refresh cursor, modes, status and control even when no rows changed.
 3. A bounded `terminal_events` call can return `current`, `event` or `timeout`. A control-only event need not carry a screen. A persistent client should consume every event and unsubscribe on the same connection.
 4. On a sequence gap, resize, buffer switch, lost base or reconnect, accept a new full frame or explicitly request one without `since`. A privacy event invalidates cached content immediately. Wait for disclosure before reading again.
-5. For compact responses, expand `lineBlocks`, `historyBlocks` and layout exceptions as documented in [client formats](bridge/CLIENTS.md#smaller-agent-responses). A client needing original structured cells can request `compact: false` on supported compact MCP tools.
+5. For compact responses, expand `lineBlocks`, `historyBlocks` and layout exceptions as documented in [client formats](bridge/CLIENTS.md#smaller-agent-responses). `--compact=lean` (or MCP `--lean`) additionally strips static session metadata and flattens the `snapshot` wrapper on observed `input` responses while keeping every safety-critical field. A client needing original structured cells or full metadata can request `compact: false` on supported compact MCP tools.
 
 A screen revision is not an output byte offset. For opt-in capture, check `gap` and advance `after` to the returned `next`. An audit page has its own pagination cursor. Never interchange these values.
 

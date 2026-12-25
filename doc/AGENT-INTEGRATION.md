@@ -76,7 +76,7 @@ $server = [ordered]@{ command = $info.nodePath; args = $launch; env = $vars }
 @{ mcpServers = @{ vtb = $server } } | ConvertTo-Json -Depth 8
 ```
 
-Back up the existing configuration. Merge the `vtb` entry into the appropriate object and preserve other servers. Reload the adapter, list tools, then call `terminal_info`. **Never paste the contents of a credential file into a chat or a JSON setting.**
+Back up the existing configuration. Merge the `vtb` entry into the appropriate object and preserve other servers. Reload the adapter, list tools, then call `terminal_info`. Replace `'--compact'` with `'--compact=lean'` (or `'--lean'`) to additionally strip static session metadata and nested `snapshot` wrappers from high-frequency `snapshot`/`input` responses; pass `compact: false` on supported tools whenever raw JSON is needed. **Never paste the contents of a credential file into a chat or a JSON setting.**
 
 ### Host configuration examples
 

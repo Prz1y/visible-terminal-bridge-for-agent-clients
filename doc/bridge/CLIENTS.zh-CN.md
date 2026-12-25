@@ -2,7 +2,7 @@
 
 [English](CLIENTS.md) · **简体中文** · [桥接器指南](README.zh-CN.md)
 
-使用已安装的 `vt-bridge` 命令，或在包根目录执行 `node src/cli.js`。各次操作都选用同一运行目录、指定的[授权](ACCESS.zh-CN.md)和获准的权限。每个逻辑客户端应使用专属凭据。通过主体 ID 核对身份，显示名可能重复。默认本地操作员权限很高。每次 CLI 或 MCP 调用都可能使用新的 IPC 连接。
+使用已安装的 `vt-bridge` 命令，或在包根目录执行 `node src/cli.js`。各次操作都选用同一运行目录、指定的[授权](ACCESS.zh-CN.md)和获准的权限。每个逻辑客户端应使用专属凭据。通过主体 ID 核对身份，显示名可能重复。默认本地操作员权限很高。每次 CLI 调用使用新的 IPC 连接。长驻的 stdio MCP 适配器会复用一条持久 Broker 连接并在连接上缓存已协商的能力（仅在严格只读调用遇断连时自动重连重试，绝不自动重放写入类调用）。
 
 ## 多个对话共用一个客户端
 
@@ -54,7 +54,9 @@ $held.lease | vt-bridge release $id --conversation-id $chat --lease-stdin
 
 ## 缩短 Agent 收到的响应
 
-使用 `vt-bridge --compact read UUID --since REV`，或以 `vt-bridge mcp --compact` 启动适配器。CLI 的开关放在命令之前。默认保留原有结果格式。MCP 开启紧凑模式后，支持 `compact: false` 的工具可以按次取回原始结果。供机器回放时继续用 `logs --jsonl`。查看器、PTY、授权和磁盘上的审计格式均不变。
+使用 `vt-bridge --compact read UUID --since REV`，或以 `vt-bridge mcp --compact` 启动适配器。若希望进一步精简高频 `snapshot` 和 `input` 响应，可使用 `vt-bridge --compact=lean ...` 或 `vt-bridge mcp --compact=lean`（别名 `--lean`）。CLI 的开关放在命令之前。默认保留原有结果格式。MCP 开启紧凑或精简模式后，支持 `compact: false` 的工具可以按次取回 100% 原始完整 JSON。供机器回放时继续用 `logs --jsonl`。查看器、PTY、授权和磁盘上的审计格式均不变。
+
+- `--compact` 对屏幕和审计页保持无损；`--compact=lean` / `--lean` 在其基础上进一步去除静态会话元信息（`createdAt`、`program`、`name`、`pid` 及占位字段）并展平带观察的 `input` 响应中的 `snapshot` 包装，同时始终保留 `session`/`id`、`revision`、`control`（`owner`、`generation`、`expiresAt`）、`size`、`modes`、`cursor`、`reason`、`lines`/`lineBlocks`/`changes` 和 `lease`。
 
 - 用 `since`、`wait --after` 或带 `--expect` 及一次观察的写入复用最后一个准确版本。空闲终端优先用 `events` 加上次控制代次和超时来等变化，减少轮询。与 Broker 协商[实时增量](PROTOCOL.zh-CN.md#可选的实时增量)。先应用 `scrollUp` 再改行。收到完整响应时替换基线。完整等待和输入观察可能省略 `incremental`。
 - `lineBlocks` 和 `historyBlocks` 可以代替行和历史。字符串展开成一行，`{repeat,text}` 精确重复，`{prefix,values,suffix}` 按 values 顺序每个值生成一行。原样拼接前缀、值和后缀。可见屏幕用空字符串补齐到 `size.rows`，历史不补行。保留真实尾随空格。

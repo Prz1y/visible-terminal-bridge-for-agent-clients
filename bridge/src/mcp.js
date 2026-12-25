@@ -3,9 +3,23 @@ import { parseArgs } from 'node:util';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import * as z from 'zod/v4';
+import { BridgeError } from './errors.js';
 import { implementation } from './ipc.js';
-import { invoke } from './adapter.js';
+import { createBridgePool, invoke } from './adapter.js';
 import { contract, inputFields, uuid } from './protocol.js';
+
+export const MCP_INSTRUCTIONS = [
+  'Visible Terminal Bridge (Protocol 3) quick reference:',
+  '- Setup: call terminal_info once per target/reconnect. Reuse one conversationId UUID per chat on create, acquire, snapshot, wait, input, renew, operation_status, release, close.',
+  '- Workflow:',
+  '  1. terminal_list({status:"active"}) for exact session UUID, or terminal_create({name,program,args,cwd,conversationId,operationId}) then terminal_attach({session}).',
+  '  2. terminal_acquire({session,conversationId,ttlMs:60000}) -> keep lease and control.generation.',
+  '  3. terminal_snapshot({session,conversationId}) after every acquire; pass since:revision for deltas.',
+  '  4. terminal_input({session,conversationId,lease,generation,expectRevision,operationId,line,observe:{quietMs:350,timeoutMs:15000}}) - one of line|text|keys; use quietMs for short commands or a unique marker absent from echo.',
+  '  5. terminal_release({session,conversationId,lease}) when done (keeps PTY alive).',
+  '- Efficiency: batch independent read-only checks in one command (e.g. "uname -r; lsblk"). Prefer --compact=lean (or --compact); pass compact:false for exact raw JSON/grids.',
+  '- Safety: never pass secrets in args/logs (use envRefs or private human input). On lost reply query terminal_operation_status; never auto-replay. On human takeover stop and wait for Ctrl+] g.',
+].join('\n');
 
 // Keep the UUID validator and JSON Schema format. Repeating its full regex
 // in every tool definition is expensive for clients that preload tools.
@@ -20,18 +34,40 @@ function conciseSchema(field) {
   return field;
 }
 
-export async function runMcp(args = []) {
-  const { values } = parseArgs({ args, options: {
+function parseMcpArgs(args) {
+  let lean = false;
+  const normalized = [];
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    const isAgentValue = i > 0 && args[i - 1] === '--agent';
+    if (!isAgentValue && arg === '--compact=lean') {
+      lean = true;
+      normalized.push('--compact');
+    } else if (!isAgentValue && arg.startsWith('--compact=')) {
+      throw new BridgeError('INVALID_ARGUMENTS', 'Use --compact, --compact=lean or --lean.');
+    } else {
+      normalized.push(arg);
+    }
+  }
+  const { values } = parseArgs({ args: normalized, options: {
     'allow-write': { type: 'boolean', default: false }, agent: { type: 'string' },
-    compact: { type: 'boolean', default: false },
+    compact: { type: 'boolean', default: false }, lean: { type: 'boolean', default: false },
   } });
+  const compactMode = (lean || values.lean) ? 'lean' : (values.compact ? true : false);
+  return { ...values, compactMode };
+}
+
+export async function runMcp(args = []) {
+  const values = parseMcpArgs(args);
+  const { compactMode } = values;
   const agent = values.agent || `mcp-${randomUUID().slice(0, 8)}`;
   const role = values['allow-write'] ? 'agent' : 'observer';
-  const server = new McpServer(implementation);
+  const pool = process.env.VTB_MCP_NO_POOL === '1' ? null : createBridgePool({ role });
+  const server = new McpServer(implementation, { instructions: MCP_INSTRUCTIONS });
   const adjustable = new Set(['terminal_list', 'terminal_snapshot', 'terminal_wait', 'terminal_events',
     'terminal_logs', 'terminal_replay', 'terminal_create', 'terminal_input', 'terminal_close']);
   function register(name, config, handler) {
-    if (values.compact) {
+    if (compactMode) {
       const schema = { ...config.inputSchema };
       for (const key of Object.keys(schema)) schema[key] = conciseSchema(schema[key]);
       if (adjustable.has(name)) schema.compact = z.boolean().optional().describe('False for original JSON');
@@ -42,9 +78,12 @@ export async function runMcp(args = []) {
 
   // Both CLI and MCP use the same broker. Disconnecting this adapter leaves
   // the PTY and its lease state intact, so the human can always take over.
-  async function call(method, { compact = values.compact, ...params } = {}, options = {}) {
+  async function call(method, { compact = compactMode, ...params } = {}, options = {}) {
     try {
-      const result = await invoke(method, params, { role, compact, exact: method === 'close', ...options });
+      const callOptions = { role, compact, exact: method === 'close', ...options };
+      const result = pool
+        ? await pool.invoke(method, params, callOptions)
+        : await invoke(method, params, callOptions);
       if (method === 'info') result.writeEnabled = values['allow-write'];
       return { content: [{ type: 'text', text: JSON.stringify(result) }] };
     } catch (error) {
@@ -56,7 +95,7 @@ export async function runMcp(args = []) {
   }
 
   const readOnly = { readOnlyHint: true, openWorldHint: false };
-  const session = z.string().min(1).describe(values.compact ? 'Session UUID or name' :
+  const session = z.string().min(1).describe(compactMode ? 'Session UUID or name' :
     'Session ID or name returned by terminal_list or terminal_create');
   const named = method => {
     const { preferDelta, autoTakeover, ...shape } = contract[method].params.shape;
@@ -151,5 +190,18 @@ export async function runMcp(args = []) {
     }, params => call('forget', params));
   }
 
-  await server.connect(new StdioServerTransport());
+  const transport = new StdioServerTransport();
+  const shutdown = () => { pool?.close(); };
+  server.server.onclose = shutdown;
+  process.stdin.once('end', shutdown);
+  process.stdin.once('close', shutdown);
+  process.once('SIGINT', () => {
+    shutdown();
+    server.close().catch(() => {});
+  });
+  process.once('SIGTERM', () => {
+    shutdown();
+    server.close().catch(() => {});
+  });
+  await server.connect(transport);
 }

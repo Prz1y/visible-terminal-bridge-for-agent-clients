@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { cliPath, cwd, isolated } from './wire.js';
-import { compactResult } from '../src/compact.js';
+import { compactResult, leanResult } from '../src/compact.js';
 import { TerminalSession } from '../src/session.js';
 
 // An independent consumer reconstructs the grid from terminal coordinates.
@@ -101,6 +101,41 @@ try {
     'test ' + v + ' status with an exact suffix  '), 'outlier\t  ', '', ''];
   const grouped = compactResult('snapshot', { ...first, history });
   assert.deepEqual(expand(grouped.historyBlocks), history);
+  // Unit-check leanResult safety invariants and static metadata stripping.
+  const leanFirst = leanResult('snapshot', first);
+  assert.equal(leanFirst.id, first.id);
+  assert.equal(leanFirst.revision, first.revision);
+  assert.deepEqual(leanFirst.size, first.size);
+  assert.deepEqual(leanFirst.cursor, first.cursor);
+  assert.ok(leanFirst.modes && typeof leanFirst.modes === 'object');
+  assert.equal(leanFirst.control.owner, first.control.owner);
+  assert.equal(leanFirst.control.generation, first.control.generation);
+  for (const dropped of ['createdAt', 'program', 'name', 'pid', 'sshConnection', 'remoteTask']) {
+    assert.equal(Object.hasOwn(leanFirst, dropped), false, `lean snapshot should omit ${dropped}`);
+  }
+  const syntheticObserved = {
+    submitted: true, session: first.id, revision: first.revision, beforeRevision: first.revision,
+    operationId: randomUUID(), reason: 'matched',
+    snapshot: { ...first, revision: first.revision + 2, control: { ...first.control, owner: 'agent', agent: 'test',
+      principalId: randomUUID(), expiresAt: '2026-12-25T05:00:00.000Z' } },
+  };
+  const leanObs = leanResult('input', syntheticObserved);
+  assert.equal(leanObs.session, first.id);
+  assert.equal(leanObs.revision, first.revision + 2);
+  assert.equal(leanObs.beforeRevision, first.revision);
+  assert.equal(leanObs.reason, 'matched');
+  assert.equal(leanObs.snapshot, undefined, 'lean input should flatten redundant snapshot wrapper');
+  assert.equal(leanObs.control.owner, 'agent');
+  assert.equal(leanObs.control.generation, first.control.generation);
+  assert.equal(leanObs.control.expiresAt, '2026-12-25T05:00:00.000Z');
+  assert.deepEqual(leanObs.size, first.size);
+  assert.deepEqual(leanObs.cursor, first.cursor);
+  assert.ok(leanObs.modes && (leanObs.lines || leanObs.lineBlocks));
+  const syntheticAcquire = { session: first.id, lease: randomUUID(), control: syntheticObserved.snapshot.control };
+  const leanAcq = leanResult('acquire', syntheticAcquire);
+  assert.equal(leanAcq.session, first.id);
+  assert.equal(leanAcq.lease, syntheticAcquire.lease);
+  assert.equal(leanAcq.control.expiresAt, syntheticAcquire.control.expiresAt);
   terminal.display.clear();
   assert.ok(terminal.screen(first.revision).lines);
   console.log('PASS lossless styles, wide and joined glyphs, internal blanks, explicit spaces, wrapping and invalidated bases');
@@ -134,6 +169,7 @@ await isolated(async ({ cli, env, info, peer, hello }) => {
     }));
     clients.push(sdk);
     const tools = (await sdk.listTools()).tools;
+    const instructions = sdk.getInstructions();
     const call = async (method, args = {}, error) => {
       const response = await sdk.callTool({ name: 'terminal_' + method, arguments: args });
       assert.equal(Boolean(response.isError), Boolean(error), method);
@@ -141,16 +177,25 @@ await isolated(async ({ cli, env, info, peer, hello }) => {
       if (error) assert.equal(payload.code, error);
       return payload;
     };
-    return { tools, call };
+    return { tools, instructions, call };
   }
   try {
     const standard = await client('--allow-write');
     const compact = await client('--compact', '--allow-write');
+    const lean = await client('--compact=lean', '--allow-write');
+    const leanAlias = await client('--lean', '--allow-write');
     const reader = await client('--compact');
+    for (const c of [standard, compact, lean, leanAlias, reader]) {
+      assert.ok(c.instructions && Buffer.byteLength(c.instructions, 'utf8') <= 1536);
+    }
     const names = c => c.tools.map(t => t.name);
     assert.equal(reader.tools.length, 10);
     assert.equal(compact.tools.length, 20);
     assert.deepEqual(names(standard), names(compact));
+    assert.deepEqual(names(standard), names(lean));
+    assert.deepEqual(names(standard), names(leanAlias));
+    assert.equal((await lean.call('info')).compact, 'lean');
+    assert.equal((await leanAlias.call('info')).compact, 'lean');
     assert.ok(!names(reader).includes('terminal_input'));
     const input = compact.tools.find(t => t.name === 'terminal_input');
     assert.equal(input.inputSchema.properties.lease.format, 'uuid');
@@ -264,6 +309,60 @@ await isolated(async ({ cli, env, info, peer, hello }) => {
     }
     sample('MCP recording page', raw, replay);
     console.log('PASS stale input refusal, timeout, history and authorized audit and recording pages');
+
+    // Verify --compact=lean / --lean byte reduction (>= 40% vs raw JSON),
+    // safety-critical field preservation, and exact compact:false fallback.
+    const rawSnap = await standard.call('snapshot', { session });
+    const leanSnap = await lean.call('snapshot', { session });
+    const aliasSnap = await leanAlias.call('snapshot', { session });
+    assert.deepEqual(aliasSnap, leanSnap);
+    assert.equal(leanSnap.id, rawSnap.id);
+    assert.equal(leanSnap.revision, rawSnap.revision);
+    assert.deepEqual(leanSnap.size, rawSnap.size);
+    assert.deepEqual(leanSnap.cursor, rawSnap.cursor);
+    assert.ok(leanSnap.modes && typeof leanSnap.modes === 'object');
+    assert.equal(leanSnap.control.owner, rawSnap.control.owner);
+    assert.equal(leanSnap.control.generation, rawSnap.control.generation);
+    assert.equal(leanSnap.control.expiresAt, rawSnap.control.expiresAt);
+    assert.ok(leanSnap.lines || leanSnap.lineBlocks);
+    for (const dropped of ['createdAt', 'program', 'name', 'pid', 'sshConnection', 'remoteTask']) {
+      assert.equal(Object.hasOwn(leanSnap, dropped), false, `lean snapshot must omit ${dropped}`);
+    }
+    const rawSnapBytes = Buffer.byteLength(JSON.stringify(rawSnap), 'utf8');
+    const leanSnapBytes = Buffer.byteLength(JSON.stringify(leanSnap), 'utf8');
+    const snapSaved = 1 - leanSnapBytes / rawSnapBytes;
+    assert.ok(snapSaved >= 0.4, `Expected >=40% byte reduction on lean snapshot, got ${(snapSaved * 100).toFixed(1)}% (${rawSnapBytes} -> ${leanSnapBytes})`);
+    assert.deepEqual(await lean.call('snapshot', { session, structured: true, compact: false }),
+      await standard.call('snapshot', { session, structured: true }));
+    assert.deepEqual(await cli('--compact=lean', 'read', session), leanSnap);
+
+    // Representative input with observe (quietMs & matched) under --compact=lean.
+    const quietOp = randomUUID();
+    const quietReq = { session, lease, generation, expectRevision: rawSnap.revision, operationId: quietOp,
+      text: 'a', observe: { quietMs: 120, timeoutMs: 4000 } };
+    const leanQuiet = await lean.call('input', quietReq);
+    const rawQuiet = await standard.call('input', quietReq);
+    assert.equal(leanQuiet.reason, 'quiet');
+    assert.equal(leanQuiet.session, session);
+    assert.equal(leanQuiet.revision, rawQuiet.snapshot.revision);
+    assert.equal(leanQuiet.beforeRevision, rawSnap.revision);
+    assert.equal(leanQuiet.snapshot, undefined);
+    assert.equal(leanQuiet.control.owner, 'agent');
+    assert.equal(leanQuiet.control.generation, generation);
+    assert.equal(leanQuiet.control.expiresAt, rawQuiet.snapshot.control.expiresAt);
+    assert.deepEqual(leanQuiet.size, rawQuiet.snapshot.size);
+    assert.deepEqual(leanQuiet.cursor, rawQuiet.snapshot.cursor);
+    assert.ok(leanQuiet.modes && (leanQuiet.changes || leanQuiet.lines || leanQuiet.lineBlocks));
+    for (const dropped of ['createdAt', 'program', 'name', 'pid', 'sshConnection', 'remoteTask']) {
+      assert.equal(Object.hasOwn(leanQuiet, dropped), false, `lean input must omit ${dropped}`);
+    }
+    const rawQuietBytes = Buffer.byteLength(JSON.stringify(rawQuiet), 'utf8');
+    const leanQuietBytes = Buffer.byteLength(JSON.stringify(leanQuiet), 'utf8');
+    const quietSaved = 1 - leanQuietBytes / rawQuietBytes;
+    assert.ok(quietSaved >= 0.4, `Expected >=40% byte reduction on lean input(quiet), got ${(quietSaved * 100).toFixed(1)}% (${rawQuietBytes} -> ${leanQuietBytes})`);
+    assert.deepEqual(await lean.call('input', { ...quietReq, compact: false }), rawQuiet);
+    previous = await standard.call('snapshot', { session, structured: true });
+    console.log(`PASS --compact=lean / --lean (snapshot ${(snapSaved * 100).toFixed(1)}% saved, input ${(quietSaved * 100).toFixed(1)}% saved, compact:false raw intact)`);
 
     const human = await peer();
     await human.call('hello', { ...hello, role: 'human' });

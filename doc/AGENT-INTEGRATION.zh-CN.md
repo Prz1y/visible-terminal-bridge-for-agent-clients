@@ -76,7 +76,7 @@ $server = [ordered]@{ command = $info.nodePath; args = $launch; env = $vars }
 @{ mcpServers = @{ vtb = $server } } | ConvertTo-Json -Depth 8
 ```
 
-先备份已有配置，再把 `vtb` 条目合并到对应对象下，保留其他服务。重新加载适配器，查看工具列表，调用 `terminal_info`。**配置里填凭据文件路径。不要把文件内容粘贴到聊天或配置中。**
+先备份已有配置，再把 `vtb` 条目合并到对应对象下，保留其他服务。重新加载适配器，查看工具列表，调用 `terminal_info`。若希望进一步精简高频 `snapshot`/`input` 响应中的静态会话元信息和多余 `snapshot` 包装，可将 `'--compact'` 替换为 `'--compact=lean'`（或 `'--lean'`），需要原始完整 JSON 时在支持的工具上传 `compact: false`。**配置里填凭据文件路径。不要把文件内容粘贴到聊天或配置中。**
 
 ### 不同软件的配置位置
 

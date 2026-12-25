@@ -30,6 +30,19 @@
 
 ## 读屏与连续日志
 
-支持精简输出时优先使用。用 `since` 复用已有屏幕版本，配合 `generation` 调用 `terminal_events` 等待变化，减少轮询。先对匹配的基线执行 `scrollUp`，再应用 `changes`。按顺序展开 `lineBlocks` 中的原文、重复文本或“前缀 + 每个值 + 后缀”。基线丢失或私密状态变化时，等允许读取后重新请求完整快照。需要原始网格时，向支持该选项的 MCP 工具传 `compact: false`。
+支持精简输出（`--compact=lean` / `--lean`，或无损 `--compact`）时优先使用。用 `since` 复用已有屏幕版本，配合 `generation` 调用 `terminal_events` 等待变化，减少轮询。先对匹配的基线执行 `scrollUp`，再应用 `changes`。按顺序展开 `lineBlocks` 中的原文、重复文本或“前缀 + 每个值 + 后缀”。基线丢失或私密状态变化时，等允许读取后重新请求完整快照。需要原始网格或完整元数据时，向支持该选项的 MCP 工具传 `compact: false`。
+
+## 协议 3 速查与提速建议
+
+- **高频工具**：
+  - `terminal_list({status:"active"})`：查找准确的会话 UUID 与当前控制者。
+  - `terminal_create({name,program,args,cwd,conversationId,operationId})` 后接 `terminal_attach({session})`：创建 PTY 并打开可见窗口。
+  - `terminal_acquire({session,conversationId,ttlMs:60000})`：取得 `lease` 和 `control.generation`。
+  - `terminal_snapshot({session,conversationId,since?})`：读取当前屏幕（每次取得租约后必读；传入 `since` 获取增量）。
+  - `terminal_input({session,conversationId,lease,generation,expectRevision,operationId,line,observe:{quietMs:350,timeoutMs:15000}})`：`line`、`text`、`keys` 三选一。
+  - `terminal_release({session,conversationId,lease})`：释放控制权并保持 PTY 运行。
+- **`quietMs` 与标记观察**：执行常规短命令时，优先用 `observe: { quietMs: 350, timeoutMs: 15000 }` 等待提示符落定再返回；等待特定事件或长任务时，用 `observe: { text: "<唯一标记>", timeoutMs }` 并确保该标记不会出现在命令回显中。
+- **合并只读检查**：把互不依赖的只读查询合并到单条 Shell 命令（例如 `uname -r; lsblk`），避免拆成多次 `terminal_input` 往返。
+- **精简载荷**：使用 `--compact=lean`（或 `--lean`）启动 MCP 服务，可在 `snapshot` / `input` 响应中去除静态会话元信息和多余 `snapshot` 包装，同时完整保留 `session`/`id`、`revision`、`control`、`size`、`modes`、`cursor`、`reason` 与屏幕内容；需要原始完整 JSON 或结构化网格时随时传 `compact: false`。
 
 对已获授权且不含敏感信息的高频输出，仅在服务支持时用 `captureOutput` 创建会话。先用 `terminal_output` 和 `limit: 0` 检查缓冲状态，分页时把上一页的 `next` 用作下一页的 `after`，发现缺口就明确报告。长任务在刷屏前启动 CLI 的 `output UUID --save NEW_FILE --follow`。在本地按需提取证据，避免把整份日志塞进模型上下文。

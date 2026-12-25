@@ -5,7 +5,7 @@
 Use the installed `vt-bridge` bin or `node src/cli.js` from the package root. Connect
 with the same runtime, assigned [grant](ACCESS.md) and approved permissions for
 all operations. Pick a dedicated credential for every logical client. Use the principal ID to check identity. Display names can repeat. The local operator default is powerful.
-A CLI invocation or a single MCP call may use a fresh IPC connection.
+A CLI invocation uses a fresh IPC connection. A long-lived stdio MCP server reuses one persistent broker connection and caches negotiated capabilities on it (reconnecting automatically only for strictly read-only calls, never replaying mutating calls).
 
 ## Sharing a client across conversations
 
@@ -101,10 +101,19 @@ Never put the underlying value into a line, tool argument, transcript or report.
 ## Smaller agent responses
 
 Use `vt-bridge --compact read UUID --since REV` or start the adapter with
-`vt-bridge mcp --compact`. The CLI switch precedes the command. Without it,
-results retain the original format. In compact MCP mode pass `compact: false`
-on a tool exposing that parameter to retrieve its original result. Keep `logs --jsonl`
+`vt-bridge mcp --compact`. For leaner high-frequency `snapshot` and `input`
+responses, use `vt-bridge --compact=lean ...` or `vt-bridge mcp --compact=lean`
+(alias `--lean`). The CLI switch precedes the command. Without it,
+results retain the original format. In compact or lean MCP mode pass `compact: false`
+on a tool exposing that parameter to retrieve its original 100% raw JSON. Keep `logs --jsonl`
 for machine replay. The viewer, PTY, grants and on-disk audit format are unchanged.
+
+- `--compact` is lossless for screens and audit pages. `--compact=lean` / `--lean`
+  builds on it by stripping unchanging static session metadata (`createdAt`,
+  `program`, `name`, `pid`, placeholder fields) and flattening the nested
+  `snapshot` wrapper on observed `input` responses while always preserving
+  `session`/`id`, `revision`, `control` (`owner`, `generation`, `expiresAt`),
+  `size`, `modes`, `cursor`, `reason`, `lines`/`lineBlocks`/`changes` and `lease`.
 
 - Reuse the last exact revision with `since`, `wait --after` or guarded
   input with `--expect` and one observation. For an idle terminal prefer

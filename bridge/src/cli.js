@@ -6,7 +6,7 @@ import { uuid } from './protocol.js';
 
 const HELP = `Visible Terminal Bridge
 
-  --compact COMMAND ...                  Compact agent JSON (global prefix)
+  --compact[=lean] COMMAND ...           Compact or lean agent JSON (global prefix)
   info                                   Discover the broker, runtime and CLI
   start [--foreground]                   Start the local broker
   recover [OLD_SESSION_UUID]             List surviving Windows PTYs or attach as operator
@@ -45,7 +45,8 @@ const HELP = `Visible Terminal Bridge
   close SESSION_ID --confirm --stdin     Delegated agent close with piped lease
   forget SESSION_ID                      Discard one exited or lost session and screen
   stop                                   Stop the broker after sessions exit
-  mcp [--compact] [--allow-write] [--agent NAME]   Start the stdio MCP adapter
+  mcp [--compact[=lean] | --lean] [--allow-write] [--agent NAME]
+                                         Start the stdio MCP adapter
 
 Use --lease-stdin instead of --lease for piped leases. Input accepts
 --generation N and --operation-id UUID. Save the UUID before submitting.
@@ -76,7 +77,7 @@ const STRING = { type: 'string' };
 const BOOLEAN = { type: 'boolean' };
 // Only parse this global option before the command. A program argument,
 // terminal key or literal text named "--compact" must never be consumed.
-const compact = process.argv[2] === '--compact';
+const compact = process.argv[2] === '--compact=lean' ? 'lean' : process.argv[2] === '--compact';
 
 function argumentsFor(args, options = {}) {
   return parseArgs({ args, options, allowPositionals: true });
@@ -121,7 +122,7 @@ async function getLease(values) {
 
 async function call(method, params, options = {}) {
   const { invoke } = await import('./adapter.js');
-  const result = await invoke(method, params, { ...options, compact: compact && !options.jsonl });
+  const result = await invoke(method, params, { ...options, compact: options.jsonl ? false : compact });
   if (options.jsonl) {
     for (const entry of result.entries) console.log(JSON.stringify(entry));
     const { entries, ...page } = result;
@@ -396,7 +397,8 @@ async function main() {
       return;
     case 'mcp': {
       const { runMcp } = await import('./mcp.js');
-      await runMcp(compact ? ['--compact', ...args] : args);
+      const prefix = compact === 'lean' ? ['--compact=lean'] : compact ? ['--compact'] : [];
+      await runMcp([...prefix, ...args]);
       return;
     }
     default:

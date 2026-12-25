@@ -167,3 +167,88 @@ export function compactResult(method, result) {
     default: return result;
   }
 }
+
+// Lean agent presentation (--compact=lean / --lean): strips static/duplicate
+// metadata and redundant nested wrappers from high-frequency responses while
+// preserving every safety-critical field (session/id, revision, control
+// owner/generation/expiresAt, size, modes, cursor, reason, lines/lineBlocks/
+// changes, lease). Use compact:false to retrieve the 100% raw JSON.
+function leanControl(control) {
+  const out = { owner: control.owner, generation: control.generation };
+  if (control.expiresAt !== null && control.expiresAt !== undefined) out.expiresAt = control.expiresAt;
+  if (control.disconnected) out.disconnected = true;
+  if (control.private) out.private = true;
+  return out;
+}
+
+function leanSessionMeta(value) {
+  const out = session(value);
+  if (out.sshConnection === 'unknown') delete out.sshConnection;
+  if (out.remoteTask === 'unknown') delete out.remoteTask;
+  if (!out.private) delete out.private;
+  out.control = leanControl(out.control);
+  return out;
+}
+
+function leanScreen(value) {
+  const out = screen(value);
+  delete out.createdAt;
+  delete out.program;
+  delete out.name;
+  delete out.pid;
+  if (out.sshConnection === 'unknown') delete out.sshConnection;
+  if (out.remoteTask === 'unknown') delete out.remoteTask;
+  if (!out.private) delete out.private;
+  if (out.incremental === false) delete out.incremental;
+  if (out.buffer === 'normal') delete out.buffer;
+  if (out.control) out.control = leanControl(out.control);
+  return out;
+}
+
+export function leanResult(method, result) {
+  switch (method) {
+    case 'info': return { ...result, compact: 'lean' };
+    case 'list': return result.map(leanSessionMeta);
+    case 'create':
+    case 'close': return leanSessionMeta(result);
+    case 'acquire':
+      return { session: result.session, lease: result.lease, control: leanControl(result.control) };
+    case 'renew':
+    case 'release':
+      return leanControl(result);
+    case 'snapshot': return leanScreen(result);
+    case 'input': {
+      if (!result.snapshot) return result;
+      const snap = leanScreen(result.snapshot);
+      // Top-level `session` already carries `snap.id`, and `beforeRevision`
+      // carries the pre-observation `receipt.revision`; hoist `snap.revision`
+      // as the authoritative post-observation revision.
+      delete snap.id;
+      const { snapshot: _snapshot, revision: _before, ...head } = result;
+      return { ...head, ...snap };
+    }
+    case 'wait': {
+      if (!result.snapshot) return result;
+      const { snapshot: _snapshot, ...head } = result;
+      return { ...head, ...leanScreen(result.snapshot) };
+    }
+    case 'events': {
+      if (result.snapshot) {
+        const { snapshot: _snapshot, ...head } = result;
+        return { ...head, ...leanScreen(result.snapshot) };
+      }
+      if (!result.event) return result;
+      const { info, snapshot } = result.event;
+      const event = { ...result.event, info: leanSessionMeta(info) };
+      if (snapshot) {
+        event.snapshot = leanScreen(snapshot);
+        for (const key of Object.keys(event.info)) {
+          if (JSON.stringify(event.info[key]) === JSON.stringify(event.snapshot[key])) delete event.snapshot[key];
+        }
+      }
+      return { ...result, event };
+    }
+    case 'logs': return compactResult('logs', result);
+    default: return result;
+  }
+}

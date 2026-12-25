@@ -30,7 +30,7 @@ $entry = @{
 @{ mcpServers = @{ 'visible-terminal-bridge' = $entry } } | ConvertTo-Json -Depth 6
 ```
 
-输出的 JSON 已经填好了本机 Node 和 CLI 的路径、Broker 实例 ID 和凭据**文件路径**。凭据内容仍保存在私有文件里。这个授权只允许 Antigravity 在演示会话里读屏、申请租约和输入，不能新建或关闭会话。
+输出的 JSON 已经填好了本机 Node 和 CLI 的路径、Broker 实例 ID 和凭据**文件路径**。凭据内容仍保存在私有文件里。这个授权只允许 Antigravity 在演示会话里读屏、申请租约和输入，不能新建或关闭会话。若希望进一步精简高频 `snapshot`/`input` 响应中的静态元信息和多余 `snapshot` 包装，可将 `'--compact'` 替换为 `'--compact=lean'`（或 `'--lean'`），需要原始完整 JSON 时在支持的工具上传 `compact: false`。MCP 适配器会在多次调用间复用一条持久 Broker 连接，并在初始化时提供精简 `instructions`。
 
 如果只需要旁观，请在**执行前**把 `--role agent` 改为 `--role observer`，授权参数省略 `--require-conversation`，只保留 `--allow read`，并从 `args` 中移除 `'--allow-write',`。[通用示例](mcp_config.example.json)展示了命令格式，使用委派身份时请保留刚才生成的 `env` 设置。
 
@@ -69,7 +69,7 @@ Test-Path (Join-Path $dest 'SKILL.md')
 | `health.status` 和 `access.displayName` | 分别为 `ready` 和 `antigravity` |
 | `brokerInstanceId` | 与 `$info.brokerInstanceId` 一致 |
 | 会话 UUID 和打印的进程号 | 分别与 `$session.id`、`$session.pid` 一致 |
-| `compact` 和 `writeEnabled` | 使用上面的写入配置时，两项都是 `true` |
+| `compact` 和 `writeEnabled` | 使用上面的写入配置时，分别为真值（`true` 或 `'lean'`）和 `true` |
 
 持有租约时，底栏显示 `AGENT antigravity`。直接输入就能接管，按 `Ctrl+] g` 交还。若希望 Agent 控制时必须先按 `Ctrl+] t`，在打开视图的客户端环境里把 `VTB_AUTO_TAKEOVER` 改成 `"0"`。重新加载适配器后再开新视图，原窗口的设置不会自动变化。
 

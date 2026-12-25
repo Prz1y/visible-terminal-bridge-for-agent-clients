@@ -27,11 +27,25 @@ await isolated(async ({ cli, info, env }) => {
     return payload;
   }
   try {
+    const instructions = client.getInstructions();
+    assert.ok(typeof instructions === 'string' && instructions.length > 0, 'Expected MCP initialize instructions');
+    assert.ok(Buffer.byteLength(instructions, 'utf8') <= 1536,
+      `MCP instructions exceeded 1536 bytes: ${Buffer.byteLength(instructions, 'utf8')}`);
+    for (const token of ['terminal_list', 'terminal_create', 'terminal_attach', 'terminal_acquire',
+      'terminal_snapshot', 'terminal_input', 'terminal_release', 'quietMs', '--compact=lean']) {
+      assert.ok(instructions.includes(token), `MCP instructions missing ${token}`);
+    }
     const names = (await client.listTools()).tools.map(t => t.name);
     assert.equal(names.length, 20);
     assert.ok(['renew', 'events', 'operation_status', 'logs', 'replay', 'secret_status']
       .every(name => names.includes('terminal_' + name)));
-    const online = await tool('info');
+    const [online, concurrentList, concurrentSnap] = await Promise.all([
+      tool('info'),
+      tool('list'),
+      tool('snapshot', { session }),
+    ]);
+    assert.equal(concurrentList.length, 1);
+    assert.equal(concurrentSnap.id, session);
     assert.equal(online.transport, 'local');
     assert.ok(online.capabilities.features.includes('acquire.conversationId'));
     const [item] = await tool('list');
@@ -116,6 +130,66 @@ await isolated(async ({ cli, info, env }) => {
     assert.ok(log.entries.some(e => e.operationId === actionId && e.conversationTag));
     assert.ok(!JSON.stringify(log).includes(conversationId));
     console.log('PASS conversation-bound MCP and CLI reconnects, explicit flag precedence and scoped receipts');
+
+    // Verify persistent BridgeClient pool reuse, info capability caching,
+    // read-only reconnect-and-retry, and NO automatic retry on mutating RPCs.
+    const poolProbe = [
+      "import assert from 'node:assert/strict';",
+      "import { createBridgePool } from './src/adapter.js';",
+      "const session = process.argv[1];",
+      "const pool = createBridgePool({ role: 'agent' });",
+      "try {",
+      "  const [l1, l2, s1] = await Promise.all([pool.invoke('list'), pool.invoke('list'), pool.invoke('snapshot', { session })]);",
+      "  assert.equal(l1.length, 1); assert.equal(l2.length, 1); assert.equal(s1.id, session);",
+      "  const firstClient = pool.client;",
+      "  assert.ok(firstClient, 'Expected pooled BridgeClient');",
+      "  let infoCalls = 0;",
+      "  const origReq = firstClient.request.bind(firstClient);",
+      "  firstClient.request = (method, ...rest) => { if (method === 'info') infoCalls++; return origReq(method, ...rest); };",
+      "  for (let i = 0; i < 4; i++) {",
+      "    const snap = await pool.invoke('snapshot', { session, since: s1.revision }, { compact: true });",
+      "    assert.equal(snap.revision, s1.revision);",
+      "  }",
+      "  assert.equal(pool.client, firstClient, 'Sequential calls must reuse the same client');",
+      "  assert.equal(infoCalls, 1, 'Capabilities info must be cached on the pooled connection');",
+      "  const refreshed = await pool.invoke('info');",
+      "  assert.equal(refreshed.brokerRunning, true);",
+      "  assert.equal(infoCalls, 2, 'Explicit info must refresh live broker info');",
+      "  // Simulate a mid-flight broken socket on a read-only call: must reconnect and succeed.",
+      "  const listOrig = firstClient.request.bind(firstClient);",
+      "  firstClient.request = (method, ...rest) => {",
+      "    if (method === 'list') { firstClient.peer.socket.destroy(); }",
+      "    return listOrig(method, ...rest);",
+      "  };",
+      "  const recovered = await pool.invoke('list');",
+      "  assert.equal(recovered.length, 1);",
+      "  assert.notEqual(pool.client, firstClient, 'Read-only retry must establish a fresh client');",
+      "  // CRITICAL SAFETY INVARIANT: mutating methods must NEVER auto-retry on socket break.",
+      "  const acquired = await pool.invoke('acquire', { session, agent: 'pool-probe', ttlMs: 30000 });",
+      "  const screen = await pool.invoke('snapshot', { session });",
+      "  for (const [method, params] of [",
+      "    ['input', { session, lease: acquired.lease, generation: acquired.control.generation, expectRevision: screen.revision, keys: ['tab'] }],",
+      "    ['acquire', { session, agent: 'pool-probe-2' }],",
+      "    ['create', { program: process.execPath }],",
+      "    ['release', { session, lease: acquired.lease }],",
+      "    ['close', { session, lease: acquired.lease, confirm: true }],",
+      "  ]) {",
+      "    await pool.invoke('list');",
+      "    const current = pool.client;",
+      "    let attempts = 0;",
+      "    const req = current.request.bind(current);",
+      "    current.request = (m, ...rest) => {",
+      "      if (m === method) { attempts++; current.peer.socket.destroy(); }",
+      "      return req(m, ...rest);",
+      "    };",
+      "    await assert.rejects(() => pool.invoke(method, params), err => err.code === 'DISCONNECTED' || err.code === 'STATE_UNKNOWN');",
+      "    assert.equal(attempts, 1, method + ' must never be retried automatically');",
+      "  }",
+      "  await pool.invoke('release', { session, lease: acquired.lease });",
+      "} finally { pool.close(); }",
+    ].join('\n');
+    await exec(process.execPath, ['--input-type=module', '-e', poolProbe, session], { cwd, env, windowsHide: true, timeout: 20000 });
+    console.log('PASS persistent BridgeClient pool reuse, info caching, read-only retry and mutating no-retry invariant');
   } finally {
     await client.close();
   }

@@ -7,7 +7,7 @@
 ## 选择调用接口
 
 - **CLI**。通过参数数组启动程序，把标准输出解析为 JSON，核对退出码，单独处理标准错误。通过标准输入传递租约。`attach` 需要真实交互终端。`logs --jsonl` 和 `relay` 使用流式格式。
-- **MCP**。使用给定的环境启动 `node /absolute/path/to/cli.js mcp --compact`。用 MCP SDK 完成初始化、`tools/list` 和 `tools/call`。VTB 把工具处理结果序列化到文本内容项里。解析前检查 `isError` 和内容类型，另行处理 SDK 参数校验错误和传输故障。
+- **MCP**。使用给定的环境启动 `node /absolute/path/to/cli.js mcp --compact`（或 `--compact=lean` / `--lean` 以获得更精简的 `snapshot`/`input` 载荷）。用 MCP SDK 完成初始化、`tools/list` 和 `tools/call`。服务端在 `initialize` 时返回精简使用说明 `instructions`，并在长生命周期内复用一条持久 Broker 连接（仅对严格只读调用在断连时自动重连重试，绝不自动重放写入类调用）。VTB 把工具处理结果序列化到文本内容项里。解析前检查 `isError` 和内容类型，另行处理 SDK 参数校验错误和传输故障。
 - **Relay**。使用明确授权的委派身份启动 `node /absolute/path/to/cli.js relay`，逐行交换 VTB JSON 消息。自研客户端可以只用这个公开入口，无需导入 VTB 内部模块。
 - **本地 IPC**。如果需要自己管理原生传输，可以直接连接私有端点。客户端负责核对运行目录及凭据归属，协商协议 3，处理事件和重连。[直接连接示例](bridge/PROTOCOL.zh-CN.md#最小本地示例)
 
@@ -150,7 +150,7 @@ node "--env-file=$envFile" .\bridge\examples\client.mjs screen $id
 2. 确认身份一致，且当前缓存版本等于 `baseRevision`，再应用增量。先按 `scrollUp` 上移，随后替换指定行的文字和单元格。即使没有行变化，也要刷新光标、模式、状态和控制权。
 3. `terminal_events` 是有时间上限的一次等待，可能返回 `current`、`event` 或 `timeout`。单纯的控制权事件可能不带画面。长连接需要持续消费事件，并在原连接取消订阅。
 4. 事件序号断档、尺寸变化、切换缓冲区、基线丢失或重连时，接收新的全量画面，或省略 `since` 主动请求全量快照。收到私密状态变化事件后立即作废缓存，等允许披露后再读。
-5. 精简模式按[客户端格式说明](bridge/CLIENTS.zh-CN.md#缩短-agent-收到的响应)展开 `lineBlocks`、`historyBlocks` 和特殊样式。需要原始网格时，可在支持此选项的精简 MCP 工具中传 `compact: false`。
+5. 精简模式按[客户端格式说明](bridge/CLIENTS.zh-CN.md#缩短-agent-收到的响应)展开 `lineBlocks`、`historyBlocks` 和特殊样式。`--compact=lean`（或 MCP `--lean`）还会去除静态会话元信息并展平带观察的 `input` 响应中的 `snapshot` 包装，同时保留所有安全关键字段。需要原始网格或完整元数据时，可在支持此选项的精简 MCP 工具中传 `compact: false`。
 
 屏幕版本、输出字节位置和审计分页游标分别计数。读取输出缓冲时检查 `gap`，用返回的 `next` 更新 `after`。不要混用这三类数值。
 

@@ -30,7 +30,7 @@ $entry = @{
 @{ mcpServers = @{ 'visible-terminal-bridge' = $entry } } | ConvertTo-Json -Depth 6
 ```
 
-This prints JSON with the actual Node and CLI paths, broker pin and credential **path**. The credential value stays in its private file. The grant permits reading, acquiring a lease and typing in the demo only. It cannot create or close sessions.
+This prints JSON with the actual Node and CLI paths, broker pin and credential **path**. The credential value stays in its private file. The grant permits reading, acquiring a lease and typing in the demo only. It cannot create or close sessions. To strip static metadata and nested `snapshot` wrappers from high-frequency `snapshot`/`input` responses, replace `'--compact'` with `'--compact=lean'` (or `'--lean'`); pass `compact: false` on any supported tool for exact raw JSON. The MCP adapter reuses one persistent broker connection across calls and sends concise protocol `instructions` during MCP initialization.
 
 For read-only access, edit the block **before running it**. Replace `--role agent` with `--role observer`, omit `--require-conversation`, keep only `--allow read` and remove `'--allow-write',` from `args`. The [portable example](mcp_config.example.json) shows the command format. Keep the generated `env` settings for a delegated client.
 
@@ -69,7 +69,7 @@ Compare the response with the original PowerShell.
 | `health.status` and `access.displayName` | `ready` and `antigravity` |
 | `brokerInstanceId` | Same as `$info.brokerInstanceId` |
 | Session UUID and printed PID | Same as `$session.id` and `$session.pid` |
-| `compact` and `writeEnabled` | Both true with the writer entry above |
+| `compact` and `writeEnabled` | Truthy (`true` or `'lean'`) and `true` with the writer entry above |
 
 The bottom row shows `AGENT antigravity` while the lease is held. Type to take over, then use `Ctrl+] g` to hand off. To require `Ctrl+] t` during agent control, set `VTB_AUTO_TAKEOVER` to `"0"` in the environment opening the view. Reload the adapter and open a new view. An existing view keeps its original setting.
 
