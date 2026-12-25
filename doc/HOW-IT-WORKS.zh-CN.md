@@ -4,7 +4,7 @@
 
 假设 Agent 已经通过 SSH 登录服务器。程序出现交互提示，你接过来处理，再让 Agent 继续。**远端程序始终在和同一个终端交互。** VTB 切换的是下一次输入由谁发送，因此交接时无需重新登录。
 
-本文介绍 **VTB 0.4.0，协议 2**。[0.3.0 版源码](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/tree/v0.3.0)使用相同的协议版本。请根据[协商出的特性](bridge/PROTOCOL.zh-CN.md#协议-2-特性发现)区分可用功能。
+本文介绍使用[协议 3](bridge/PROTOCOL.zh-CN.md)的开发版。请将 Broker、查看器和适配器一起升级。
 
 ## 哪些程序在工作
 

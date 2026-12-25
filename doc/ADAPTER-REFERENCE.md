@@ -2,18 +2,18 @@
 
 **English** · [简体中文](ADAPTER-REFERENCE.zh-CN.md) · [Integration guide](AGENT-INTEGRATION.md) · [How it works](HOW-IT-WORKS.md) · [All guides](INDEX.md)
 
-Use this when adding VTB to an agent framework, desktop app or tool runner. This guide covers **protocol 2**. Check `capabilities.features` on the connected broker before relying on optional behavior. Start with a disposable shell and the [client grant](AGENT-INTEGRATION.md#prepare-one-test-session). The public [protocol](bridge/PROTOCOL.md) and [schema source](../bridge/src/protocol.js) define the exact fields.
+Use this when adding VTB to an agent framework, desktop app or tool runner. This guide covers **protocol 3**. Check `capabilities.features` on the connected broker before relying on optional behavior. Start with a disposable shell and the [client grant](AGENT-INTEGRATION.md#prepare-one-test-session). The public [protocol](bridge/PROTOCOL.md) and [schema source](../bridge/src/protocol.js) define the exact fields.
 
 ## Pick the boundary
 
 - **CLI.** Spawn the executable with an argument array. Read stdout as JSON, check the process exit code and handle stderr separately. Use stdin for a lease. `attach` requires an interactive TTY. `logs --jsonl` and `relay` use streaming formats.
 - **MCP.** Launch `node /absolute/path/to/cli.js mcp --compact` with the assigned environment. Use an MCP SDK for initialization, `tools/list` and `tools/call`. VTB tool handlers serialize the payload in a text content item. Check `isError` and the content type before parsing. Also handle SDK validation and transport errors independently.
 - **Relay.** Launch `node /absolute/path/to/cli.js relay` under an explicitly delegated identity. Exchange VTB JSON lines. A custom client can use this public entry point without importing internal modules.
-- **Local IPC.** Connect directly to the private endpoint if you need native transport control. You are responsible for verifying runtime and credential ownership, negotiating version 2, handling events and reconnecting. [Direct client example](bridge/PROTOCOL.md#minimal-local-example)
+- **Local IPC.** Connect directly to the private endpoint if you need native transport control. You are responsible for verifying runtime and credential ownership, negotiating version 3, handling events and reconnecting. [Direct client example](bridge/PROTOCOL.md#minimal-local-example)
 
 ## Operation map
 
-| CLI | MCP | Protocol 2 | Notes |
+| CLI | MCP | Protocol 3 | Notes |
 | --- | --- | --- | --- |
 | `info` / `list` | `terminal_info` / `terminal_list` | `info` / `list` | Check the instance and granted scope. |
 | `new` | `terminal_create` | `create` | A new PTY. The creator gains access to that session. |
@@ -97,7 +97,7 @@ finally
 
 A lease lasts five minutes by default. The allowed range is 1,000 to 3,600,000 ms. Another acquisition during a lease fails with `AGENT_CONTROL`. Use a [per-chat UUID](bridge/INPUT.md#sharing-a-client-across-conversations) for shared clients. Renew with the lease and current generation. Use a finite deadline and allow time for the transport beyond an observation timeout.
 
-With matching VTB 0.4.0 components, issue a [shared agent grant](bridge/ACCESS.md#shared-agent-grants) with `--require-conversation` to reject missing chat IDs with `CONVERSATION_REQUIRED`. This option is off by default. Check `access.requireConversation` and pass the same UUID on creation and subsequent calls. A shared credential still depends on the client supplying the correct UUID. Use separate grants for independent access and revocation.
+With matching VTB 0.5.0-dev.0 components, issue a [shared agent grant](bridge/ACCESS.md#shared-agent-grants) with `--require-conversation` to reject missing chat IDs with `CONVERSATION_REQUIRED`. This option is off by default. Check `access.requireConversation` and pass the same UUID on creation and subsequent calls. A shared credential still depends on the client supplying the correct UUID. Use separate grants for independent access and revocation.
 
 ## IDs and safe recovery
 
@@ -116,7 +116,7 @@ With matching VTB 0.4.0 components, issue a [shared agent grant](bridge/ACCESS.m
 
 For a lost **input** reply, query `operation-status` under the original instance, principal, conversation, session and operation UUID. `queued` and `sent` can still be in progress. `submitted` means the backend accepted bytes. `cancelled` and `rejected` mean they were not submitted. `unknown` requires independent evidence. Never automatically repeat a command. Up to 4,096 explicit operations per session are retained for five minutes after settlement.
 
-For **creation**, check [negotiated capabilities](bridge/PROTOCOL.md#protocol-2-feature-discovery). Save a fresh `operationId` before launching. With `create.once`, the same principal on the same broker can retrieve the same session using the identical request. Changed parameters, including a changed conversation ID, cause `OPERATION_CONFLICT`. For five minutes after removal or eviction, a repeat cannot launch another PTY. Check inventory and actual work after an instance change, record expiry or uncertain outcome. See [retention and limits](bridge/INPUT.md#once-per-terminal-creation).
+For **creation**, check [negotiated capabilities](bridge/PROTOCOL.md#protocol-3-feature-discovery). Save a fresh `operationId` before launching. With `create.once`, the same principal on the same broker can retrieve the same session using the identical request. Changed parameters, including a changed conversation ID, cause `OPERATION_CONFLICT`. For five minutes after removal or eviction, a repeat cannot launch another PTY. Check inventory and actual work after an instance change, record expiry or uncertain outcome. See [retention and limits](bridge/INPUT.md#once-per-terminal-creation).
 
 ## Protocol client example
 
@@ -133,7 +133,7 @@ node "--env-file=$envFile" .\bridge\examples\client.mjs screen $id
 These are three separate requests to **relay**, with placeholders. Replace the instance UUID first. Wait for each response and verify it before sending the next request. Select the session from the list. Preserve the actual host permission profile where applicable.
 
 ```jsonl
-{"id":1,"method":"hello","params":{"minProtocol":2,"maxProtocol":2,"role":"observer","requireCapabilities":["list","snapshot"]},"brokerInstanceId":"<verified-instance-uuid>"}
+{"id":1,"method":"hello","params":{"minProtocol":3,"maxProtocol":3,"role":"observer","requireCapabilities":["list","snapshot"]},"brokerInstanceId":"<verified-instance-uuid>"}
 {"id":2,"method":"list","params":{"status":"active"},"brokerInstanceId":"<verified-instance-uuid>"}
 {"id":3,"method":"snapshot","params":{"session":"<selected-session-uuid>","structured":true},"brokerInstanceId":"<verified-instance-uuid>"}
 ```

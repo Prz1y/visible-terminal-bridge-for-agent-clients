@@ -2,7 +2,7 @@
 
 **English** · [简体中文](INPUT.zh-CN.md) · [Bridge guide](README.md)
 
-Use matching protocol 2 builds. In `hello.capabilities`, look for `renew`,
+Use matching protocol 3 builds. In `hello.capabilities`, look for `renew`,
 `operation-status`, `acquire.conversationId` and `input.handoff`. An older
 broker may lack a safeguard even if it accepts the same parameters.
 Never retry a rejected call without its conversation or operation ID.

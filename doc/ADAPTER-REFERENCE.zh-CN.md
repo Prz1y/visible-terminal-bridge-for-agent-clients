@@ -2,18 +2,18 @@
 
 [English](ADAPTER-REFERENCE.md) · **简体中文** · [接入指南](AGENT-INTEGRATION.zh-CN.md) · [工作原理](HOW-IT-WORKS.zh-CN.md) · [文档中心](INDEX.zh-CN.md)
 
-本文面向开发 Agent 框架、桌面应用或工具执行器的读者，适用于 **协议 2**。使用扩展行为前，请检查已连接 Broker 返回的 `capabilities.features`。先新建一个可以随时结束的测试终端，按[接入指南](AGENT-INTEGRATION.zh-CN.md#准备一个测试会话)分配独立凭据。具体字段以[公开协议](bridge/PROTOCOL.zh-CN.md)和[协议定义源码](../bridge/src/protocol.js)为准。
+本文面向开发 Agent 框架、桌面应用或工具执行器的读者，适用于 **协议 3**。使用扩展行为前，请检查已连接 Broker 返回的 `capabilities.features`。先新建一个可以随时结束的测试终端，按[接入指南](AGENT-INTEGRATION.zh-CN.md#准备一个测试会话)分配独立凭据。具体字段以[公开协议](bridge/PROTOCOL.zh-CN.md)和[协议定义源码](../bridge/src/protocol.js)为准。
 
 ## 选择调用接口
 
 - **CLI**。通过参数数组启动程序，把标准输出解析为 JSON，核对退出码，单独处理标准错误。通过标准输入传递租约。`attach` 需要真实交互终端。`logs --jsonl` 和 `relay` 使用流式格式。
 - **MCP**。使用给定的环境启动 `node /absolute/path/to/cli.js mcp --compact`。用 MCP SDK 完成初始化、`tools/list` 和 `tools/call`。VTB 把工具处理结果序列化到文本内容项里。解析前检查 `isError` 和内容类型，另行处理 SDK 参数校验错误和传输故障。
 - **Relay**。使用明确授权的委派身份启动 `node /absolute/path/to/cli.js relay`，逐行交换 VTB JSON 消息。自研客户端可以只用这个公开入口，无需导入 VTB 内部模块。
-- **本地 IPC**。如果需要自己管理原生传输，可以直接连接私有端点。客户端负责核对运行目录及凭据归属，协商协议 2，处理事件和重连。[直接连接示例](bridge/PROTOCOL.zh-CN.md#最小本地示例)
+- **本地 IPC**。如果需要自己管理原生传输，可以直接连接私有端点。客户端负责核对运行目录及凭据归属，协商协议 3，处理事件和重连。[直接连接示例](bridge/PROTOCOL.zh-CN.md#最小本地示例)
 
 ## 接口对照表
 
-| CLI | MCP | 协议 2 | 说明 |
+| CLI | MCP | 协议 3 | 说明 |
 | --- | --- | --- | --- |
 | `info` / `list` | `terminal_info` / `terminal_list` | `info` / `list` | 检查实例与授权范围。 |
 | `new` | `terminal_create` | `create` | 新建 PTY，创建者获得该会话的访问权。 |
@@ -97,7 +97,7 @@ try {
 
 租约默认有效期为 5 分钟，可设置为 1,000 至 3,600,000 毫秒。已有租约期间拒绝重复申请，返回 `AGENT_CONTROL`。多个对话共用客户端时，使用[独立对话 UUID](bridge/INPUT.zh-CN.md#多个对话共用一个客户端)。续期需要租约和当前控制代次。客户端应设置有限的截止时间，并在观察超时之外留出传输时间。
 
-使用配套的 VTB 0.4.0 组件时，为[共用凭据的 Agent 授权](bridge/ACCESS.zh-CN.md#多个对话共用一份授权)时可加 `--require-conversation`，默认关闭。客户端检查 `access.requireConversation`，从创建会话开始持续传入同一个对话 UUID。漏传时 Broker 返回 `CONVERSATION_REQUIRED`。多对话共用凭据时，客户端仍需正确区分各对话的 UUID。强隔离需要独立授权，并限制每个对话可读取的凭据。
+使用配套的 VTB 0.5.0-dev.0 组件时，为[共用凭据的 Agent 授权](bridge/ACCESS.zh-CN.md#多个对话共用一份授权)时可加 `--require-conversation`，默认关闭。客户端检查 `access.requireConversation`，从创建会话开始持续传入同一个对话 UUID。漏传时 Broker 返回 `CONVERSATION_REQUIRED`。多对话共用凭据时，客户端仍需正确区分各对话的 UUID。强隔离需要独立授权，并限制每个对话可读取的凭据。
 
 ## 标识符和异常恢复
 
@@ -116,7 +116,7 @@ try {
 
 **输入回执丢失时**，用提交时的身份、对话、实例、会话和操作 UUID 查询 `operation-status`。`queued` 和 `sent` 可能仍在处理中。`submitted` 表示后端已接收输入。`cancelled` 和 `rejected` 表示未提交。`unknown` 需要另查证据。不要自动重发。每个会话最多保留 4,096 条显式输入记录，操作结束后保留 5 分钟。
 
-**创建会话前**，检查[协议能力](bridge/PROTOCOL.zh-CN.md#协议-2-特性发现)，生成并保存新的 `operationId`。支持 `create.once` 时，同一身份在同一 Broker 实例上按原参数重试会返回原会话，修改参数（包括对话 ID）会收到 `OPERATION_CONFLICT`。会话被清除或淘汰后的 5 分钟内，同一操作也不会再次启动进程。实例改变、记录过期或结果不明时，先检查会话列表和实际任务。[创建去重的边界](bridge/INPUT.zh-CN.md#每次创建只启动一个终端)
+**创建会话前**，检查[协议能力](bridge/PROTOCOL.zh-CN.md#协议-3-特性发现)，生成并保存新的 `operationId`。支持 `create.once` 时，同一身份在同一 Broker 实例上按原参数重试会返回原会话，修改参数（包括对话 ID）会收到 `OPERATION_CONFLICT`。会话被清除或淘汰后的 5 分钟内，同一操作也不会再次启动进程。实例改变、记录过期或结果不明时，先检查会话列表和实际任务。[创建去重的边界](bridge/INPUT.zh-CN.md#每次创建只启动一个终端)
 
 ## 从公开协议接入
 
@@ -133,7 +133,7 @@ node "--env-file=$envFile" .\bridge\examples\client.mjs screen $id
 以下是发给 **relay** 的三条独立请求，UUID 使用占位符。先换成已核实的实例 ID。每一步都要等到回复、核对内容，再发下一条。会话 ID 从列表中选择。如果宿主有权限配置，必须如实传递。
 
 ```jsonl
-{"id":1,"method":"hello","params":{"minProtocol":2,"maxProtocol":2,"role":"observer","requireCapabilities":["list","snapshot"]},"brokerInstanceId":"<verified-instance-uuid>"}
+{"id":1,"method":"hello","params":{"minProtocol":3,"maxProtocol":3,"role":"observer","requireCapabilities":["list","snapshot"]},"brokerInstanceId":"<verified-instance-uuid>"}
 {"id":2,"method":"list","params":{"status":"active"},"brokerInstanceId":"<verified-instance-uuid>"}
 {"id":3,"method":"snapshot","params":{"session":"<selected-session-uuid>","structured":true},"brokerInstanceId":"<verified-instance-uuid>"}
 ```

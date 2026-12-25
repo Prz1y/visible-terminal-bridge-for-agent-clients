@@ -2,7 +2,7 @@
 
 [English](SCREEN.md) · **简体中文** · [桥接器指南](README.zh-CN.md)
 
-使用版本匹配的协议 2 Broker 和客户端。使用新的屏幕格式前，在 `hello.requireCapabilities` 协商 `subscribe` 和 `unsubscribe`。执行 `node src/schema.js` 导出机器可读的 Schema。公开协议中的行列索引都从零开始。
+使用版本匹配的协议 3 Broker 和客户端。使用新的屏幕格式前，在 `hello.requireCapabilities` 协商 `subscribe` 和 `unsubscribe`。执行 `node src/schema.js` 导出机器可读的 Schema。公开协议中的行列索引都从零开始。
 
 ## 快照
 

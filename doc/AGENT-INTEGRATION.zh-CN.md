@@ -4,7 +4,7 @@
 
 **先看 Agent 软件能调用什么工具。** 模型本身不需要专门训练。宿主软件负责启动程序、检查权限、调用工具，再把结果交给模型。共享 Shell 由已经运行的 Broker 维持。
 
-本文适用于 **VTB 0.4.0，协议 2**。已有专用指南的客户端可以直接查看 [Codex](codex/README.zh-CN.md) 或 [Antigravity](antigravity/README.zh-CN.md)。
+本文适用于 **VTB 0.5.0-dev.0，协议 3**。已有专用指南的客户端可以直接查看 [Codex](codex/README.zh-CN.md) 或 [Antigravity](antigravity/README.zh-CN.md)。
 
 ## 选一条接入路径
 
@@ -13,7 +13,7 @@
 | 能启动本地 stdio MCP 服务 | [MCP](#a-通过-stdio-mcp-接入) | Node 路径、启动参数、环境变量 |
 | 能执行本地命令并读取标准输出 | [CLI](#b-通过本地命令接入) | 给客户端分配的命令前缀、安全传入租约的管道和会话 ID |
 | 可以注册自己的函数或工具 | [宿主工具](#c-封装成宿主工具) | 由宿主保存凭据、核对目标的轻量封装 |
-| 想做实时终端前端或同时观察多个会话 | [协议 2](ADAPTER-REFERENCE.zh-CN.md) | 长连接、事件处理和屏幕状态同步 |
+| 想做实时终端前端或同时观察多个会话 | [协议 3](ADAPTER-REFERENCE.zh-CN.md) | 长连接、事件处理和屏幕状态同步 |
 | 只能聊天或填写 HTTP 地址 | 暂时无法直接接入本地服务 | 需要一个获准执行本地工具的宿主。VTB 没有内置 HTTP 或 SSE 服务。 |
 
 **先确认工具实际跑在哪台机器上。** 云端 Agent、容器和远程 IDE 执行工具的机器可能与你眼前的电脑不同。路径、命名管道和套接字都属于运行工具的主机。如果 Broker 在另一台机器上，使用[经过授权的 SSH 转发](bridge/REMOTE.zh-CN.md)。不要把本地管道、套接字或凭据文件公开到网络。
@@ -30,7 +30,7 @@ $role = 'observer'
 if ($role -notin 'observer','agent') { throw 'Use observer or agent' }
 
 $info = node $cli info | ConvertFrom-Json
-if ($LASTEXITCODE -or $info.protocol -ne 2 -or $info.health.status -ne 'ready' -or $info.access.role -ne 'control') {
+if ($LASTEXITCODE -or $info.protocol -ne 3 -or $info.health.status -ne 'ready' -or $info.access.role -ne 'control') {
   throw 'Check the local operator and broker'
 }
 $id = $session.id
@@ -59,7 +59,7 @@ $target | Select-Object id, name, pid, status
 
 宿主为每个对话保存独立 UUID，重连后继续使用。创建、申请租约、读屏、等待、输入、续租、查询输入操作、释放和 Agent 关闭会话时，CLI 传 `--conversation-id UUID`，MCP 传 `conversationId`。共享服务不能用一个默认值代表所有对话。独立控制数据访问和撤销需要分别授权。
 
-使用配套 0.4.0 组件时，可在签发前把 `'--require-conversation'` 加入上面只对 agent 生效的 `$options` 数组。用 `info` 检查 `access.requireConversation`。此选项默认关闭，启用后缺少 UUID 会返回 `CONVERSATION_REQUIRED`。旧版 0.3.0 支持按对话绑定租约，尚无这个授权开关和创建字段。先查看[协商出的特性](bridge/PROTOCOL.zh-CN.md#协议-2-特性发现)。
+使用配套组件时，可在签发前把 `'--require-conversation'` 加入上面只对 agent 生效的 `$options` 数组。用 `info` 检查 `access.requireConversation`。此选项默认关闭，启用后缺少 UUID 会返回 `CONVERSATION_REQUIRED`。旧版 0.3.0 支持按对话绑定租约，尚无这个授权开关和创建字段。先查看[协商出的特性](bridge/PROTOCOL.zh-CN.md#协议-3-特性发现)。
 
 **每次**创建和输入前都要另存一个新的 `operationId`。输入回执丢失时，在原对话查询回执。创建回复丢失时，检查会话清单，再按[创建重试规则](bridge/INPUT.zh-CN.md#每次创建只启动一个终端)处理。不要自动重复命令。
 
@@ -135,7 +135,7 @@ node @vtb read $id --conversation-id $chat
 
 | 检查方法 | 预期结果 |
 | --- | --- |
-| `terminal_info` 或 `info` | `protocol=2`，`health.status=ready`，运行目录和 Broker 实例 ID 与操作者一致，身份是刚才授权的客户端 |
+| `terminal_info` 或 `info` | `protocol=3`，`health.status=ready`，运行目录和 Broker 实例 ID 与操作者一致，身份是刚才授权的客户端 |
 | 查询工具列表 | 默认 10 个只读工具，写入模式共 20 个。实际权限仍取决于 [Broker 授权](bridge/ACCESS.zh-CN.md)。 |
 | `terminal_list` 设置 `status: active` | 演示会话的 UUID 和 PID 与 `$target` 相同，看不到未授权的其他会话。 |
 | `terminal_snapshot` 或 `read` | 与窗口内的输出对应。旁观不会改变控制权。 |

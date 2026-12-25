@@ -6,7 +6,7 @@
 
 ## 版本与升级
 
-本文档对应 **VTB 0.4.0** 和协议 2。可使用上面的安装包，也可[从源码构建](bridge/RELEASE.zh-CN.md#以普通用户构建并安装)。试用时请使用独立运行目录，启用写入前先[检查当前 Broker 公布的特性](bridge/PROTOCOL.zh-CN.md#协议-2-特性发现)。
+本文档适用于使用协议 3 的开发分支。请[从源码构建](bridge/RELEASE.zh-CN.md#以普通用户构建并安装)，使用独立运行目录。上面的 0.4.0 正式版使用协议 2，不能与开发版混用。
 
 多个对话共用一份 Agent 授权时，参见[对话 UUID](bridge/INPUT.zh-CN.md#多个对话共用一个客户端)、[可选的强制检查](bridge/ACCESS.zh-CN.md#多个对话共用一份授权)和[创建重试](bridge/INPUT.zh-CN.md#每次创建只启动一个终端)。
 
@@ -30,7 +30,7 @@
 | 安装与运行 | [打包、升级和验证](bridge/RELEASE.zh-CN.md) · [Broker 启动、资源上限与恢复](bridge/BROKER.zh-CN.md) |
 | 身份与隐私 | [角色、授权和撤销](bridge/ACCESS.zh-CN.md) · [私密输入与凭据](bridge/SECRETS.zh-CN.md) |
 | 控制权 | [输入仲裁、超时和回执](bridge/INPUT.zh-CN.md) · [原生视图、快捷键和接管设置](bridge/VIEWER.zh-CN.md) |
-| 接口与传输 | [CLI 和精简 MCP](bridge/CLIENTS.zh-CN.md) · [协议 2](bridge/PROTOCOL.zh-CN.md) · [OpenSSH 转发](bridge/REMOTE.zh-CN.md) |
+| 接口与传输 | [CLI 和精简 MCP](bridge/CLIENTS.zh-CN.md) · [协议 3](bridge/PROTOCOL.zh-CN.md) · [OpenSSH 转发](bridge/REMOTE.zh-CN.md) |
 | 终端 | [PTY 行为与平台验证](bridge/PTY.zh-CN.md) · [屏幕模型和订阅](bridge/SCREEN.zh-CN.md) |
 | 日志与证据 | [输出缓冲和导出](bridge/OUTPUT.zh-CN.md) · [审计和离线回放](bridge/AUDIT.zh-CN.md) |
 

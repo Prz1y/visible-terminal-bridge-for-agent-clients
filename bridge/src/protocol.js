@@ -1,7 +1,7 @@
 import * as z from 'zod/v4';
 import { requireValue } from './errors.js';
 
-export const protocol = 2;
+export const protocol = 3;
 export const maxFrameBytes = 8 * 1024 * 1024; // Includes the LF on JSON-lines.
 export const maxPending = 64;
 export const requestId = z.int().positive();
@@ -191,6 +191,7 @@ export const contract = {
   info: method(empty, info),
   list: method(object({ status: status.optional(), details: z.literal(true).optional() }),
     z.array(sessionInfo.extend({ viewerCount: count, views: z.array(view),
+      createdBy: object({ principalId: uuid, displayName, role }).nullable(),
       captureOutput: flag.optional(), recoveryMs: count.optional() }))),
   secret: method(object({ value: label.max(8192), principalId: uuid.optional(),
     purpose: z.literal('create-env').optional(), name: label.optional(), operationId: uuid.optional(),
@@ -243,8 +244,7 @@ export const contract = {
   stop: method(empty, object({ stopping: z.literal(true) })),
 };
 export const methodNames = Object.keys(contract).filter(name => name !== 'hello');
-// Existing v2 peers accept an array of capability strings. Dotted names
-// describe behavior or optional fields, never new RPC methods.
+// Dotted names describe behavior or optional fields, never new RPC methods.
 export const capabilities = [...methodNames, 'list.details', 'logs.details', 'grant.managed',
   'acquire.conversationId', 'input.handoff', 'create.once', 'wait.fresh', 'close-view.human',
   'grant.requireConversation', 'create.conversationId'];
@@ -255,7 +255,7 @@ export function validateRequest(message, brokerInstanceId) {
   requireValue(Object.hasOwn(contract, method), 'UNKNOWN_METHOD', 'Unknown bridge method.');
   if (method === 'hello') {
     requireValue(params?.minProtocol !== undefined && params?.maxProtocol !== undefined,
-      'UNSUPPORTED_VERSION', 'Protocol 2 requires an explicit version range. Upgrade the client.');
+      'UNSUPPORTED_VERSION', 'Specify an explicit protocol version range.');
     // Bound untrusted lists before constructing per-element validation errors.
     requireValue(!Array.isArray(params.requireCapabilities) || params.requireCapabilities.length <= 64,
       'INVALID_PARAMS', 'Too many required capabilities.');

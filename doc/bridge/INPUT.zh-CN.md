@@ -2,7 +2,7 @@
 
 [English](INPUT.md) · **简体中文** · [桥接器指南](README.zh-CN.md)
 
-使用相互匹配的协议 2 版本。在 `hello.capabilities` 中检查 `renew`、`operation-status`、`acquire.conversationId` 和 `input.handoff`。旧 Broker 即使接受相同参数，也可能缺少相应保护。请求遭拒后，不要删掉对话 ID 或操作 ID 再重试。
+使用相互匹配的协议 3 版本。在 `hello.capabilities` 中检查 `renew`、`operation-status`、`acquire.conversationId` 和 `input.handoff`。旧 Broker 即使接受相同参数，也可能缺少相应保护。请求遭拒后，不要删掉对话 ID 或操作 ID 再重试。
 
 ## 谁可以输入
 

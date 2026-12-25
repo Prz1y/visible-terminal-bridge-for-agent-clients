@@ -115,7 +115,7 @@ async function testWindows(first, second, lease, registration, credential) {
   const witness = await connect(registration.endpoint);
   try {
     const hello = await witness.call('hello', {
-      ...credential, minProtocol: 2, maxProtocol: 2, lifecycleEvents: true,
+      ...credential, minProtocol: 3, maxProtocol: 3, lifecycleEvents: true,
       permissionProfile: env.CODEX_PERMISSION_PROFILE ?? null,
     });
     assert.equal(hello.brokerInstanceId, registration.brokerInstanceId);

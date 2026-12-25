@@ -2,17 +2,17 @@
 
 [English](RELEASE.md) · **简体中文** · [桥接器指南](README.zh-CN.md)
 
-VTB 0.4.0 稳定版使用协议 2。下载[发布文件](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/releases/tag/v0.4.0)，安装前对照 `SHA256SUMS.txt` 校验压缩包。npm 包含运行文件和桥接器指南，源码 ZIP 另含两个客户端技能和测试。
+以下构建步骤适用于协议 3 的开发分支。需要正式版 0.4.0 时，请单独使用[协议 2 的发布包和文档](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/tree/v0.4.0)。
 
-Broker、适配器和查看器应使用匹配版本。启用写入前用 `info` 核对[协议特性](PROTOCOL.zh-CN.md#协议-2-特性发现)、版本和实例。试用时选择新的安装目录和私有运行目录。
+Broker、适配器和查看器应使用匹配版本。启用写入前用 `info` 核对[协议特性](PROTOCOL.zh-CN.md#协议-3-特性发现)、版本和实例。试用时选择新的安装目录和私有运行目录。
 
 ## 以普通用户构建并安装
 
-从源码构建需要 Node.js 20 或更高版本、npm 和可用的 node-pty 原生组件。构建时先检出 `v0.4.0` 标签，核对 `bridge/package.json` 的版本。进入源码的 `bridge/` 目录后执行以下命令。
+从源码构建需要 Node.js 20 或更高版本、npm 和可用的 node-pty 原生组件。构建时先检出 `dev` 分支，核对 `bridge/package.json` 的版本。进入源码的 `bridge/` 目录后执行以下命令。
 
 ```sh
 npm ci
-npm run package -- ../release-0.4.0
+npm run package -- ../release-0.5.0-dev.0
 ```
 
 每次选择新的输出目录，其中会生成已整理的包目录和压缩包。npm 报告完整性信息、文件数和版本。压缩包含依赖锁定文件、许可证、运行源码、公开 JSON Schema、参考客户端和协议指南。源码中的手册位于 `doc/bridge/`，打包脚本将手册复制到安装包根目录。从源码构建时，保留与 `bridge/` 同级的 `doc/`。测试夹具、运行时工作文件和开发依赖不打入压缩包。发布需由操作员另行执行。
@@ -20,8 +20,8 @@ npm run package -- ../release-0.4.0
 以下 PowerShell 示例把压缩包安装到用户拥有的新目录。按实际情况替换路径和版本，每个版本单独安装。
 
 ```powershell
-$prefix = Join-Path $env:LOCALAPPDATA 'VTB/install/0.4.0'
-npm install --prefix $prefix --no-audit --no-fund ../release-0.4.0/visible-terminal-bridge-0.4.0.tgz
+$prefix = Join-Path $env:LOCALAPPDATA 'VTB/install/0.5.0-dev.0'
+npm install --prefix $prefix --no-audit --no-fund ../release-0.5.0-dev.0/visible-terminal-bridge-0.5.0-dev.0.tgz
 $vtb = Join-Path $prefix 'node_modules/.bin/vt-bridge.cmd'
 & $vtb --help
 ```

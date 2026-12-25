@@ -1,6 +1,5 @@
 import { requireValue } from './errors.js';
 
-// Unset clients omit the option completely for older protocol 2 brokers.
 // A client can request stricter behavior, never loosen the broker default.
 export function autoTakeover(value = process.env.VTB_AUTO_TAKEOVER) {
   requireValue(value === undefined || value === '1' || value === '0',

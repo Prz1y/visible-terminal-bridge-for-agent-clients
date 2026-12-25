@@ -6,7 +6,7 @@ Start with the [Windows demo](../README.md#try-it-on-windows-11). It creates a l
 
 ## Versions and upgrades
 
-These guides cover **VTB 0.4.0** and protocol 2. [Build from source](bridge/RELEASE.md#build-and-install-as-a-user) or download the package above. Use a separate runtime for trials. [Check the connected broker’s features](bridge/PROTOCOL.md#protocol-2-feature-discovery) before enabling writes.
+These guides cover the protocol 3 development branch. [Build from source](bridge/RELEASE.md#build-and-install-as-a-user) in a separate runtime. The stable 0.4.0 download above uses protocol 2 and requires its own matching clients.
 
 If several chats share an agent grant, see [per-chat UUIDs](bridge/INPUT.md#sharing-a-client-across-conversations), [optional enforcement](bridge/ACCESS.md#shared-agent-grants) and [creation retries](bridge/INPUT.md#once-per-terminal-creation).
 
@@ -30,7 +30,7 @@ If several chats share an agent grant, see [per-chat UUIDs](bridge/INPUT.md#shar
 | Installation | [Package, upgrade and verification](bridge/RELEASE.md) · [Broker startup, limits and recovery](bridge/BROKER.md) |
 | Identity | [Roles, grants and revocation](bridge/ACCESS.md) · [Private input and secrets](bridge/SECRETS.md) |
 | Control | [Input arbitration, deadlines and receipts](bridge/INPUT.md) · [Native views, hotkeys and takeover](bridge/VIEWER.md) |
-| Interfaces | [CLI and compact MCP](bridge/CLIENTS.md) · [Protocol 2](bridge/PROTOCOL.md) · [OpenSSH relay](bridge/REMOTE.md) |
+| Interfaces | [CLI and compact MCP](bridge/CLIENTS.md) · [Protocol 3](bridge/PROTOCOL.md) · [OpenSSH relay](bridge/REMOTE.md) |
 | Terminal | [PTY behavior and platform tests](bridge/PTY.md) · [Screen model and subscriptions](bridge/SCREEN.md) |
 | Evidence | [Output buffer and export](bridge/OUTPUT.md) · [Audit and offline playback](bridge/AUDIT.md) |
 

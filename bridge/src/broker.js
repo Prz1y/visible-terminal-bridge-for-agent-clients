@@ -137,6 +137,9 @@ async function newSession(context, request) {
     'PRIVATE_SESSION', 'Output capture cannot be combined with private environment references.');
   const env = childEnvironment(params, principalId);
   const session = new TerminalSession({ name, program, cols, rows, envRecipient, captureOutput });
+  // Capture the authenticated creator once, independently of subsequent leases.
+  const { displayName, role } = context.access;
+  session.createdBy = { principalId, displayName, role };
   starting.add(session);
   const record = key ? { digest } : null;
   const pending = startSession(context, session, { args, cwd, env, cols, rows }, params.operationId, record);
@@ -299,6 +302,7 @@ async function dispatch(context, method, params, brokerInstanceId) {
       return [...sessions.values()].filter(visible)
         .filter(session => status === 'all' || (status === 'active' ? active(session) : session.status === status))
         .map(session => ({ ...session.info(), ...listViews(context, session),
+          createdBy: session.createdBy ?? null,
           ...(params.details && { captureOutput: Boolean(session.output),
             recoveryMs: session.status === 'running' ? session.recoveryMs : 0 }) }));
     }

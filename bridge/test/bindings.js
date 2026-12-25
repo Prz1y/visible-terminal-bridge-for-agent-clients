@@ -70,7 +70,7 @@ await isolated(async ({ file, env, cli, info, peer }) => {
     assert.ok((await read(credential(first.principalId))).token !== original);
     assert.equal(await current(info.brokerInstanceId), first.principalId);
     await (await peer()).denied('AUTHENTICATION_FAILED', 'hello', {
-      minProtocol: 2, maxProtocol: 2, principalId: first.principalId, token: original,
+      minProtocol: 3, maxProtocol: 3, principalId: first.principalId, token: original,
     });
     await cli('stop');
     await waitForExit(info.health.pid);

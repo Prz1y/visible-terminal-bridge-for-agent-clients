@@ -47,8 +47,7 @@ export function findView(viewId) {
   return view;
 }
 
-// Only the open/attach handshake needs the setting. Keep inventory and
-// unrelated clients' protocol 2 responses compatible.
+// Only the open/attach handshake needs the setting.
 function openResult(view) {
   const result = describe(view);
   if (!view.autoTakeover) result.autoTakeover = false;

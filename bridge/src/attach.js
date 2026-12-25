@@ -34,7 +34,7 @@ function viewportSize(output) {
   return { cols: Math.max(2, Math.min(1000, output.columns)), rows: Math.max(1, Math.min(500, output.rows - 1)) };
 }
 
-function fit(text, columns) {
+export function fit(text, columns) {
   let result = '';
   let used = 0;
   for (const character of safeText(text)) {

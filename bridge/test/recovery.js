@@ -114,6 +114,7 @@ async function main() {
     await removeEmptyRuntime(unclaimed.runtimeDirectory);
     const [remaining] = await run(childEnv, 'list');
     assert.equal(remaining.pid, old.pid);
+    assert.equal(remaining.createdBy, null, 'a surviving PTY has no verified original creator');
     assert.equal(remaining.status, 'running');
     console.log('PASS unclaimed PTY expired while the reclaimed PTY survived viewer detach');
   } catch (error) {

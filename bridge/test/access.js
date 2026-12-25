@@ -48,7 +48,7 @@ await isolated(async ({ file, env, cli, info, registration, peer, hello }) => {
       assert.equal(JSON.parse(error.stderr).error.code, code);
     }
   }
-  const authenticate = credential => ({ minProtocol: 2, maxProtocol: 2, ...credential });
+  const authenticate = credential => ({ minProtocol: 3, maxProtocol: 3, ...credential });
   async function login(credential) {
     const c = await peer();
     const reply = await c.call('hello', authenticate(credential));

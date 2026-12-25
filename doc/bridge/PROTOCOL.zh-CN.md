@@ -1,17 +1,21 @@
-# VTB 协议 2
+# VTB 协议 3
 
 [English](PROTOCOL.md) · **简体中文** · [桥接器指南](README.zh-CN.md)
 
-VTB 0.4.0 在 VTB 0.3.0 的协议 2 上扩展功能。以当前构建的协议定义为准。`src/protocol.js` 定义方法、结果、错误和事件。可以在源码的 `bridge/` 目录或已安装的包根目录执行 `node src/schema.js`。源码还支持 `npm run --silent schema`。安装包包含 `protocol.schema.json`（draft 2020-12）。使用 `$defs["request.<method>"]`、`$defs["success.<method>"]`、`$defs.error` 和 `$defs.event`。按响应 ID 关联的原请求方法选择成功结果定义。运行时还检查状态、授权、平台、字节限制和字段之间的关系。
+当前构建只支持协议 3。Broker、查看器、CLI、MCP 服务和 SSH 中继须使用同一协议版本。VTB 0.4.0 正式版使用协议 2。请用原客户端结束旧会话后再升级，或用独立运行目录试用新版。
+
+`list` 的每一项都含有 `createdBy`，记录创建时的认证身份 `principalId`、`displayName` 和 `role`。交接控制权不会改变创建者。恢复会话时若来源未知则返回 `null`。此字段与 `details` 无关。
+
+`src/protocol.js` 定义方法、结果、错误和事件。可以在源码的 `bridge/` 目录或已安装的包根目录执行 `node src/schema.js`。源码还支持 `npm run --silent schema`。安装包包含 `protocol.schema.json`（draft 2020-12）。使用 `$defs["request.<method>"]`、`$defs["success.<method>"]`、`$defs.error` 和 `$defs.event`。按响应 ID 关联的原请求方法选择成功结果定义。运行时还检查状态、授权、平台、字节限制和字段之间的关系。
 
 ## 传输规则
 
 消息都是 JSON 对象。本地传输每行一个 UTF-8 对象，以 LF 结束，无 BOM，内嵌换行须转义，允许 LF 前有 CR。两个方向的单帧上限均为 8 MiB，含 LF。UTF-8 无效、JSON 格式错误、帧过大、排队输出超过 8 MiB、缺少或使用无效 ID、重复使用未完成的请求 ID，以及并发请求超过 64 个，都会关闭该连接，其他连接不受影响。不完整的最后一行会被丢弃。其他传输方式也须保持对象边界和顺序。
 
 - 发送 `{id, method, params}`，ID 是正的安全整数。即使参数为空也要传对象。回复只能是 `{id, result}` 或 `{id, error:{code,message}}`。响应可能乱序，也会与事件交错。即使本地超时也要改用新请求 ID。协议不自动重试、取消或重放。
-- 三秒内完成 `hello`。传入含上下界的整数 `minProtocol` 和 `maxProtocol`、凭据和可选的 `requireCapabilities`（方法名或特性名）。目前只支持版本 2。成功后返回选定版本、运行目录标识和能力。平台相关特性查看 `info.capabilities`。支持某能力并不授予相应权限。一个连接只能成功完成一次 hello。
-- 不会隐式协商协议 1。未指定版本范围或双方范围无交集会返回 `UNSUPPORTED_VERSION`。按计划结束旧会话后同时升级 Broker 和适配器。v1 CLI 可能在发送 hello 前就以 `INVALID_REGISTRATION` 拒绝不含令牌的注册信息。新客户端拒绝 v1 的 hello 回复。未知方法和字段也会被拒绝。先协商可选新方法。信封格式、字段或语义出现不兼容变化时需要新协议版本。
-- `runtimeId` 标识一个位置，`brokerInstanceId` 是每次启动新生成的 UUID。Broker 通过 `broker.json`、`hello`、`ping` 和 `info` 公布两种 ID 和 PID（info 的 PID 在 `health` 下）。建议在**每个**请求的顶层提供可选的 `brokerInstanceId`，包括 hello。Broker 在分派前核对，不匹配返回 `STALE_INSTANCE`。省略保护字段时以当前连接的 Broker 为目标。始终对照发现结果与 hello。官方客户端将连接锁定到发现的实例，并检查传入事件。早期协议 2 候选版的注册信息若没有实例 UUID，需要协调[升级](BROKER.zh-CN.md)。严格 Schema 现要求身份与健康状态字段，应使用匹配的适配器。
+- 三秒内完成 `hello`。传入含上下界的整数 `minProtocol` 和 `maxProtocol`、凭据和可选的 `requireCapabilities`（方法名或特性名）。目前只支持版本 3。成功后返回选定版本、运行目录标识和能力。平台相关特性查看 `info.capabilities`。支持某能力并不授予相应权限。一个连接只能成功完成一次 hello。
+- 未指定版本范围或范围不包含 3 时返回 `UNSUPPORTED_VERSION`。本地客户端还会在连接前检查注册信息。未知方法和字段也会被拒绝。先协商可选新方法。信封格式、字段或语义出现不兼容变化时需要新协议版本。
+- `runtimeId` 标识一个位置，`brokerInstanceId` 是每次启动新生成的 UUID。Broker 通过 `broker.json`、`hello`、`ping` 和 `info` 公布两种 ID 和 PID（info 的 PID 在 `health` 下）。建议在**每个**请求的顶层提供可选的 `brokerInstanceId`，包括 hello。Broker 在分派前核对，不匹配返回 `STALE_INSTANCE`。省略保护字段时以当前连接的 Broker 为目标。始终对照发现结果与 hello。官方客户端将连接锁定到发现的实例，并检查传入事件。
 - 会话 UUID 在会话记录中为 `id`，在方法参数和回执中为 `session`，在视图及事件中为 `sessionId`。视图 UUID 为 `viewId`。显示名只便于查找。适配器通过 list 解析支持名称的参数，再发送精确 ID。forget 和 MCP close 始终要求 ID。
 - `open.requestId` 是打开操作的业务标识，作用域包括会话、窗口或标签页类型、只读模式、有效接管策略及目标窗口。它会合并正在打开或已连接的相同视图，默认值为 `default`。Agent 每次独立创建或输入都要生成新的 `operationId` UUID。创建去重和输入回执的保留规则见[输入与创建](INPUT.zh-CN.md)。传输请求 ID 无法给输入去重。
 - 查看器事件使用 `{event, runtimeId, brokerInstanceId, sessionId, viewId, sequence, ...}`。每条连接从序号 1 开始，按发送顺序递增。按视图和会话关联事件，包括连接期间到达的事件。`frame`、`control` 和 `exit` 分别携带 `frame`、`control` 及 `info`。`detach` 不带载荷。屏幕版本跟踪已解析输出和尺寸变化，控制代次跟踪交接，二者都不用于计数事件。重连后重新读取快照。
@@ -50,7 +54,7 @@ VTB 0.4.0 在 VTB 0.3.0 的协议 2 上扩展功能。以当前构建的协议�
 
 交互式 `open` 或手动 `attach` 时，省略 `autoTakeover` 即使用配置的默认值。发送 `autoTakeover: false` 时，Agent 持有租约期间必须显式人工接管。open 或 attach 回复中的 `autoTakeover: false` 可确认该限制。启动的查看器继承待连接视图的策略。协议层不要发送 `true`。环境选项见[查看器指南](VIEWER.zh-CN.md#自动接管)。
 
-## 协议 2 特性发现
+## 协议 3 特性发现
 
 `hello.capabilities` 包含 RPC 名和用点分隔的特性名。`info.capabilities.methods` 仍只列可调用的方法。在线 CLI 和 MCP 的发现结果在 `capabilities.features` 中列出特性名。用 `requireCapabilities` 声明必需行为。SSH 中继会同时检查自身和已连接 Broker 的能力。
 
@@ -66,7 +70,7 @@ VTB 0.4.0 在 VTB 0.3.0 的协议 2 上扩展功能。以当前构建的协议�
 | `logs.details` | `logs({details:true})` 在有记录时包含会话范围的对话标签。 |
 | `acquire.conversationId`、`grant.managed` | 显式公布 0.3.0 已加入的对话绑定和托管授权。 |
 
-旧请求省略 `details`，保持原有结果结构。CLI 和 MCP 在协商支持后请求详情。旧 SSH 中继可能转发新的能力声明，却拒绝可选字段。只有 `list` 和 `logs` 在明确收到 `INVALID_PARAMS` 时可以退回原有的读取格式。适配器会拒绝不受支持的租约申请、输入、带保护的等待、带操作 ID 的创建及 Agent 关闭视图。不要用重发写入来探测其他版本。
+CLI 和 MCP 在协商支持后请求详情。适配器会拒绝不受支持的租约申请、输入、带保护的等待、带操作 ID 的创建及 Agent 关闭视图。不要用重发写入来探测其他版本。
 
 ## 0.3.0 的变化
 
@@ -125,7 +129,7 @@ if (permissionProfile !== undefined && !/^:?danger-full-access$/.test(permission
 }
 const file = name => join(process.env.VTB_RUNTIME_DIR, name);
 const { endpoint, protocol, runtimeId, brokerInstanceId, pid } = JSON.parse(await readFile(file('broker.json'), 'utf8'));
-if (protocol !== 2 || !brokerInstanceId) throw Error('Upgrade required');
+if (protocol !== 3 || !brokerInstanceId) throw Error('Upgrade required');
 const { principalId, token } = JSON.parse(await readFile(process.env.VTB_CREDENTIAL_FILE, 'utf8'));
 const socket = createConnection(endpoint);
 const lines = createInterface({ input: socket })[Symbol.asyncIterator]();
@@ -137,9 +141,9 @@ async function call(method, params = {}) {
   return reply.result;
 }
 try {
-  const hello = await call('hello', { minProtocol: 2, maxProtocol: 2,
+  const hello = await call('hello', { minProtocol: 3, maxProtocol: 3,
     principalId, token, permissionProfile, role: 'observer', requireCapabilities: ['list', 'snapshot'] });
-  if (hello.protocol !== 2) throw Error('Unsupported version');
+  if (hello.protocol !== 3) throw Error('Unsupported version');
   if (hello.runtimeId !== runtimeId || hello.brokerInstanceId !== brokerInstanceId || hello.pid !== pid) throw Error('Stale instance');
   const [first] = await call('list');
   if (first) console.log((await call('snapshot', { session: first.id })).revision);

@@ -106,8 +106,7 @@ async function request(method, params, { role, autoStart = false, exact = false,
     const need = name => requireValue(client.hello.capabilities.includes(name),
       'CAPABILITY_UNAVAILABLE', 'The broker lacks ' + name + '. Use a matching build. Do not retry with weaker checks.');
     need(rpc);
-    // Older brokers accepted create.operationId solely to bind secret
-    // references. They would silently launch a second PTY on a retry.
+    // Require deduplication before relying on a create operation ID.
     if (method === 'create' && params.operationId) need('create.once');
     if (method === 'create' && params.conversationId) need('create.conversationId');
     if (method === 'grant' && params.requireConversation) need('grant.requireConversation');
@@ -117,8 +116,7 @@ async function request(method, params, { role, autoStart = false, exact = false,
     if (params.session && !exact && !['forget', 'operation-status', 'logs'].includes(method)) {
       params = { ...params, session: await resolveSession(client, params.session) };
     }
-    // Negotiate on the same authenticated connection, before submitting
-    // anything. Earlier v2 brokers reject unknown fields. Never retry a write.
+    // Negotiate on the authenticated connection before submitting a write.
     if (compact && ((method === 'input' && params.observe && params.expectRevision !== undefined) ||
         (method === 'wait' && params.afterRevision !== undefined) ||
         (params.since !== undefined && !params.history))) {
@@ -128,13 +126,7 @@ async function request(method, params, { role, autoStart = false, exact = false,
     requireValue(!signal?.aborted, 'DISCONNECTED', 'Cancelled before submission.');
     if (method === 'events') return await nextScreen(client, params);
     if ((method === 'list' || method === 'logs') && client.hello.capabilities.includes(method + '.details')) {
-      try {
-        return await client.request(method, { ...params, details: true }, timeoutMs);
-      } catch (error) {
-        // Older SSH relays pass through a newer broker's hello but reject
-        // unknown request fields. Retry only these two exact read-only calls.
-        if (!client.sshHost || error.code !== 'INVALID_PARAMS' || signal?.aborted) throw error;
-      }
+      params = { ...params, details: true };
     }
     return await client.request(method, params, timeoutMs);
   } finally {

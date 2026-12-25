@@ -111,7 +111,7 @@ export async function isolated(test, settings = {}) {
       sockets.push(client.socket);
       return client;
     }
-    const hello = { minProtocol: 2, maxProtocol: 2, role: 'agent', ...JSON.parse(await fs.readFile(file('operator.json'), 'utf8')) };
+    const hello = { minProtocol: 3, maxProtocol: 3, role: 'agent', ...JSON.parse(await fs.readFile(file('operator.json'), 'utf8')) };
     await test({ file, env, cli, info, registration, peer, hello });
   } finally {
     for (const socket of sockets) socket.destroy();

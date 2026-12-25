@@ -4,7 +4,7 @@
 
 **Start with what the host application can run.** The model needs no VTB-specific training. The host starts a program or calls a tool, checks permissions, and returns the result to the model. The existing broker keeps the shell alive.
 
-This guide targets **VTB 0.4.0, protocol 2**. For existing integrations see [Codex](codex/README.md) or [Antigravity](antigravity/README.md).
+This guide targets **VTB 0.5.0-dev.0, protocol 3**. For existing integrations see [Codex](codex/README.md) or [Antigravity](antigravity/README.md).
 
 ## Choose a route
 
@@ -13,7 +13,7 @@ This guide targets **VTB 0.4.0, protocol 2**. For existing integrations see [Cod
 | Launch a local stdio MCP server | [MCP](#a-stdio-mcp) | A Node executable, arguments and an environment |
 | Execute local commands and read stdout | [CLI](#b-local-commands) | The assigned command prefix, a way to pipe the lease, and the session ID |
 | Call functions that your application implements | [Host tools](#c-custom-tools) | A small wrapper that holds credentials and validates the target |
-| Stay connected to show a live terminal or many sessions | [Protocol 2](ADAPTER-REFERENCE.md) | A long-lived relay or local IPC client, event handling and screen state |
+| Stay connected to show a live terminal or many sessions | [Protocol 3](ADAPTER-REFERENCE.md) | A long-lived relay or local IPC client, event handling and screen state |
 | Only send text or call an HTTP endpoint | No direct local connection | An approved host-side tool runner is required. VTB provides no HTTP or SSE server. |
 
 **Where does the program run?** A cloud agent, container or remote IDE may execute tools on a different machine. Local paths, named pipes and sockets belong to the machine running the tool. If the broker lives elsewhere, use the [authorized SSH relay](bridge/REMOTE.md). Never expose a local pipe, socket or credential file on a public network.
@@ -30,7 +30,7 @@ $role = 'observer'
 if ($role -notin 'observer','agent') { throw 'Use observer or agent' }
 
 $info = node $cli info | ConvertFrom-Json
-if ($LASTEXITCODE -or $info.protocol -ne 2 -or $info.health.status -ne 'ready' -or $info.access.role -ne 'control') {
+if ($LASTEXITCODE -or $info.protocol -ne 3 -or $info.health.status -ne 'ready' -or $info.access.role -ne 'control') {
   throw 'Check the local operator and broker'
 }
 $id = $session.id
@@ -59,7 +59,7 @@ This grants access only to the selected session. A writer also gets `lease` and 
 
 Keep one UUID per chat in the host, including across reconnects. Pass `--conversation-id UUID` to the CLI or `conversationId` to MCP on create, acquire, snapshot, wait, input, renew, operation status, release and agent close. A shared server cannot use one default for every chat. Use separate grants for independent data access and revocation.
 
-With matching 0.4.0 components, you can add `'--require-conversation'` to the agent-only `$options` array above before issuing a grant. Check `access.requireConversation` in `info`. The option is off by default. When enabled, a missing UUID returns `CONVERSATION_REQUIRED`. The previous 0.3.0 release supports conversation-bound leases but lacks this grant option and creation field. Check the [negotiated features](bridge/PROTOCOL.md#protocol-2-feature-discovery).
+With matching components, you can add `'--require-conversation'` to the agent-only `$options` array above before issuing a grant. Check `access.requireConversation` in `info`. The option is off by default. When enabled, a missing UUID returns `CONVERSATION_REQUIRED`. The previous 0.3.0 release supports conversation-bound leases but lacks this grant option and creation field. Check the [negotiated features](bridge/PROTOCOL.md#protocol-3-feature-discovery).
 
 Save a fresh `operationId` for **each** creation and input. If an input reply is lost, look up its receipt in the original chat. For a missing creation reply, inspect the session list and follow the [creation retry rules](bridge/INPUT.md#once-per-terminal-creation). Never replay commands automatically.
 
@@ -135,7 +135,7 @@ For writing, let the host own the lease, validate the current screen, apply appr
 
 | Check | Expected |
 | --- | --- |
-| `terminal_info` or `info` | `protocol=2`, `health.status=ready`, the operator's `runtimeId` and `brokerInstanceId`, and your assigned principal |
+| `terminal_info` or `info` | `protocol=3`, `health.status=ready`, the operator's `runtimeId` and `brokerInstanceId`, and your assigned principal |
 | Tool discovery | 10 read tools or 20 total in write mode. The [broker grant](bridge/ACCESS.md) still determines access. |
 | `terminal_list` with `status: active` | The demo UUID and PID match `$target`. Other sessions stay outside the grant. |
 | `terminal_snapshot` or `read` | The output visible in the demo window. A passive read leaves control unchanged. |

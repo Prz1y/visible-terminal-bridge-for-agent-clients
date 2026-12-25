@@ -42,7 +42,7 @@ await isolated(async ({ env, cli, file, info, registration }) => {
         return message.result;
       }
     }
-    const hello = await call('hello', { minProtocol: 2, maxProtocol: 2, role }, expected);
+    const hello = await call('hello', { minProtocol: 3, maxProtocol: 3, role }, expected);
     if (!expected) {
       assert.equal(hello.brokerInstanceId, info.brokerInstanceId);
       assert.equal(hello.pid, registration.pid);

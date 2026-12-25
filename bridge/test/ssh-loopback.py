@@ -52,7 +52,7 @@ def handoff(remote, agent, session, old_lease):
             raise RuntimeError("Lost the local viewer")
 
         try:
-            exchange(1, "hello", minProtocol=2, maxProtocol=2, role="human")
+            exchange(1, "hello", minProtocol=3, maxProtocol=3, role="human")
             view = exchange(2, "attach", session=session, cols=90, rows=25)
             exchange(3, "human-input", viewId=view["viewId"], text="\t")
             current = cli(agent, "wait", session, "--text", "BRIDGE_TUI_TAB")

@@ -2,7 +2,7 @@
 
 [简体中文](DEV-AFTER-RC3.zh-CN.md) · [Documentation](INDEX.md)
 
-This page records the upgrade from **0.3.0 RC.3 to stable 0.3.0**. For VTB 0.4.0, see the [current guides](INDEX.md) and [protocol feature list](bridge/PROTOCOL.md#protocol-2-feature-discovery).
+This page records the upgrade from **0.3.0 RC.3 to stable 0.3.0**. For the development build, see the [current guides](INDEX.md) and [protocol feature list](bridge/PROTOCOL.md#protocol-3-feature-discovery).
 
 VTB 0.3.0 keeps protocol 2. [GitHub Actions](../.github/workflows/vtb.yml) runs isolated tests on Windows, Linux and macOS with Node 20, 24 and 26. On macOS, Node 20 uses Intel and Node 24 and 26 use Apple Silicon to cover both native helpers. Windows Terminal desktop focus needs separate interactive verification.
 Use matching 0.3.0 broker, viewer and agent builds. Finish active work before switching. [Installation and upgrade](bridge/RELEASE.md)

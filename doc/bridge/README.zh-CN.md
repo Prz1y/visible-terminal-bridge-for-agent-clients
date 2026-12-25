@@ -1,10 +1,10 @@
 # VTB 终端操作指南
 
-[English](README.md) · **简体中文** · [项目首页](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/blob/v0.4.0/doc/README.zh-CN.md) · [Codex 接入](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/blob/v0.4.0/doc/codex/README.zh-CN.md) · [Antigravity 接入](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/blob/v0.4.0/doc/antigravity/README.zh-CN.md) · [接入其他 Agent](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/blob/v0.4.0/doc/AGENT-INTEGRATION.zh-CN.md) · [工作原理](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/blob/v0.4.0/doc/HOW-IT-WORKS.zh-CN.md)
+[English](README.md) · **简体中文** · [项目首页](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/blob/dev/doc/README.zh-CN.md) · [Codex 接入](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/blob/dev/doc/codex/README.zh-CN.md) · [Antigravity 接入](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/blob/dev/doc/antigravity/README.zh-CN.md) · [接入其他 Agent](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/blob/dev/doc/AGENT-INTEGRATION.zh-CN.md) · [工作原理](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/blob/dev/doc/HOW-IT-WORKS.zh-CN.md)
 
 先分清三个概念。**会话**里跑着 Shell 或 SSH，**视图**是你看见的窗口，**租约**决定当前哪个 Agent 能输入。Broker 负责管理它们。运行命令用会话 ID，切换或关闭某个窗口用视图 ID。
 
-本文使用 VTB 0.4.0。Broker、查看器和适配器应使用匹配版本。先通过 `info` 查看[已协商的能力](PROTOCOL.zh-CN.md#协议-2-特性发现)，试用时请单独选用运行目录。
+开发版使用协议 3。Broker、查看器和适配器应使用匹配版本。先通过 `info` 查看[已协商的能力](PROTOCOL.zh-CN.md#协议-3-特性发现)，试用时请单独选用运行目录。
 
 - 每次取得租约后都要读屏，检查上一位操作人是否留下半条命令。Agent 不能关闭人类正在控制的窗口。
 - 每次创建会话或发送输入前分别保存新的操作 UUID。收不到回执时，先核对[对应的去重规则](INPUT.zh-CN.md)和实际结果。
@@ -13,13 +13,13 @@
 
 ## 启动与安装
 
-第一次使用，先跑一遍[首页的 Windows 演示](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/blob/v0.4.0/doc/README.zh-CN.md#在-windows-11-上试一次)。下文沿用最初的 PowerShell 窗口和其中的 `$cli`、`$session`、`$view`。
+第一次使用，先跑一遍[首页的 Windows 演示](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/blob/dev/doc/README.zh-CN.md#在-windows-11-上试一次)。下文沿用最初的 PowerShell 窗口和其中的 `$cli`、`$session`、`$view`。
 
-如果你下载的是 [npm 安装包](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/releases/tag/v0.4.0)，请在下载目录打开新的 PowerShell。准备好 Node.js 20 或更新版本，用以下命令安装到当前用户的新目录。
+如已从开发分支[构建安装包](RELEASE.zh-CN.md#以普通用户构建并安装)，请在输出目录打开 PowerShell，用 Node.js 20 或更高版本安装到独立目录。
 
 ```powershell
-$prefix = Join-Path $env:LOCALAPPDATA 'VTB\install\0.4.0'
-npm.cmd install --prefix $prefix --no-audit --no-fund .\visible-terminal-bridge-0.4.0.tgz
+$prefix = Join-Path $env:LOCALAPPDATA 'VTB\install\0.5.0-dev.0'
+npm.cmd install --prefix $prefix --no-audit --no-fund .\visible-terminal-bridge-0.5.0-dev.0.tgz
 $cli = Join-Path $prefix 'node_modules\visible-terminal-bridge\src\cli.js'
 node $cli info
 ```
@@ -27,6 +27,16 @@ node $cli info
 接着从首页第二个代码块的 `$env:VTB_RUNTIME_DIR` 那一行开始执行，保留刚刚设置的 `$cli`。首次运行 `info` 时看到 `offline` 是正常的。本地操作者使用 `new` 可以自动启动 Broker。使用委派凭据的客户端需要先等操作者启动 Broker。
 
 如果客户端退出时会连带关闭后台进程，请在单独的 PowerShell 里运行 `node $cli start --foreground` 并保留该窗口。其他窗口使用相同的运行目录。操作前核对 `runtimeId`、`brokerInstanceId` 和 `health.status`，避免连到另一个实例。
+
+## 会话管理器
+
+如果安装包的命令目录已加入 PATH，直接运行 `vtbtui`。在仓库根目录也可以运行 `node bridge/src/tui.js`。使用与 `vt-bridge list` 相同的终端环境。自定义运行目录时须设置相同的 `VTB_RUNTIME_DIR`。管理器只连接已有 Broker，列出当前身份有权查看的会话。
+
+用**上下方向键**切换实时预览。预览不会改变终端尺寸或抢走控制权。`Created by` 显示创建时的认证名称，缺少来源信息的恢复会话显示 `Unknown`。`Control` 显示当前控制者。人类断开且未交还时显示 `Human offline`。
+
+- **Enter** 进入会话，**V** 只读旁观，**Ctrl+]** 后按 **d** 返回列表。**Q** 退出管理器，保留会话。
+- **D** 切换详情。按 **/** 输入名称，再按 Enter 筛选。**Esc** 取消输入或清除筛选。
+- 本地操作员可按 **N** 新建默认 Shell，按 **O** 在 Windows Terminal 独立窗口打开。按 **K** 后须输入 `yes` 并按 Enter 才会结束选中的会话。可用操作取决于授权和平台。
 
 ## 管理窗口和会话
 
@@ -55,7 +65,7 @@ node $cli close-view $tab.viewId
 
 **先按 `Ctrl+]`，松开后再按底栏列出的一个键。** `c Copy` 会冻结画面，方便选中文字。按 `t Take over` 接管，接管后按 `Ctrl+]` 再按 `g Hand off` 交还。窗口标题里保留了会话和视图的 ID。
 
-使用 0.4.0 版查看器且具备 `history` 权限时，向上滚动鼠标就能[回看历史](VIEWER.zh-CN.md#滚轮回看)，不会抢走控制权。向下滚到底或按 **Esc** 返回实时画面。按 **Ctrl+]** 再按 **c** 可在当前位置选中文字，或用 **PgUp/PgDn** 翻页。0.3.0 里的滚轮可能触发接管，建议使用这组备用快捷键。
+使用查看器且具备 `history` 权限时，向上滚动鼠标就能[回看历史](VIEWER.zh-CN.md#滚轮回看)，不会抢走控制权。向下滚到底或按 **Esc** 返回实时画面。按 **Ctrl+]** 再按 **c** 可在当前位置选中文字，或用 **PgUp/PgDn** 翻页。0.3.0 里的滚轮可能触发接管，建议使用这组备用快捷键。
 
 | 按键 | 作用 |
 | --- | --- |
@@ -164,4 +174,4 @@ node $cli output $logs.id --save $path --follow
 
 从源码目录 `bridge/` 运行 `npm test` 可以检查 CLI 和 MCP。运行 `npm run test:windows` 会实际打开窗口和标签页，请在桌面空闲时执行。
 
-[安装与升级](RELEASE.zh-CN.md) · [托管授权](BINDINGS.zh-CN.md) · [Windows 恢复](RECOVERY.zh-CN.md) · [协议](PROTOCOL.zh-CN.md) · [PTY](PTY.zh-CN.md) · [屏幕状态](SCREEN.zh-CN.md) · [SSH 转发](REMOTE.zh-CN.md) · [许可证](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/blob/v0.4.0/LICENSE)
+[安装与升级](RELEASE.zh-CN.md) · [托管授权](BINDINGS.zh-CN.md) · [Windows 恢复](RECOVERY.zh-CN.md) · [协议](PROTOCOL.zh-CN.md) · [PTY](PTY.zh-CN.md) · [屏幕状态](SCREEN.zh-CN.md) · [SSH 转发](REMOTE.zh-CN.md) · [许可证](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/blob/dev/LICENSE)

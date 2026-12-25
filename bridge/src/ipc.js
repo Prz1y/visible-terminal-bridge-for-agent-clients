@@ -310,7 +310,7 @@ export class BridgeClient extends EventEmitter {
       } else if (failed) {
         pending.reject(new BridgeError(message.error.code, message.error.message));
       } else if (pending.method === 'hello' && message.result && message.result.protocol !== protocol) {
-        pending.reject(new BridgeError('UNSUPPORTED_VERSION', 'Upgrade the broker to protocol 2.'));
+        pending.reject(new BridgeError('UNSUPPORTED_VERSION', 'Use a broker supporting protocol ' + protocol + '.'));
         peer.socket.destroy();
       } else if (message.result && ['hello', 'info', 'ping'].includes(pending.method) &&
         !(pending.method === 'hello' && !this.registration) &&

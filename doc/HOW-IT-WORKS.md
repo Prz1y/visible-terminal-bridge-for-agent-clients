@@ -4,7 +4,7 @@
 
 Suppose an agent connects to a server over SSH. You take over to answer an interactive prompt, then return control. **The program on the far end is still talking to the same terminal.** VTB changes who may send the next input. It does not create a new SSH login at each handoff.
 
-This guide describes **0.4.0, protocol 2**. The [0.3.0 release source](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/tree/v0.3.0) uses the same protocol version. Check [negotiated features](bridge/PROTOCOL.md#protocol-2-feature-discovery) to distinguish the builds.
+This guide describes the development build using [protocol 3](bridge/PROTOCOL.md). Upgrade the broker, viewers and adapters together.
 
 ## What runs where
 

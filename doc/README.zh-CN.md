@@ -29,10 +29,10 @@ VTB 让你和 AI Agent 共用一个终端。比如，Agent 通过 SSH 在服务�
 
 本地演示需要 Git、Node.js 20 或更高版本、npm、PowerShell 和 Windows Terminal（`wt.exe`）。后面还要接入客户端的话，建议用 Node.js 24 或 26。演示不需要 AI 账号、API 密钥或服务器。
 
-**1. 下载源码，安装依赖。** 新开一个 PowerShell 窗口，后面还会用到它。如果已下载安装包，请按 [0.4.0 安装说明](bridge/README.zh-CN.md#启动与安装)操作。
+**1. 安装开发版依赖。** 打开新的 PowerShell 窗口。已在开发版仓库根目录时，只需执行最后一行。
 
 ```powershell
-git clone --branch v0.4.0 https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients.git
+git clone --branch dev https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients.git
 Set-Location visible-terminal-bridge-for-agent-clients
 npm.cmd ci --prefix .\bridge
 ```
@@ -65,6 +65,8 @@ Write-Output "Shared shell PID $PID"
 $session.pid
 (node $cli read $session.id | ConvertFrom-Json).lines
 ```
+
+在同一窗口运行 `node bridge/src/tui.js` 打开[会话管理器](bridge/README.zh-CN.md#会话管理器)。上下键预览，Enter 进入，Ctrl+] 后按 d 返回。开发版的 Broker、查看器和适配器统一使用协议 3。正式版 0.4.0 使用协议 2，请分开运行。
 
 ## 让 Agent 接进来
 

@@ -78,9 +78,9 @@ async function run() {
     return reply.result;
   }
   try {
-    const hello = await call('hello', { minProtocol: 2, maxProtocol: 2,
+    const hello = await call('hello', { minProtocol: 3, maxProtocol: 3,
       permissionProfile: profile, role: command === 'key' ? 'agent' : 'observer' });
-    check(hello.authenticated && hello.protocol === 2 && hello.brokerInstanceId &&
+    check(hello.authenticated && hello.protocol === 3 && hello.brokerInstanceId &&
       (!pin || pin === hello.brokerInstanceId), 'Stale or incompatible endpoint');
     ({ brokerInstanceId, runtimeId } = hello);
     check(!process.env.VTB_SSH_RUNTIME_ID || process.env.VTB_SSH_RUNTIME_ID === runtimeId, 'Wrong runtime');

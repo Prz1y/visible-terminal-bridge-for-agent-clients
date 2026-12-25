@@ -18,8 +18,9 @@ await isolated(async ({ cli, info, registration, peer, hello }) => {
   await c.denied('AUTHENTICATION_FAILED', 'list');
   await c.denied('UNSUPPORTED_VERSION', 'hello', { token: hello.token, role: 'agent' });
   await c.denied('UNSUPPORTED_VERSION', 'hello', { ...hello, minProtocol: 1, maxProtocol: 1 });
-  await c.denied('UNSUPPORTED_VERSION', 'hello', { ...hello, minProtocol: 3, maxProtocol: 4 });
-  await c.denied('INVALID_PARAMS', 'hello', { ...hello, minProtocol: 3 });
+  await c.denied('UNSUPPORTED_VERSION', 'hello', { ...hello, minProtocol: 2, maxProtocol: 2 });
+  await c.denied('UNSUPPORTED_VERSION', 'hello', { ...hello, minProtocol: 4, maxProtocol: 5 });
+  await c.denied('INVALID_PARAMS', 'hello', { ...hello, minProtocol: 4 });
   await c.denied('CAPABILITY_UNAVAILABLE', 'hello', { ...hello, requireCapabilities: ['missing'] });
   await c.denied('INVALID_PARAMS', 'hello', { ...hello, requireCapabilities: Array(65).fill('list') });
   await c.denied('AUTHENTICATION_FAILED', 'ping');
@@ -30,7 +31,7 @@ await isolated(async ({ cli, info, registration, peer, hello }) => {
   conforms('request.hello', { id: 8, method: 'hello', params, ...guard });
   const reply = await c.request('hello', params, guard);
   conforms('success.hello', reply);
-  assert.equal(reply.result.protocol, 2);
+  assert.equal(reply.result.protocol, 3);
   assert.equal(reply.result.runtimeId, info.runtimeId);
   assert.equal(reply.result.brokerInstanceId, info.brokerInstanceId);
   assert.ok(reply.result.capabilities.includes('snapshot'));
@@ -44,7 +45,7 @@ await isolated(async ({ cli, info, registration, peer, hello }) => {
   conforms('success.ping', ping);
   assert.equal(ping.result.pid, registration.pid);
   assert.deepEqual(ping.result.health, info.health);
-  console.log('PASS protocol negotiation, explicit v1 refusal, capabilities and portable schema');
+  console.log('PASS protocol 3 negotiation, v1/v2 refusal, capabilities and portable schema');
 
   const name = 'wire-终端';
   const monitor = await peer();
@@ -60,6 +61,10 @@ await isolated(async ({ cli, info, registration, peer, hello }) => {
   conforms('success.list', details);
   assert.equal(details.result[0].captureOutput, false);
   assert.equal(details.result[0].recoveryMs, 0);
+  assert.deepEqual(list.result[0].createdBy, {
+    principalId: hello.principalId, displayName: 'Local operator', role: 'control',
+  });
+  assert.deepEqual(details.result[0].createdBy, list.result[0].createdBy);
   const screen = await c.request('snapshot', { session });
   conforms('success.snapshot', screen);
   assert.equal(screen.result.pid, pid);
@@ -189,6 +194,9 @@ await isolated(async ({ peer, hello, file }) => {
     a2.call('create', { operationId: request.operationId, args: request.args, program: request.program })]);
   assert.equal(first.id, duplicate.id);
   assert.equal(first.pid, duplicate.pid);
+  const [entry] = await admin.call('list');
+  assert.equal(entry.createdBy.displayName, 'creator');
+  assert.equal(entry.createdBy.principalId, credentials.principalId);
   assert.equal((await a.call('create', { ...request, operationId: request.operationId.toUpperCase() })).id, first.id);
   assert.equal((await admin.call('list', { status: 'active' })).length, 1);
   await a.denied('OPERATION_CONFLICT', 'create', { ...request, cols: 99 });

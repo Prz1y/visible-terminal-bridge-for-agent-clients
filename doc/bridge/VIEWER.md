@@ -3,7 +3,7 @@
 **English** · [简体中文](VIEWER.zh-CN.md) · [Bridge guide](README.md)
 
 Run these commands from the bridge package with an approved credential and
-the same runtime as the session. Use matching protocol 2 builds.
+the same runtime as the session. Use matching protocol 3 builds.
 The viewer consumes the broker's [structured screen](SCREEN.md), input
 arbitration and disclosure policy. Older candidates lack required grid,
 control and view metadata.

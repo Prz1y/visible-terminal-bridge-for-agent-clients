@@ -1,10 +1,10 @@
 # Running Visible Terminal Bridge
 
-**English** · [简体中文](README.zh-CN.md) · [Project home](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/blob/v0.4.0/README.md) · [Codex](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/blob/v0.4.0/doc/codex/README.md) · [Antigravity](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/blob/v0.4.0/doc/antigravity/README.md) · [Other agents](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/blob/v0.4.0/doc/AGENT-INTEGRATION.md) · [How it works](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/blob/v0.4.0/doc/HOW-IT-WORKS.md)
+**English** · [简体中文](README.zh-CN.md) · [Project home](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/blob/dev/README.md) · [Codex](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/blob/dev/doc/codex/README.md) · [Antigravity](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/blob/dev/doc/antigravity/README.md) · [Other agents](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/blob/dev/doc/AGENT-INTEGRATION.md) · [How it works](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/blob/dev/doc/HOW-IT-WORKS.md)
 
 A **session** holds a running shell or other program. A **view** shows its screen. A **lease** lets one agent write to it. The broker manages all three. Use a session ID to send input and a view ID to focus or detach one window.
 
-These instructions use VTB 0.4.0. Use matching broker, viewer and adapter versions. Check `info` for [negotiated features](PROTOCOL.md#protocol-2-feature-discovery). Use a separate runtime when trying the package.
+This development build requires protocol 3. Use matching broker, viewer and adapter versions. Check `info` for [negotiated features](PROTOCOL.md#protocol-3-feature-discovery). Use a separate runtime when trying the package.
 
 - After each acquisition, read the screen and inspect any unfinished input. An agent cannot close the human writer's view.
 - Save a fresh operation UUID before each creation or input. For a missing reply, check the [operation rules](INPUT.md) before trying again.
@@ -13,13 +13,13 @@ These instructions use VTB 0.4.0. Use matching broker, viewer and adapter versio
 
 ## Start here
 
-For a first run, follow the [Windows demo](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/blob/v0.4.0/README.md#try-it-on-windows-11). The examples below use the same operator PowerShell and its `$cli`, `$session` and `$view` variables.
+For a first run, follow the [Windows demo](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/blob/dev/README.md#try-it-on-windows-11). The examples below use the same operator PowerShell and its `$cli`, `$session` and `$view` variables.
 
-If you downloaded the [npm package](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/releases/tag/v0.4.0) instead, open a fresh PowerShell in the download folder. Install it in a new user-owned directory with Node.js 20 or newer.
+If you [built the development package](RELEASE.md#build-and-install-as-a-user), open PowerShell in the output folder. Install it in a fresh directory with Node.js 20 or newer.
 
 ```powershell
-$prefix = Join-Path $env:LOCALAPPDATA 'VTB\install\0.4.0'
-npm.cmd install --prefix $prefix --no-audit --no-fund .\visible-terminal-bridge-0.4.0.tgz
+$prefix = Join-Path $env:LOCALAPPDATA 'VTB\install\0.5.0-dev.0'
+npm.cmd install --prefix $prefix --no-audit --no-fund .\visible-terminal-bridge-0.5.0-dev.0.tgz
 $cli = Join-Path $prefix 'node_modules\visible-terminal-bridge\src\cli.js'
 node $cli info
 ```
@@ -27,6 +27,16 @@ node $cli info
 Then run the second demo block starting at `$env:VTB_RUNTIME_DIR`. Keep the installed `$cli` path. `info` can report `offline` before the broker starts. An authorized local `new` starts it automatically. Delegated clients need an operator to start it first.
 
 For a persistent operator terminal use `node $cli start --foreground`. Keep that terminal open. In another terminal select the same runtime directory. Check `runtimeId`, `brokerInstanceId` and `health.status` before sending anything. A different broker has different sessions and grants.
+
+## Session manager
+
+Run `vtbtui` if the package binaries are on your PATH. From the repository run `node bridge/src/tui.js`. Use the same terminal environment as `vt-bridge list`, including `VTB_RUNTIME_DIR` for a custom runtime. The manager connects to an existing broker and shows only sessions your credential can see.
+
+Use **Up/Down** for a live, read-only preview. Selecting a session leaves its size and input owner unchanged. **Created by** is the authenticated name at creation. It shows `Unknown` for recovered sessions without that information. **Control** is the current writer. A human who disconnected without handing off appears as `Human offline`.
+
+- **Enter** attaches, **V** watches, and **Ctrl+]** then **d** returns to the list. **Q** exits the manager and leaves sessions running.
+- **D** toggles details. **/** and Enter filter by session name. **Esc** cancels a prompt or clears the filter.
+- Local operators can use **N** to create a default shell and **O** to open a separate Windows Terminal window. **K** ends the selected session after you type `yes` and press Enter. Unavailable actions depend on your grant and platform.
 
 ## Windows and sessions
 
@@ -55,7 +65,7 @@ Matching `open` requests reuse the same view. Choose a different request ID for 
 
 Press **Ctrl+]**, release it, then press one of the keys shown on the bottom row. For example, `c Copy` freezes the screen for selection. Use `t Take over` to take control or `g Hand off` to give it back. The title carries the session and view IDs.
 
-With the 0.4.0 viewer and `history` permission, scroll up for [local history](VIEWER.md#wheel-history) without taking control. Scroll to the bottom or press **Esc** to return live. Press **Ctrl+]** then **c** to select text at the current position or page with **PgUp/PgDn**. Use this keyboard fallback on 0.3.0, where scrolling can trigger takeover.
+With the viewer and `history` permission, scroll up for [local history](VIEWER.md#wheel-history) without taking control. Scroll to the bottom or press **Esc** to return live. Press **Ctrl+]** then **c** to select text at the current position or page with **PgUp/PgDn**. Use this keyboard fallback on 0.3.0, where scrolling can trigger takeover.
 
 | Key | Action |
 | --- | --- |
@@ -162,4 +172,4 @@ To close a running session over MCP, obtain explicit authorization and pass its 
 
 From the source `bridge/` directory, run `npm test` for the CLI/MCP smoke test or `npm run test:windows` to open real windows and tabs. Use a free desktop for the latter.
 
-[Installation and upgrades](RELEASE.md) · [Managed grants](BINDINGS.md) · [Windows recovery](RECOVERY.md) · [Protocol](PROTOCOL.md) · [PTY](PTY.md) · [Screen](SCREEN.md) · [SSH relay](REMOTE.md) · [License](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/blob/v0.4.0/LICENSE)
+[Installation and upgrades](RELEASE.md) · [Managed grants](BINDINGS.md) · [Windows recovery](RECOVERY.md) · [Protocol](PROTOCOL.md) · [PTY](PTY.md) · [Screen](SCREEN.md) · [SSH relay](REMOTE.md) · [License](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/blob/dev/LICENSE)

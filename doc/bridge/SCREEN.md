@@ -2,7 +2,7 @@
 
 **English** · [简体中文](SCREEN.zh-CN.md) · [Bridge guide](README.md)
 
-Use matching protocol 2 broker and client builds. Negotiate
+Use matching protocol 3 broker and client builds. Negotiate
 `subscribe` and `unsubscribe` in `hello.requireCapabilities` before using the
 new screen shape. Export the machine-readable schemas with `node src/schema.js`.
 The public contract uses zero-based rows and columns.

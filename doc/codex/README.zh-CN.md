@@ -8,7 +8,7 @@
 
 先按[首页的 Windows 演示](../README.zh-CN.md#在-windows-11-上试一次)操作到交还控制权这一步，保留演示会话。下面的命令都在**最初的 PowerShell 窗口**里执行，当前目录为仓库根目录。这个窗口里已经有 `$cli`、`$session` 和 `$info`。
 
-VTB 0.4.0 的 Skill 文件在[源码 ZIP](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/releases/tag/v0.4.0) 中。npm 安装包只提供桥接程序和相关资料。下面的示例使用支持 `--env-file` 的 Node.js 24 或 26。
+从同一开发版仓库取用 `codex/` 里的 Skill 和 `bridge/` 里的运行程序。以下示例使用支持 `--env-file` 的 Node.js 24 或 26。
 
 ## 2. 安装 Skill
 
@@ -30,7 +30,7 @@ Test-Path (Join-Path $dest 'references\native-terminal.md')
 
 由本地操作者执行下面的命令。授予的权限包括读屏、申请租约和输入，不包括新建或关闭会话。若要让 Codex 打开 Windows Terminal 窗口并请求置前，在 `grant` 命令中加上 `--allow open --allow focus`。
 
-多个 Codex 对话共用此授权时，每个对话保留一个独立的[对话 UUID](../bridge/INPUT.zh-CN.md#多个对话共用一个客户端)。在 `acquire`、`read`、`wait`、`line`、`text`、`key`、`renew`、`operation-status`、`release` 和 Agent 的 `close` 中传入 `--conversation-id UUID`。版本支持时，`new` 也要传入同一 ID。不要把 UUID 写进共用的环境文件。配套的 0.4.0 版本可以在**执行下方代码前**为授权命令加上 [`--require-conversation`](../bridge/ACCESS.zh-CN.md#多个对话共用一份授权)。核对 `access.requireConversation`，开启后漏传会返回 `CONVERSATION_REQUIRED`。需要分别控制访问和撤销时，应独立授权。
+多个 Codex 对话共用此授权时，每个对话保留一个独立的[对话 UUID](../bridge/INPUT.zh-CN.md#多个对话共用一个客户端)。在 `acquire`、`read`、`wait`、`line`、`text`、`key`、`renew`、`operation-status`、`release` 和 Agent 的 `close` 中传入 `--conversation-id UUID`。版本支持时，`new` 也要传入同一 ID。不要把 UUID 写进共用的环境文件。配套的 0.5.0-dev.0 版本可以在**执行下方代码前**为授权命令加上 [`--require-conversation`](../bridge/ACCESS.zh-CN.md#多个对话共用一份授权)。核对 `access.requireConversation`，开启后漏传会返回 `CONVERSATION_REQUIRED`。需要分别控制访问和撤销时，应独立授权。
 
 ```powershell
 $clientName = 'codex'

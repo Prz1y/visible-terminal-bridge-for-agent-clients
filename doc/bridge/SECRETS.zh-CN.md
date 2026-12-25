@@ -2,7 +2,7 @@
 
 [English](SECRETS.md) · **简体中文** · [桥接器指南](README.zh-CN.md)
 
-使用匹配的协议 2 版本。使用前确认支持 `secret-status`、`revoke-secret` 和 `human-private`。会话记录中的 `private` 表示限制披露。`control.private` 表示有人正在进行私密交互。
+使用匹配的协议 3 版本。使用前确认支持 `secret-status`、`revoke-secret` 和 `human-private`。会话记录中的 `private` 表示限制披露。`control.private` 表示有人正在进行私密交互。
 
 ## 启动可信程序
 

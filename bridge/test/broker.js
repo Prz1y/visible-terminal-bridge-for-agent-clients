@@ -54,7 +54,7 @@ async function peer(credential = 'operator.json', lifecycleEvents = false) {
   const client = await connect(reg.endpoint);
   sockets.add(client.socket);
   client.socket.once('close', () => sockets.delete(client.socket));
-  const params = { minProtocol: 2, maxProtocol: 2, lifecycleEvents, ...await json(credential) };
+  const params = { minProtocol: 3, maxProtocol: 3, lifecycleEvents, ...await json(credential) };
   const hello = await client.request('hello', params, { brokerInstanceId: reg.brokerInstanceId });
   assert.equal(hello.result?.brokerInstanceId, reg.brokerInstanceId);
   return client;
@@ -448,7 +448,7 @@ try {
   await fresh.denied('STALE_INSTANCE', 'stop', {}, { brokerInstanceId: old.brokerInstanceId });
   const other = await connect(replacement.endpoint);
   sockets.add(other.socket);
-  await other.denied('AUTHENTICATION_FAILED', 'hello', { minProtocol: 2, maxProtocol: 2, ...revoked });
+  await other.denied('AUTHENTICATION_FAILED', 'hello', { minProtocol: 3, maxProtocol: 3, ...revoked });
   assert.deepEqual(await fresh.call('list'), []);
   const reused = await fresh.call('create', { name: child.name, program: process.execPath, captureOutput: true,
     args: ['-e', "console.log('VTB_LOSS_FIXTURE');setTimeout(()=>{},7000)"] });

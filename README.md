@@ -29,10 +29,10 @@ To prevent accidental takeovers, set `VTB_AUTO_TAKEOVER=0` in the client opening
 
 This local demo uses Git, Node.js 20 or newer with npm, PowerShell and Windows Terminal (`wt.exe`). Node.js 24 or 26 works for the client guides too. You can try the handoff without an AI account, API key or server.
 
-**1. Get the source and install dependencies.** Open a new PowerShell window and keep it open for the rest of the demo. If you downloaded the [0.4.0 installation package](doc/bridge/README.md#start-here), follow the package instructions instead.
+**1. Install development dependencies.** Open a fresh PowerShell. If you already have this checkout, run just the last line from the repository root.
 
 ```powershell
-git clone --branch v0.4.0 https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients.git
+git clone --branch dev https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients.git
 Set-Location visible-terminal-bridge-for-agent-clients
 npm.cmd ci --prefix .\bridge
 ```
@@ -65,6 +65,8 @@ Write-Output "Shared shell PID $PID"
 $session.pid
 (node $cli read $session.id | ConvertFrom-Json).lines
 ```
+
+Run `node bridge/src/tui.js` in the same shell to open the [session manager](doc/bridge/README.md#session-manager). Use the arrow keys to preview, Enter to attach, and Ctrl+] then d to return. This development build requires protocol 3 across the broker, viewers and adapters. Run the stable 0.4.0 build in a separate runtime with protocol 2.
 
 ## Connect an agent
 

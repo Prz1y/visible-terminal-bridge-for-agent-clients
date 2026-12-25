@@ -1,9 +1,12 @@
-# VTB protocol 2
+# VTB protocol 3
 
 **English** · [简体中文](PROTOCOL.zh-CN.md) · [Bridge guide](README.md)
 
-VTB 0.4.0 extends protocol 2 from VTB 0.3.0. Use the
-contract in the current build. Its `src/protocol.js` file
+This build requires protocol 3. The broker, viewers, CLI, MCP server and SSH relay must agree on this version. VTB 0.4.0 uses protocol 2. Finish old sessions with their original clients or run the new build in a separate runtime.
+
+Every `list` entry includes `createdBy` with the authenticated `principalId`, `displayName` and `role` at creation. A handoff does not change the creator. Recovered sessions without a known creator return `null`. This field is independent of `details`.
+
+The `src/protocol.js` file
 defines the methods, results, errors and events. Run `node src/schema.js`
 from the source `bridge/` directory or the installed package root. The
 source checkout also supports `npm run --silent schema`. The package includes
@@ -28,14 +31,11 @@ line is discarded. Other transports must preserve object boundaries and order.
   after a local timeout. No automatic retry, cancellation or replay is implied.
 - Complete `hello` within three seconds. Supply inclusive integer `minProtocol` and
   `maxProtocol`, credentials and optional `requireCapabilities` (method or feature names).
-  The only supported version is 2. Success returns the selected version, runtime
+  The only supported version is 3. Success returns the selected version, runtime
   identity and capabilities. Check `info.capabilities` for platform-specific
   features. Support alone grants no permission. One successful hello per connection.
-- Protocol 1 has no acceptable implicit negotiation. A missing range or a disjoint
-  range fails with `UNSUPPORTED_VERSION`. Upgrade the broker and adapters together
-  after intentionally finishing old sessions. A v1 CLI can reject the token-free
-  registration locally with `INVALID_REGISTRATION` before even sending hello.
-  New clients reject a v1 hello response.
+- A missing range or one that excludes 3 fails with `UNSUPPORTED_VERSION`.
+  Local clients also check the registration before connecting.
   Unknown methods and fields are rejected. Negotiate new optional methods first.
   Incompatible envelope, field or semantic changes require a new protocol version.
 - `runtimeId` identifies a location. A fresh UUID `brokerInstanceId` identifies
@@ -45,9 +45,6 @@ line is discarded. Other transports must preserve object boundaries and order.
   checks it before dispatch and returns `STALE_INSTANCE` on mismatch. Omitted
   guards target the connected broker. Always compare discovery with hello.
   First-party clients pin the connection to discovery and check incoming events.
-  A registration without an instance UUID from the earlier protocol 2 candidate
-  needs a coordinated [upgrade](BROKER.md). Use matching adapters
-  because strict schemas now require the identity and health fields.
 - A session UUID appears as `id` in session records, `session` in method parameters
   and receipts, and `sessionId` on views and events. A view UUID is `viewId`.
   Display names only aid discovery. Adapters resolve supported name arguments
@@ -121,7 +118,7 @@ takeover while an agent has the lease. The restriction is confirmed by
 inherits its pending view's policy. Do not send `true` as a wire value.
 The [viewer guide](VIEWER.md#automatic-takeover) covers the environment option.
 
-## Protocol 2 feature discovery
+## Protocol 3 feature discovery
 
 `hello.capabilities` includes RPC names and dotted feature names.
 `info.capabilities.methods` remains the list of callable methods. Online CLI
@@ -141,10 +138,7 @@ the capabilities of the connected broker as well as its own.
 | `logs.details` | `logs({details:true})` includes session-scoped conversation tags where available. |
 | `acquire.conversationId`, `grant.managed` | Explicit advertisement of conversation binding and managed grants introduced in 0.3.0. |
 
-Legacy requests omit `details` and keep the previous result shape. The CLI
-and MCP request details when advertised. An old SSH relay can forward new
-advertisements but reject optional fields. Only `list` and `logs` may fall
-back to their original read format after an explicit `INVALID_PARAMS`.
+CLI and MCP request optional details when the broker advertises them.
 The adapters refuse unsupported acquisition, input, guarded waits, creation
 with an operation ID and agent view closure. Never resubmit writes to probe
 another version.
@@ -227,7 +221,7 @@ if (permissionProfile !== undefined && !/^:?danger-full-access$/.test(permission
 }
 const file = name => join(process.env.VTB_RUNTIME_DIR, name);
 const { endpoint, protocol, runtimeId, brokerInstanceId, pid } = JSON.parse(await readFile(file('broker.json'), 'utf8'));
-if (protocol !== 2 || !brokerInstanceId) throw Error('Upgrade required');
+if (protocol !== 3 || !brokerInstanceId) throw Error('Upgrade required');
 const { principalId, token } = JSON.parse(await readFile(process.env.VTB_CREDENTIAL_FILE, 'utf8'));
 const socket = createConnection(endpoint);
 const lines = createInterface({ input: socket })[Symbol.asyncIterator]();
@@ -239,9 +233,9 @@ async function call(method, params = {}) {
   return reply.result;
 }
 try {
-  const hello = await call('hello', { minProtocol: 2, maxProtocol: 2,
+  const hello = await call('hello', { minProtocol: 3, maxProtocol: 3,
     principalId, token, permissionProfile, role: 'observer', requireCapabilities: ['list', 'snapshot'] });
-  if (hello.protocol !== 2) throw Error('Unsupported version');
+  if (hello.protocol !== 3) throw Error('Unsupported version');
   if (hello.runtimeId !== runtimeId || hello.brokerInstanceId !== brokerInstanceId || hello.pid !== pid) throw Error('Stale instance');
   const [first] = await call('list');
   if (first) console.log((await call('snapshot', { session: first.id })).revision);
