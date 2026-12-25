@@ -130,12 +130,47 @@ try {
   await session.resize(20, 4);
   assert.equal((await read({ since: before.revision })).incremental, false);
   before = await read();
-  for (let i = 0; i < 9; i++) {
+  for (let i = 0; i < 16; i++) {
+    await write(String(i));
+    await read();
+  }
+  assert.equal((await read({ since: before.revision })).incremental, true);
+  for (let i = 0; i < 20; i++) {
     await write(String(i));
     await read();
   }
   assert.equal((await read({ since: before.revision })).incremental, false);
-  console.log('PASS alternate buffer round trip, resize round trip, bounded history and cache eviction');
+  console.log('PASS alternate buffer round trip, resize round trip, bounded history and 32-frame cache retention/eviction');
+
+  // Soft-wrapped rows join logically for matchCount and waitFor, while hard
+  // line breaks remain separated. Bursts >8 frames retain afterRevision bases.
+  await write('\x1b[3J\x1b[2J\x1b[H');
+  const wrapBase = await read();
+  await write('HARD_A\r\nHARD_B\r\n');
+  assert.equal(session.display.matchCount(session.revision, 'HARD_AHARD_B'), 0);
+  assert.equal(session.display.matchCount(session.revision, 'HARD_A\nHARD_B'), 1);
+  const wrapWait = session.waitFor({ text: 'SOFT_WRAPPED_MARKER_987654321', afterRevision: wrapBase.revision, timeoutMs: 2000 });
+  for (let i = 0; i < 12; i++) {
+    await write(`burst_${i}\r\n`);
+    await read();
+  }
+  await write('SOFT_WRAPPED_MARKER_987654321');
+  const wrapResult = await wrapWait;
+  assert.equal(wrapResult.matched, true);
+  assert.equal(session.display.matchCount(session.revision, 'SOFT_WRAPPED_MARKER_987654321'), 1);
+  const wrapAfter = await read({ since: wrapBase.revision });
+  assert.equal(wrapAfter.incremental, true);
+  // Submission anchor ignores prior matches that scroll off the 4-row viewport
+  // and matches wrapped output after a wrapped echo.
+  await write('\x1b[3J\x1b[2J\x1b[HOLD_WRAP_MARKER_12345\r\n$ ');
+  const anchor = session.display.createAnchor('OLD_WRAP_MARKER_12345');
+  assert.ok(anchor && anchor.baseline === 0);
+  await write('echo OLD_WRAP_MARKER_12345\r\n');
+  assert.equal(session.display.matchCountAfterAnchor(anchor, session.revision, 'OLD_WRAP_MARKER_12345').count, 1);
+  await write('pad1\r\npad2\r\npad3\r\nOLD_WRAP_MARKER_12345\r\n$ ');
+  assert.equal(session.display.matchCountAfterAnchor(anchor, session.revision, 'OLD_WRAP_MARKER_12345').count, 2);
+  anchor.marker.dispose();
+  console.log('PASS soft-wrapped logical matching, burst >8 frame retention and scroll-safe submission anchor');
 
   const fast = reader(), slow = reader();
   const { subscriptionId, snapshot } = await subscribe(fast, session);

@@ -332,3 +332,186 @@ test('a marker that disappears and returns is fresh; an evicted base cannot prov
   session.display.clear();
   assert.equal((await session.waitFor({ text: 'READY', afterRevision: revision, timeoutMs: 40 })).reason, 'timeout');
 });
+
+test('afterEcho ignores echoed command even across wraps and viewport scroll-off, and fingerprint covers new observe fields', async t => {
+  const principal = randomUUID();
+  const session = new TerminalSession({ program: 'echo-test', cols: 20, rows: 4 });
+  t.after(() => session.dispose());
+  session.pty = { write: async () => {} };
+  const { lease, control } = session.acquire('agent', principal);
+  const send = data => session.agentInput(
+    { session: session.id, lease, generation: control.generation, ...data }, undefined, principal, () => {});
+  const print = async data => { session.enqueueOutput(data); await session.pending; };
+
+  // Seed an older occurrence that will scroll off the 4-row viewport during echo.
+  await print('MY_MARK_1234567890\r\nline1\r\nline2\r\n$ ');
+  const echoOnly = gate();
+  session.pty.write = async () => {
+    await print('echo MY_MARK_1234567890\r\n');
+    echoOnly.release();
+  };
+  const op1 = randomUUID();
+  const pending = send({
+    operationId: op1, line: 'echo MY_MARK_1234567890',
+    observe: { text: 'MY_MARK_1234567890', afterEcho: true, timeoutMs: 2000 },
+  });
+  await echoOnly.waiting;
+  let settled = false;
+  pending.then(() => { settled = true; });
+  await new Promise(resolve => setTimeout(resolve, 40));
+  assert.equal(settled, false, 'afterEcho must not match on command echo alone');
+  // Print extra lines so the echoed line itself scrolls off the 4-row viewport before output.
+  await print('noise1\r\nnoise2\r\nnoise3\r\nMY_MARK_1234567890\r\n$ ');
+  const matched = await pending;
+  assert.equal(matched.reason, 'matched');
+
+  // Fingerprint must reject same operationId with different afterEcho or settleQuietMs.
+  await assert.rejects(send({
+    operationId: op1, line: 'echo MY_MARK_1234567890',
+    observe: { text: 'MY_MARK_1234567890', afterEcho: false, timeoutMs: 2000 },
+  }), { code: 'OPERATION_CONFLICT' });
+  await assert.rejects(send({
+    operationId: op1, line: 'echo MY_MARK_1234567890',
+    observe: { text: 'MY_MARK_1234567890', afterEcho: true, settleQuietMs: 150, timeoutMs: 2000 },
+  }), { code: 'OPERATION_CONFLICT' });
+  // Identical retry succeeds.
+  assert.equal((await send({
+    operationId: op1, line: 'echo MY_MARK_1234567890',
+    observe: { text: 'MY_MARK_1234567890', afterEcho: true, timeoutMs: 2000 },
+  })).reason, 'matched');
+
+  // When echoHits === 0 (e.g. printf split), afterEcho behaves like a standard match.
+  session.pty.write = async () => { await print("printf '%s%s' SPLIT_ MARK\r\nSPLIT_MARK\r\n$ "); };
+  const splitRes = await send({
+    line: "printf '%s%s' SPLIT_ MARK",
+    observe: { text: 'SPLIT_MARK', afterEcho: true, timeoutMs: 1000 },
+  });
+  assert.equal(splitRes.reason, 'matched');
+});
+
+test('settleQuietMs waits for prompt settle and never downgrades a match to timeout', async t => {
+  const { session, agent } = fixture(t);
+  const print = async data => { session.enqueueOutput(data); await session.pending; };
+  await print('$ ');
+  session.pty.write = async () => {
+    await print('echo SETTLE_OK\r\n');
+    setTimeout(() => session.enqueueOutput('SETTLE_OK\r\n'), 20);
+    setTimeout(() => session.enqueueOutput('PROMPT_READY$ '), 70);
+  };
+  const settled = await agent({
+    text: undefined, line: 'echo SETTLE_OK',
+    observe: { text: 'SETTLE_OK', afterEcho: true, settleQuietMs: 150, timeoutMs: 3000 },
+  });
+  assert.equal(settled.reason, 'matched');
+  assert.ok(settled.snapshot.lines.join('\n').includes('PROMPT_READY$ '));
+
+  // Continuous output after match exceeds overall timeoutMs -> must still return 'matched'.
+  let noise;
+  session.pty.write = async () => {
+    await print('BOUND_OK\r\n');
+    noise = setInterval(() => session.enqueueOutput('.'), 40);
+  };
+  try {
+    const bounded = await agent({
+      text: undefined, line: 'run',
+      observe: { text: 'BOUND_OK', settleQuietMs: 300, timeoutMs: 220 },
+    });
+    assert.equal(bounded.reason, 'matched');
+    assert.ok(bounded.snapshot.lines.join('\n').includes('BOUND_OK'));
+  } finally {
+    clearInterval(noise);
+  }
+});
+
+test('afterEcho anchors dispose markers on match, failed submit, expiry sweep and session exit', async t => {
+  const principal = randomUUID();
+  const session = new TerminalSession({ program: 'marker-lifecycle', cols: 40, rows: 6 });
+  t.after(() => session.dispose());
+  let finishPty;
+  let writeHandler = async () => {};
+  await session.start({}, (_, _data, finish) => {
+    finishPty = finish;
+    return {
+      started: Promise.resolve(4242),
+      write: data => writeHandler(data),
+    };
+  });
+  const markers = [];
+  const origCreateAnchor = session.display.createAnchor.bind(session.display);
+  session.display.createAnchor = text => {
+    const anchor = origCreateAnchor(text);
+    if (anchor?.marker) markers.push(anchor.marker);
+    return anchor;
+  };
+  const { lease, control } = session.acquire('agent', principal);
+  const send = data => session.agentInput(
+    { session: session.id, lease, generation: control.generation, ...data }, undefined, principal, () => {});
+  const print = async data => { session.enqueueOutput(data); await session.pending; };
+  await print('$ ');
+
+  // 1. Completed operationId match disposes marker immediately while keeping retry working.
+  const opMatch = randomUUID();
+  writeHandler = async () => { await print('echo MATCH_DISPOSE\r\nMATCH_DISPOSE\r\n$ '); };
+  const matched = await send({
+    operationId: opMatch, line: 'echo MATCH_DISPOSE',
+    observe: { text: 'MATCH_DISPOSE', afterEcho: true, timeoutMs: 1000 },
+  });
+  assert.equal(matched.reason, 'matched');
+  assert.equal(markers.length, 1);
+  assert.equal(markers[0].isDisposed, true, 'marker must be disposed on completed operationId match');
+  const retry = await send({
+    operationId: opMatch, line: 'echo MATCH_DISPOSE',
+    observe: { text: 'MATCH_DISPOSE', afterEcho: true, timeoutMs: 1000 },
+  });
+  assert.equal(retry.reason, 'matched');
+  assert.equal(markers.length, 1, 'duplicate retry must not allocate a new marker');
+
+  // 2. Failed submit disposes marker immediately (both with and without operationId).
+  writeHandler = async () => { throw new Error('write-boom'); };
+  await assert.rejects(send({
+    line: 'echo FAIL_NO_OP',
+    observe: { text: 'FAIL_NO_OP', afterEcho: true, timeoutMs: 1000 },
+  }), { code: 'STATE_UNKNOWN' });
+  assert.equal(markers.length, 2);
+  assert.equal(markers[1].isDisposed, true, 'marker must be disposed on failed submit without operationId');
+  const opFail = randomUUID();
+  await assert.rejects(send({
+    operationId: opFail, line: 'echo FAIL_WITH_OP',
+    observe: { text: 'FAIL_WITH_OP', afterEcho: true, timeoutMs: 1000 },
+  }), { code: 'STATE_UNKNOWN' });
+  assert.equal(markers.length, 3);
+  assert.equal(markers[2].isDisposed, true, 'marker must be disposed on failed submit with operationId');
+
+  // 3. Timed-out operationId retains marker until retention expires, then sweep disposes it.
+  const opTimeout = randomUUID();
+  writeHandler = async () => { await print('echo TIMEOUT_SWEEP\r\n'); };
+  const timedOut = await send({
+    operationId: opTimeout, line: 'echo TIMEOUT_SWEEP',
+    observe: { text: 'TIMEOUT_SWEEP', afterEcho: true, timeoutMs: 50 },
+  });
+  assert.equal(timedOut.reason, 'timeout');
+  assert.equal(markers.length, 4);
+  assert.equal(markers[3].isDisposed, false, 'marker stays live for retry within retention');
+  for (const record of session.input.records.values()) {
+    if (record.status.operationId === opTimeout) record.expires = performance.now() - 1;
+  }
+  writeHandler = async () => { await print('ok\r\n'); };
+  await send({ line: 'trigger-sweep' });
+  assert.equal(markers[3].isDisposed, true, 'expired marker must be disposed on subsequent submit sweep');
+
+  // 4. Session exit disposes all remaining live markers while keeping operation-status readable.
+  const opExit = randomUUID();
+  writeHandler = async () => { await print('echo EXIT_DISPOSE\r\n'); };
+  const pendingExit = await send({
+    operationId: opExit, line: 'echo EXIT_DISPOSE',
+    observe: { text: 'EXIT_DISPOSE', afterEcho: true, timeoutMs: 50 },
+  });
+  assert.equal(pendingExit.reason, 'timeout');
+  assert.equal(markers.length, 5);
+  assert.equal(markers[4].isDisposed, false);
+  const ended = once(session, 'end');
+  finishPty({ exitCode: 0 });
+  await ended;
+  assert.equal(markers[4].isDisposed, true, 'session exit must dispose remaining live markers');
+  assert.equal(session.input.status(principal, opExit).state, 'submitted');
+});

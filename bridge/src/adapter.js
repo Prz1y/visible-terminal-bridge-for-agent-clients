@@ -112,6 +112,11 @@ async function request(method, params, { role, autoStart = false, exact = false,
     if (method === 'grant' && params.requireConversation) need('grant.requireConversation');
     if (method === 'close-view' && client.hello.access.role === 'agent') need('close-view.human');
     if (method === 'acquire' || method === 'input') need('input.handoff');
+    if (method === 'acquire' && (params.includeSnapshot !== undefined || params.history !== undefined)) {
+      need('acquire.includeSnapshot');
+    }
+    if (method === 'input' && params.observe?.afterEcho !== undefined) need('input.afterEcho');
+    if (method === 'input' && params.observe?.settleQuietMs !== undefined) need('input.settleQuietMs');
     if (method === 'wait' && params.afterRevision !== undefined || params.observe?.text) need('wait.fresh');
     if (params.session && !exact && !['forget', 'operation-status', 'logs'].includes(method)) {
       params = { ...params, session: await resolveSession(client, params.session) };

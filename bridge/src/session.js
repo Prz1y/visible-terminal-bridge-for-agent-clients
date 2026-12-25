@@ -1,4 +1,4 @@
-import { ScreenState, styledLine, textLine } from './screen.js';
+import { countOccurrences, ScreenState, styledLine, textLine } from './screen.js';
 import { EventEmitter } from 'node:events';
 import { createHmac, randomBytes, randomUUID } from 'node:crypto';
 import { startPty } from './pty.js';
@@ -14,9 +14,9 @@ const auditKey = randomBytes(32);
 
 function validateObservation(options) {
   requireValue(options && typeof options === 'object' && !Array.isArray(options) &&
-    Object.keys(options).every(key => ['text', 'timeoutMs', 'quietMs', 'exit'].includes(key)),
+    Object.keys(options).every(key => ['text', 'timeoutMs', 'quietMs', 'exit', 'afterEcho', 'settleQuietMs'].includes(key)),
   'INVALID_WAIT', 'Specify observation options: text, quietMs or exit, and timeoutMs.');
-  const { text, timeoutMs = 10000, quietMs, exit } = options;
+  const { text, timeoutMs = 10000, quietMs, exit, afterEcho, settleQuietMs } = options;
   requireValue(exit === undefined || exit === true && text === undefined && quietMs === undefined,
     'INVALID_WAIT', 'Use exit alone to observe process termination.');
   requireValue(text === undefined || typeof text === 'string' && text.length > 0,
@@ -26,6 +26,11 @@ function validateObservation(options) {
   requireValue(quietMs === undefined || text === undefined && Number.isInteger(quietMs) &&
     quietMs > 0 && quietMs < timeoutMs,
   'INVALID_WAIT', 'Use either text or a positive quiet interval shorter than the timeout.');
+  requireValue(afterEcho === undefined || text !== undefined && typeof afterEcho === 'boolean',
+    'INVALID_WAIT', 'Use afterEcho only with text observation.');
+  requireValue(settleQuietMs === undefined || text !== undefined && Number.isInteger(settleQuietMs) &&
+    settleQuietMs >= 100 && settleQuietMs <= 2000,
+  'INVALID_WAIT', 'Use settleQuietMs (100 to 2000 ms) only with text observation.');
 }
 
 export function validateSize(cols, rows) {
@@ -112,6 +117,7 @@ export class TerminalSession extends EventEmitter {
         this.pty = null;
         this.exit = exit;
         this.status = exit ? 'exited' : 'lost';
+        this.input.dispose();
         this.emit('screen');
         this.scheduleFrame();
         this.emit(exit ? 'exit' : 'lost', this.info());
@@ -470,13 +476,26 @@ export class TerminalSession extends EventEmitter {
       requireValue(typeof text === 'string', 'INVALID_INPUT', 'Text input must be a string.');
       return text;
     };
-    const { beforeMatches, ...receipt } = await this.input.submit(params, principalId, null, check, encode, signal);
+    const source = typeof line === 'string' ? line : typeof text === 'string' ? text : '';
+    const echoHits = observe?.afterEcho && typeof observe.text === 'string'
+      ? countOccurrences(source, observe.text) : 0;
+    const { beforeMatches, anchor, ...receipt } = await this.input.submit(
+      params, principalId, null, check, encode, signal, echoHits);
     if (observe === undefined) return receipt;
     // From here on the operation is read-only, even if ownership changes.
     const beforeRevision = receipt.revision;
-    const result = await this.observeScreen(observe, beforeRevision, signal,
-      params.preferDelta && expectRevision === beforeRevision, beforeMatches);
-    return { ...receipt, beforeRevision, ...result };
+    try {
+      const result = await this.observeScreen(observe, beforeRevision, signal,
+        params.preferDelta && expectRevision === beforeRevision, beforeMatches, { anchor, echoHits });
+      return { ...receipt, beforeRevision, ...result };
+    } finally {
+      if (!params.operationId && anchor?.marker) {
+        anchor.marker.dispose();
+        anchor.marker = null;
+      } else if (anchor?.marker) {
+        this.input.sweep();
+      }
+    }
   }
 
   async resize(cols, rows) {
@@ -525,7 +544,8 @@ export class TerminalSession extends EventEmitter {
     return { matched: reason === 'matched', reason: reason.replace('session-', ''), snapshot };
   }
 
-  observeScreen({ text, timeoutMs = 10000, quietMs, exit }, afterRevision, signal, preferDelta = false, beforeMatches) {
+  observeScreen({ text, timeoutMs = 10000, quietMs, exit, afterEcho, settleQuietMs }, afterRevision, signal,
+    preferDelta = false, beforeMatches, { anchor, echoHits = 0 } = {}) {
     requireValue(!this.privateView, 'PRIVATE_SESSION', 'Private interaction cannot be observed.');
     // A later revision can be a cursor blink or an unrelated redraw. Count
     // visible occurrences so scrolling a previous result cannot match it again.
@@ -534,6 +554,8 @@ export class TerminalSession extends EventEmitter {
       beforeMatches ??= this.display.matchCount(afterRevision, text, true) ??
         this.display.matchCount(this.revision, text);
     }
+    let echoBaseline = anchor ? anchor.baseline : (beforeMatches ?? 0);
+    let matched = false;
     return new Promise((resolve, reject) => {
       let timer, quietTimer;
       const cleanup = () => {
@@ -551,9 +573,42 @@ export class TerminalSession extends EventEmitter {
         clearTimeout(quietTimer);
         const changed = afterRevision === undefined || this.revision > afterRevision;
         if (text !== undefined) {
-          const count = this.display.matchCount(this.revision, text);
-          if (changed && count > (beforeMatches ?? 0)) return finish('matched');
-          beforeMatches = count;
+          if (!matched) {
+            let hit = false;
+            if (afterEcho && echoHits > 0) {
+              if (anchor?.matched) {
+                hit = true;
+              } else {
+                const probe = this.display.matchCountAfterAnchor(anchor, this.revision, text);
+                if (probe.evicted) {
+                  hit = changed && probe.count > 0;
+                } else {
+                  hit = changed && probe.count > echoBaseline + echoHits;
+                  if (!hit && probe.count < echoBaseline) echoBaseline = probe.count;
+                }
+              }
+            } else {
+              const count = this.display.matchCount(this.revision, text);
+              hit = changed && count > (beforeMatches ?? 0);
+              beforeMatches = count;
+            }
+            if (hit) {
+              if (anchor) {
+                anchor.matched = true;
+                if (anchor.marker) {
+                  anchor.marker.dispose();
+                  anchor.marker = null;
+                }
+              }
+              if (!settleQuietMs) return finish('matched');
+              matched = true;
+            }
+          }
+          if (matched) {
+            if (this.status === 'exited' || this.status === 'lost') return finish('matched');
+            quietTimer = setTimeout(() => finish('matched'), settleQuietMs);
+            return;
+          }
         }
         if (this.status === 'exited') {
           finish('session-exited');
@@ -575,7 +630,7 @@ export class TerminalSession extends EventEmitter {
       this.on('screen', check);
       this.once('privacy', restricted);
       signal?.addEventListener('abort', abort, { once: true });
-      timer = setTimeout(() => finish('timeout'), timeoutMs);
+      timer = setTimeout(() => finish(matched ? 'matched' : 'timeout'), timeoutMs);
       if (signal?.aborted) abort();
       else check();
     });
@@ -632,6 +687,7 @@ export class TerminalSession extends EventEmitter {
 
   dispose() {
     this.disposed = true;
+    this.input.dispose();
     this.output?.clear();
     this.emit('dispose');
     this.display.clear();

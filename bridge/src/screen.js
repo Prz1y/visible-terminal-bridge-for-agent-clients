@@ -86,6 +86,24 @@ export function styledLine(row, cols = Infinity) {
   return render(row, cols, true);
 }
 
+const wrappedRows = new WeakMap();
+
+export function joinLogicalLines(lines, wrapped) {
+  let text = '';
+  for (let i = 0; i < lines.length; i++) {
+    if (i > 0 && !wrapped?.[i]) text += '\n';
+    text += lines[i];
+  }
+  return text;
+}
+
+export function countOccurrences(text, needle) {
+  if (!needle) return 0;
+  let count = 0;
+  for (let at = text.indexOf(needle); at !== -1; at = text.indexOf(needle, at + needle.length)) count++;
+  return count;
+}
+
 export class ScreenState {
   constructor(terminal) {
     this.terminal = terminal;
@@ -127,12 +145,45 @@ export class ScreenState {
     if (this.matchText?.revision !== revision) {
       const screen = this.cache.get(revision) ?? (!cachedOnly && this.read(revision, false, false));
       if (!screen) return undefined;
-      this.matchText = { revision, value: screen.lines.join('\n') };
+      this.matchText = { revision, value: joinLogicalLines(screen.lines, wrappedRows.get(screen)) };
     }
-    const { value } = this.matchText;
-    let count = 0;
-    for (let at = value.indexOf(text); at !== -1; at = value.indexOf(text, at + text.length)) count++;
-    return count;
+    return countOccurrences(this.matchText.value, text);
+  }
+
+  countFromLine(startLine, text) {
+    const { active } = this.terminal.buffer;
+    const scratch = active.getNullCell();
+    const lines = [];
+    const wrapped = [];
+    for (let i = Math.max(0, startLine); i < active.length; i++) {
+      const line = active.getLine(i);
+      if (!line) continue;
+      lines.push(textLine(line, scratch));
+      wrapped.push(Boolean(line.isWrapped));
+    }
+    return countOccurrences(joinLogicalLines(lines, wrapped), text);
+  }
+
+  createAnchor(text) {
+    const { active } = this.terminal.buffer;
+    if (active.type !== 'normal') return null;
+    let start = active.baseY + active.cursorY;
+    while (start > 0 && active.getLine(start)?.isWrapped) start--;
+    const marker = this.terminal.registerMarker(start - (active.baseY + active.cursorY));
+    if (!marker) return null;
+    return { marker, baseline: this.countFromLine(marker.line, text) };
+  }
+
+  matchCountAfterAnchor(anchor, revision, text) {
+    const { active } = this.terminal.buffer;
+    if (anchor?.marker) {
+      if (active.type === 'normal' && !anchor.marker.isDisposed && anchor.marker.line >= 0) {
+        return { anchored: true, evicted: false, count: this.countFromLine(anchor.marker.line, text) };
+      }
+      // The anchored line scrolled past scrollback, was cleared, or switched to alternate buffer.
+      return { anchored: false, evicted: true, count: this.matchCount(revision, text) };
+    }
+    return { anchored: false, evicted: false, count: this.matchCount(revision, text) };
   }
 
   read(revision, structured, retain = true) {
@@ -154,8 +205,10 @@ export class ScreenState {
     };
     if (structured) screen.grid = [];
     const scratch = active.getNullCell();
+    const wrapped = [];
     for (let row = 0; row < rows; row++) {
       const line = active.getLine(active.baseY + row);
+      wrapped.push(Boolean(line.isWrapped));
       if (structured) {
         const parsed = readRow(line, cols, scratch);
         screen.grid.push(parsed);
@@ -164,10 +217,11 @@ export class ScreenState {
         screen.lines.push(textLine(line, scratch));
       }
     }
+    wrappedRows.set(screen, wrapped);
     if (!retain) return screen;
     this.cache.set(revision, screen);
     // A maximally sized terminal retains fewer historical frames.
-    const limit = Math.min(8, Math.floor(1000000 / (rows * cols)));
+    const limit = Math.min(32, Math.floor(1000000 / (rows * cols)));
     while (this.cache.size > limit) this.cache.delete(this.cache.keys().next().value);
     return screen;
   }

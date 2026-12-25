@@ -341,8 +341,26 @@ async function dispatch(context, method, params, brokerInstanceId) {
     }
     case 'acquire': {
       const session = sessionFor(params.session);
-      if (session.envRecipient) session.requireDisclosure(context);
-      return session.acquire(agentLabel(context, params.agent), principalId, params.ttlMs, params.conversationId);
+      requireValue(params.history === undefined || params.includeSnapshot === true,
+        'INVALID_PARAMS', 'Specify includeSnapshot: true when requesting history.');
+      if (session.envRecipient || params.includeSnapshot) session.requireDisclosure(context);
+      const acquired = session.acquire(agentLabel(context, params.agent), principalId, params.ttlMs, params.conversationId);
+      if (!params.includeSnapshot) return acquired;
+      try {
+        // Preserve the handoff guard: a snapshot while a preceding writer's
+        // bytes are still in flight cannot satisfy SCREEN_REQUIRED.
+        const reader = allowed(context, 'input') && !session.input.writing ? session.control : null;
+        const snapshot = await session.disclose(context, () => session.snapshot({ history: params.history }));
+        revalidate(session);
+        if (reader) session.observed(principalId, reader, params.conversationId);
+        return { ...acquired, snapshot };
+      } catch (error) {
+        if (session.control.owner === 'agent' && session.control.generation === acquired.control.generation &&
+            session.lease?.token === acquired.lease) {
+          try { session.release(acquired.lease, principalId, params.conversationId); } catch {}
+        }
+        throw error;
+      }
     }
     case 'renew':
       return sessionFor(params.session).renew(params, principalId);

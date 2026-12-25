@@ -125,8 +125,11 @@ await isolated(async ({ file, env, cli, info, registration, peer, hello }) => {
   await reader.denied('FORBIDDEN', 'output', { session });
   await admin.denied('OUTPUT_DISABLED', 'output', { session });
   await left.denied('FORBIDDEN', 'acquire', { session: second.id, agent: displayName });
+  await left.denied('FORBIDDEN', 'acquire', { session, agent: displayName, includeSnapshot: true, history: 1 });
+  const leaseOnly = await login(await issue('agent', ['lease']));
+  await leaseOnly.denied('FORBIDDEN', 'acquire', { session, agent: displayName, includeSnapshot: true });
   assert.equal((await admin.call('snapshot', { session })).control.generation, owner.generation);
-  console.log('PASS scoped inventory, screen/history, read-only denials and principal-bound lease');
+  console.log('PASS scoped inventory, screen/history, read-only denials, acquire.includeSnapshot authorization and principal-bound lease');
 
   const passive = await login(await issue('observer', ['read', 'attach']));
   const watch = await passive.call('attach', { session, cols: 30, rows: 9 });

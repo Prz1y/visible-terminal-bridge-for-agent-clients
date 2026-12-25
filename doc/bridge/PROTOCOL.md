@@ -93,8 +93,8 @@ session scope. A view grant never widens the session scope.
 | create | `create`. Each env reference additionally requires `secret-use` and matching recipient, variable and any bound creation UUID. Optional `captureOutput: true` needs `history` and excludes env references. |
 | secret, revoke-secret | Operator `secret`. Register through a trusted input channel, or invalidate a pending reference. |
 | secret-status | `read`, `secret-use` or `secret`. Status only, restricted to the recipient and local control role. |
-| acquire, renew, release | `lease` on the session. Delegated labels come from the grant. Renew requires the current lease and generation. Optional `ttlMs` applies on acquisition or renewal. |
-| input | `input` and current principal's lease. One of text, one line or named keys. Optional generation, operationId, revision guard and one observation mode. Quiet must be shorter than timeout. |
+| acquire, renew, release | `lease` on the session. Delegated labels come from the grant. Renew requires the current lease and generation. Optional `ttlMs` applies on acquisition or renewal. Optional `acquire.includeSnapshot: true` also needs `read` (plus `history` when `history > 0`), captures a fresh snapshot atomically, and satisfies `SCREEN_REQUIRED` when no previous write is still in flight. |
+| input | `input` and current principal's lease. One of text, one line or named keys. Optional generation, operationId, revision guard and one observation mode. Quiet must be shorter than timeout. Text observation accepts optional `afterEcho` and `settleQuietMs` (100–2000 ms). |
 | operation-status | `read` on the session. Query one input UUID for the authenticated principal and conversation. |
 | open | `open` permits a local operator window or tab. Pass `readOnly: true` for an observer. The default is interactive. A tab also needs visibility of the host view and its session. Every view descriptor reports its `readOnly` flag. See [native viewers](VIEWER.md). |
 | focus, close-view | `focus` or `close-view` on a visible view. Closing another principal's view also needs `close-others`. Agents cannot detach a view holding human control, even one they opened. Closing a view preserves the PTY. |
@@ -137,6 +137,9 @@ the capabilities of the connected broker as well as its own.
 | `list.details` | `list({details:true})` adds `captureOutput` and `recoveryMs`. A zero grace period means the PTY has no pending owner-loss protection. |
 | `logs.details` | `logs({details:true})` includes session-scoped conversation tags where available. |
 | `acquire.conversationId`, `grant.managed` | Explicit advertisement of conversation binding and managed grants introduced in 0.3.0. |
+| `acquire.includeSnapshot` | `acquire({includeSnapshot:true, history?})` returns a fresh `snapshot` atomically (requiring `read` and, for nonzero `history`, `history`) and marks the lease as having observed the screen unless a prior write is still in flight. |
+| `input.afterEcho` | Text observation on `input` accepts `afterEcho: true` to ignore occurrences echoed from the submitted command line in normal echoed shells. |
+| `input.settleQuietMs` | Text observation on `input` accepts `settleQuietMs` (100–2000 ms) to wait for brief post-match quiet before returning the latest snapshot with `reason: "matched"`. |
 
 CLI and MCP request optional details when the broker advertises them.
 The adapters refuse unsupported acquisition, input, guarded waits, creation

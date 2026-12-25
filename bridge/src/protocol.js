@@ -151,7 +151,8 @@ const observed = receipt.extend({
   beforeRevision: count, reason: z.enum(['matched', 'observed', 'quiet', 'session-exited', 'session-lost', 'timeout']), snapshot: observationScreen,
 });
 const observation = z.union([
-  object({ timeoutMs }), object({ text: label, timeoutMs }),
+  object({ timeoutMs }),
+  object({ text: label, timeoutMs, afterEcho: flag.optional(), settleQuietMs: z.int().min(100).max(2000).optional() }),
   object({ quietMs: z.int().positive(), timeoutMs }), object({ exit: z.literal(true), timeoutMs }),
 ]);
 const input = target.extend({ conversationId, lease: uuid, generation: count.optional(), operationId: uuid.optional(),
@@ -217,7 +218,9 @@ export const contract = {
     object({ status: auditStatus, entries: z.array(auditEntry), next: count, more: flag, gap: flag })),
   wait: method(target.extend({ conversationId, text: label, timeoutMs, afterRevision: count.optional(), preferDelta }),
     object({ matched: flag, reason: z.enum(['matched', 'timeout', 'exited', 'lost']), snapshot: observationScreen })),
-  acquire: method(target.extend({ conversationId, agent: label, ttlMs }), object({ session: uuid, lease: uuid, control })),
+  acquire: method(target.extend({ conversationId, agent: label, ttlMs,
+    includeSnapshot: flag.optional(), history: count.max(1000).optional() }),
+  object({ session: uuid, lease: uuid, control, snapshot: snapshot.optional() })),
   renew: method(target.extend({ conversationId, lease: uuid, generation: count, ttlMs }), control),
   release: method(target.extend({ conversationId, lease: uuid }), control),
   input: method(action, z.union([receipt, observed])),
@@ -246,8 +249,8 @@ export const contract = {
 export const methodNames = Object.keys(contract).filter(name => name !== 'hello');
 // Dotted names describe behavior or optional fields, never new RPC methods.
 export const capabilities = [...methodNames, 'list.details', 'logs.details', 'grant.managed',
-  'acquire.conversationId', 'input.handoff', 'create.once', 'wait.fresh', 'close-view.human',
-  'grant.requireConversation', 'create.conversationId'];
+  'acquire.conversationId', 'acquire.includeSnapshot', 'input.handoff', 'input.afterEcho', 'input.settleQuietMs',
+  'create.once', 'wait.fresh', 'close-view.human', 'grant.requireConversation', 'create.conversationId'];
 
 export function validateRequest(message, brokerInstanceId) {
   requireValue(envelope.safeParse(message).success, 'INVALID_REQUEST', 'Invalid request envelope.');

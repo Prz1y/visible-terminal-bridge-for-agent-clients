@@ -385,8 +385,20 @@ try {
   const owner = await peer('operator.json', true);
   const probe = windows ? "Write-Output ('PERSIST_' + $env:VTB_FIXTURE_LABEL + '_' + (Split-Path -Leaf (Get-Location)))"
     : 'echo PERSIST_\${VTB_FIXTURE_LABEL}_\${PWD##*/}';
-  const resumed = await owner.call('input', { session, lease, line: probe, observe: { text: 'PERSIST_first_first' } });
+  const resumed = await owner.call('input', {
+    session, lease, line: probe, observe: { text: 'PERSIST_first_first', settleQuietMs: 250 },
+  });
   assert.equal(resumed.reason, 'matched');
+  await owner.call('release', { session, lease });
+  const atomic = await owner.call('acquire', { session, agent: 'lifetime-atomic', includeSnapshot: true, history: 5 });
+  assert.equal(atomic.snapshot.pid, a.pid);
+  assert.ok(Array.isArray(atomic.snapshot.history));
+  const echoProbe = await owner.call('input', {
+    session, lease: atomic.lease, expectRevision: atomic.snapshot.revision,
+    line: 'echo BROKER_ECHO_OK',
+    observe: { text: 'BROKER_ECHO_OK', afterEcho: true, settleQuietMs: 200, timeoutMs: 8000 },
+  });
+  assert.equal(echoProbe.reason, 'matched');
   assert.ok(!gone(b.pid) && !gone(a.pid));
   console.log('PASS CLI, stdio MCP and actual viewer', viewerPid, 'disconnected, child', programPid, 'progressed, same shell', a.pid, 'cwd/env and peer', b.pid);
   const closed = await owner.call('close', { session });

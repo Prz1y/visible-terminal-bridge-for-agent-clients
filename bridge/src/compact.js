@@ -146,6 +146,7 @@ export function compactResult(method, result) {
     case 'create':
     case 'close': return session(result);
     case 'snapshot': return screen(result);
+    case 'acquire':
     case 'events':
     case 'wait':
     case 'input': {

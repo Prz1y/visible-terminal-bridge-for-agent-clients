@@ -21,8 +21,8 @@
 | `focus` / `close-view` | `terminal_focus` / `terminal_close_view` | `focus` / `close-view` | 操作目标是 viewId。 |
 | `read` / `wait` | `terminal_snapshot` / `terminal_wait` | `snapshot` / `wait` | 读取完整画面、结构化网格、增量或等待指定文字。 |
 | `events` | `terminal_events` | `subscribe` / `unsubscribe` | 适配器调用有等待上限，协议订阅可以保持连接。 |
-| `acquire` / `renew` / `release` | `terminal_acquire` / `terminal_renew` / `terminal_release` | `acquire` / `renew` / `release` | 租约属于一个授权身份。 |
-| `line` / `text` / `key` | `terminal_input` | `input` | line、text、keys 三选一。 |
+| `acquire` / `renew` / `release` | `terminal_acquire` / `terminal_renew` / `terminal_release` | `acquire` / `renew` / `release` | 租约属于一个授权身份。`acquire` 支持可选的 `includeSnapshot`（`--include-snapshot`）和 `history`（`--history`）。 |
+| `line` / `text` / `key` | `terminal_input` | `input` | line、text、keys 三选一。文本观察支持可选的 `afterEcho`（`--after-echo`）和 `settleQuietMs`（`--settle-quiet-ms`）。 |
 | `operation-status` | `terminal_operation_status` | `operation-status` | 用提交时的身份查询输入 UUID。 |
 | `output` | `terminal_output` | `output` | 按字节位置读取捕获内容。写本地文件由 CLI 完成。 |
 | `secret-status` | `terminal_secret_status` | `secret-status` | 只能查引用状态。 |
@@ -76,7 +76,7 @@ try {
 }
 ```
 
-示例先打印操作 UUID，再提交输入。检查 `reason: matched`、以原进程号结尾的标记，以及操作状态 `state: submitted`。完整标记由目标 Shell 拼出，单纯回显命令不会匹配。换成实际业务程序时，应选择能证明该项结果的输出或退出信息。
+示例先打印操作 UUID，再提交输入。检查 `reason: matched`、以原进程号结尾的标记，以及操作状态 `state: submitted`。完整标记由目标 Shell 拼出，单纯回显命令不会匹配。当 Broker 公布 `acquire.includeSnapshot`、`input.afterEcho` 和 `input.settleQuietMs` 时，也可以在 `acquire` 中传 `--include-snapshot`（需要 `read` 权限）原子满足 `SCREEN_REQUIRED`，并在正常回显的 Shell 中配合 `--after-echo --settle-quiet-ms 200`（关闭回显如 `stty -echo` 时请改用 `--quiet`）。换成实际业务程序时，应选择能证明该项结果的输出或退出信息。
 
 在函数调用型 Agent 中，模型负责提出意图，宿主代码负责下面的检查。目标、许可的动作和超时都由宿主限定，先走完必要的审批，再调用 VTB。
 

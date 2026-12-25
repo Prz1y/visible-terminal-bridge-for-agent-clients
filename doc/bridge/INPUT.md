@@ -39,11 +39,16 @@ Never retry a rejected call without its conversation or operation ID.
   buffers. Keep control if the context is unsuitable for handoff.
 
 After **each** acquisition, read the screen with `snapshot` or `wait` under
-the new generation and conversation. Check for an unfinished command or
+the new generation and conversation, or pass `includeSnapshot: true` (with
+optional `history` 0–1000) to `acquire` when the broker advertises
+`acquire.includeSnapshot`. Check for an unfinished command or
 prompt before typing. The broker enforces this after a previous owner,
-including agent release, expiry and revocation. A read by an observer,
+including agent release, expiry and revocation. `acquire({includeSnapshot: true})`
+requires `read` (and `history` when nonzero) and omits `snapshot` when false or
+omitted. A read by an observer,
 another bound conversation, or while the last writer's submission is still
-pending cannot satisfy this check. A wait started before acquisition can
+pending cannot satisfy this check (including an atomic `includeSnapshot` while
+a prior write is still in flight). A wait started before acquisition can
 still return a screen but cannot authorize the next writer. On
 `SCREEN_REQUIRED` read again.
 Pass `expectRevision` to reject a change between that read and submission.
@@ -130,7 +135,8 @@ observation can continue across handoff without gaining further write access.
 
 ### Waiting for text
 
-Plain `wait` searches the visible screen. With `afterRevision` or an input's
+Plain `wait` searches the visible screen, joining soft-wrapped rows logically so
+markers split across terminal width still match. With `afterRevision` or an input's
 `observe.text`, a later revision alone is insufficient. A visible occurrence
 must appear or the count must increase. This ignores an old success marker
 already received but still waiting for screen parsing at submission. A
@@ -140,8 +146,28 @@ The same match rule excludes a marker
 carried forward by a redraw or scroll. An evicted baseline starts the check
 at the current screen. A marker that scrolls away between frames, or is
 replaced with identical text, can be missed. Use a fresh marker for each
-action and build it in the program so the typed command cannot echo it.
+action and build it in the program so the typed command cannot echo it, or use
+`observe.afterEcho` on normal echoed shells.
 Validate the exit status or expected output separately.
+
+On `input`, text observation supports two optional fields (included in the
+operation fingerprint for `OPERATION_CONFLICT` checks):
+
+- `afterEcho: true` (`input.afterEcho`): counts non-overlapping occurrences of
+  `observe.text` in the submitted command and anchors matching to the
+  submission position in the normal buffer so the echoed command line alone
+  cannot trigger `matched`, even across soft-wrapped rows or viewport scroll-off.
+  If the submitted command contains zero occurrences of `observe.text` (for
+  example, a `printf` split), matching behaves like standard text observation.
+  `afterEcho` is intended for **normal echoed shells only**; when local/remote
+  echo is disabled (such as `stty -echo` or password prompts), the expected echo
+  never appears and observation may wait until timeout—use `quietMs` instead.
+- `settleQuietMs` (`input.settleQuietMs`, integer 100–2000 ms): after the text
+  matches, resets a quiet timer on each subsequent screen revision until the
+  screen settles (for example, after the prompt finishes rendering) or the
+  overall `timeoutMs` expires, returning the latest snapshot with
+  `reason: "matched"` (an already-matched observation is never downgraded to
+  `"timeout"`).
 
 The session emits internal `decision` events at transitions and submissions
 with UTC time, action, principal, session, view, generation, operation ID,

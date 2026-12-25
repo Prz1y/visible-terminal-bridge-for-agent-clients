@@ -25,7 +25,8 @@ await isolated(async ({ cli, info, registration, peer, hello }) => {
   await c.denied('INVALID_PARAMS', 'hello', { ...hello, requireCapabilities: Array(65).fill('list') });
   await c.denied('AUTHENTICATION_FAILED', 'ping');
   const params = { ...hello, minProtocol: 1, maxProtocol: 3, requireCapabilities:
-    ['snapshot', 'list', 'list.details', 'logs.details', 'input.handoff', 'create.once', 'wait.fresh'] };
+    ['snapshot', 'list', 'list.details', 'logs.details', 'input.handoff', 'acquire.includeSnapshot',
+      'input.afterEcho', 'input.settleQuietMs', 'create.once', 'wait.fresh'] };
   const guard = { brokerInstanceId: registration.brokerInstanceId };
   await c.denied('STALE_INSTANCE', 'hello', params, { brokerInstanceId: randomUUID() });
   conforms('request.hello', { id: 8, method: 'hello', params, ...guard });
@@ -73,21 +74,45 @@ await isolated(async ({ cli, info, registration, peer, hello }) => {
   await c.denied('INVALID_PARAMS', 'list', { status: 'bad' });
   await c.denied('INVALID_PARAMS', 'snapshot', { session, history: '0' });
   await c.denied('INVALID_PARAMS', 'acquire', { session: name, agent: 'test' });
+  await c.denied('INVALID_PARAMS', 'acquire', { session, agent: 'test', history: 1 });
+  await c.denied('INVALID_PARAMS', 'acquire', { session, agent: 'test', includeSnapshot: false, history: 1 });
   await c.denied('INVALID_PARAMS', 'close', { session: name });
   await c.denied('INVALID_PARAMS', 'create', { program: 'bad', extra: true });
   await c.denied('INVALID_PARAMS', 'input', { session, lease: randomUUID(), line: '', text: '' });
+  await c.denied('INVALID_PARAMS', 'input', { session, lease: randomUUID(), line: 'x', observe: { text: 'x', settleQuietMs: 50 } });
+  await c.denied('INVALID_PARAMS', 'input', { session, lease: randomUUID(), line: 'x', observe: { text: 'x', settleQuietMs: 2500 } });
+  await c.denied('INVALID_PARAMS', 'input', { session, lease: randomUUID(), line: 'x', observe: { quietMs: 200, afterEcho: true } });
+  await c.denied('INVALID_PARAMS', 'input', { session, lease: randomUUID(), line: 'x', observe: { quietMs: 200, settleQuietMs: 200 } });
   await c.denied('INVALID_REQUEST', 'list', {}, { extra: true });
   await c.denied('STALE_INSTANCE', 'list', {}, { brokerInstanceId: randomUUID() });
   await c.denied('SESSION_NOT_FOUND', 'snapshot', { session: randomUUID() });
   await c.denied('UNKNOWN_METHOD', 'constructor');
   conforms('error', await c.request('unknown'));
   const agent = 'protocol';
-  const { lease } = await c.call('acquire', { session, agent });
+  const plainAcquire = await c.request('acquire', { session, agent });
+  conforms('success.acquire', plainAcquire);
+  assert.ok(!('snapshot' in plainAcquire.result));
+  const { lease } = plainAcquire.result;
   await c.denied('AGENT_CONTROL', 'acquire', { session, agent: 'other' });
   await c.denied('SCREEN_CHANGED', 'input', { session, lease, text: 'x', expectRevision: 999999 });
   await c.call('release', { session, lease });
   await c.denied('LEASE_REVOKED', 'release', { session, lease });
-  console.log('PASS real PTY, exact IDs, errors, name resolution and control conflicts');
+  const snapAcquireParams = { session, agent, includeSnapshot: true, history: 2 };
+  conforms('request.acquire', { id: 90, method: 'acquire', params: snapAcquireParams });
+  const snapAcquire = await c.request('acquire', snapAcquireParams);
+  conforms('success.acquire', snapAcquire);
+  assert.equal(snapAcquire.result.snapshot.pid, pid);
+  assert.ok(Array.isArray(snapAcquire.result.snapshot.history));
+  const obsInputParams = {
+    session, lease: snapAcquire.result.lease, expectRevision: snapAcquire.result.snapshot.revision,
+    keys: ['left'], observe: { text: 'BRIDGE_TUI_LEFT', afterEcho: true, settleQuietMs: 120, timeoutMs: 3000 },
+  };
+  conforms('request.input', { id: 91, method: 'input', params: obsInputParams });
+  const obsInput = await c.request('input', obsInputParams);
+  conforms('success.input', obsInput);
+  assert.equal(obsInput.result.reason, 'matched');
+  await c.call('release', { session, lease: snapAcquire.result.lease });
+  console.log('PASS real PTY, exact IDs, errors, name resolution, control conflicts, acquire.includeSnapshot and observe options');
 
   // Coalesced requests complete out of order. A multi-byte scalar straddles two writes.
   const wait = { id: 101, method: 'wait', params: { session, text: '测试', timeoutMs: 150 } };

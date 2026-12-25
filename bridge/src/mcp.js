@@ -29,7 +29,7 @@ export async function runMcp(args = []) {
   const role = values['allow-write'] ? 'agent' : 'observer';
   const server = new McpServer(implementation);
   const adjustable = new Set(['terminal_list', 'terminal_snapshot', 'terminal_wait', 'terminal_events',
-    'terminal_logs', 'terminal_replay', 'terminal_create', 'terminal_input', 'terminal_close']);
+    'terminal_logs', 'terminal_replay', 'terminal_create', 'terminal_acquire', 'terminal_input', 'terminal_close']);
   function register(name, config, handler) {
     if (values.compact) {
       const schema = { ...config.inputSchema };
@@ -124,7 +124,7 @@ export async function runMcp(args = []) {
       inputSchema: contract['close-view'].params.shape,
     }, params => call('close-view', params));
     register('terminal_acquire', {
-      description: 'Acquire once when available. Keep the lease and read before writing. Use one conversationId UUID per chat on reads, writes, status, renewal, release and close.',
+      description: 'Acquire once when available. Keep the lease and read before writing, or set includeSnapshot=true to capture an authorized screen atomically. Use one conversationId UUID per chat on reads, writes, status, renewal, release and close.',
       inputSchema: { session, ...contract.acquire.params.omit({ session: true, agent: true }).shape },
     }, params => call('acquire', { ...params, agent }));
     register('terminal_renew', {
@@ -132,7 +132,7 @@ export async function runMcp(args = []) {
       inputSchema: named('renew'),
     }, params => call('renew', params));
     register('terminal_input', {
-      description: 'Send one input under a current lease. Save an operationId UUID before submission and use terminal_operation_status on lost replies. Read a fresh screen after handoff. Observe output separately from command success.',
+      description: 'Send one input under a current lease. Save an operationId UUID before submission and use terminal_operation_status on lost replies. Read a fresh screen after handoff. Observe output separately from command success; text observation supports afterEcho and settleQuietMs.',
       inputSchema: { ...inputFields, session },
     }, (params, extra) => call('input', params, { signal: extra.signal,
       timeoutMs: params.observe ? (params.observe.timeoutMs ?? 10000) + 3000 : undefined }));

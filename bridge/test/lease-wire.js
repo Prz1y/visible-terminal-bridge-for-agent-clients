@@ -200,6 +200,74 @@ await isolated(async ({ peer, hello, info }) => {
   await reconnected.call('input', blind);
   await seen('COUNT_12_L');
   console.log('PASS an old wait cannot acknowledge a later acquisition by the same conversation');
+
+  // acquire({ includeSnapshot: true }) satisfies SCREEN_REQUIRED atomically
+  // after a previous holder, while omitting it still enforces SCREEN_REQUIRED.
+  await reconnected.call('release', { ...mine, lease: leaseAfterWait.lease });
+  const atomic = await reconnected.call('acquire', { ...owner, ...mine, includeSnapshot: true });
+  assert.equal(atomic.snapshot.pid, pid);
+  assert.equal(atomic.snapshot.control.generation, atomic.control.generation);
+  await reconnected.call('input', {
+    ...mine, lease: atomic.lease, expectRevision: atomic.snapshot.revision, text: 'M',
+  });
+  await seen('COUNT_13_M');
+  await reconnected.call('release', { ...mine, lease: atomic.lease });
+  console.log('PASS acquire.includeSnapshot satisfies SCREEN_REQUIRED atomically with returned revision');
+
+  // 10 consecutive short commands on an echoed interactive PTY with delayed
+  // prompt rendering: 0 SCREEN_CHANGED retries with afterEcho+settleQuietMs and quietMs.
+  const echoShell = `
+    process.stdin.setRawMode(true);
+    process.stdin.setEncoding('utf8');
+    let buf = '';
+    process.stdout.write('SHELL_READY\\r\\n$ ');
+    process.stdin.on('data', data => {
+      for (const ch of data) {
+        if (ch === '\\r' || ch === '\\n') {
+          const line = buf;
+          buf = '';
+          process.stdout.write('\\r\\n');
+          const out = line.startsWith('echo ') ? line.slice(5) : line;
+          setTimeout(() => process.stdout.write(out + '\\r\\n'), 15);
+          setTimeout(() => process.stdout.write('$ '), 45);
+        } else {
+          buf += ch;
+          process.stdout.write(ch);
+        }
+      }
+    });
+  `;
+  const { id: echoSession } = await fresh.call('create', { program: process.execPath, args: ['-e', echoShell], cwd });
+  assert.ok((await fresh.call('wait', { session: echoSession, text: 'SHELL_READY', timeoutMs: 5000 })).matched);
+  // Seed a previous holder so SCREEN_REQUIRED is active for the next acquisition.
+  const seed = await fresh.call('acquire', { session: echoSession, agent: 'seed' });
+  await fresh.call('release', { session: echoSession, lease: seed.lease });
+  const held = await fresh.call('acquire', { session: echoSession, agent: 'burst', includeSnapshot: true });
+  let rev = held.snapshot.revision;
+  for (let i = 1; i <= 10; i++) {
+    const mark = 'ECHO_MARK_' + i;
+    const res = await fresh.call('input', {
+      session: echoSession, lease: held.lease, expectRevision: rev,
+      line: 'echo ' + mark,
+      observe: { text: mark, afterEcho: true, settleQuietMs: 200, timeoutMs: 5000 },
+    });
+    assert.equal(res.reason, 'matched', 'command ' + i);
+    assert.ok(res.snapshot.lines.join('\n').includes(mark));
+    rev = res.snapshot.revision;
+  }
+  for (let i = 1; i <= 10; i++) {
+    const mark = 'QUIET_MARK_' + i;
+    const res = await fresh.call('input', {
+      session: echoSession, lease: held.lease, expectRevision: rev,
+      line: 'echo ' + mark,
+      observe: { quietMs: 250, timeoutMs: 5000 },
+    });
+    assert.equal(res.reason, 'quiet', 'quiet command ' + i);
+    assert.ok(res.snapshot.lines.join('\n').includes(mark));
+    rev = res.snapshot.revision;
+  }
+  await fresh.call('close', { session: echoSession, lease: held.lease, agent: 'burst', confirm: true });
+  console.log('PASS 10 consecutive short commands with afterEcho+settleQuietMs and 10 with quietMs, 0 SCREEN_CHANGED');
 });
 
 // A broker-wide opt-out protects even a manual client with no preference.

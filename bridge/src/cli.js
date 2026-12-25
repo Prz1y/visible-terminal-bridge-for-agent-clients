@@ -34,7 +34,7 @@ const HELP = `Visible Terminal Bridge
   events SESSION [--since REV] [--generation N] [--timeout MS]
   logs SESSION_ID [--after N] [--limit N] [--recording] [--jsonl]
   wait SESSION --text TEXT [--timeout MS] [--after REV]
-  acquire SESSION --agent NAME [--ttl-ms MS]
+  acquire SESSION --agent NAME [--ttl-ms MS] [--include-snapshot [--history N]]
   renew SESSION --lease-stdin --generation N [--ttl-ms MS]
   operation-status SESSION_ID --operation-id UUID
   line SESSION --lease LEASE --text COMMAND [--expect REV]
@@ -56,7 +56,7 @@ Use new --operation-id UUID to deduplicate creation. Reuse it only for the
 same request. --env-refs-stdin takes one JSON map of references.
 Read after each acquisition and check unfinished edits before writing.
 line, text and key optionally observe output after submission:
-  [--observe | --until TEXT | --quiet MS | --until-exit] [--timeout MS]
+  [--observe | --until TEXT [--after-echo] [--settle-quiet-ms MS] | --quiet MS | --until-exit] [--timeout MS]
 Observation is not proof of success. Never resend on timeout without checking.
 Use one-use references only for authorized launch, status or revocation.
 Keep credentials out of command arguments.
@@ -309,10 +309,15 @@ async function main() {
       return;
     }
     case 'acquire': {
-      const { values, positionals, conversationId } = conversationArgs(args, { agent: STRING, 'ttl-ms': STRING });
+      const { values, positionals, conversationId } = conversationArgs(args, {
+        agent: STRING, 'ttl-ms': STRING, 'include-snapshot': BOOLEAN, history: STRING,
+      });
       requireValue(values.agent, 'INVALID_ARGUMENTS', 'Specify an agent name.');
+      const history = integer(values.history, 'history');
+      requireValue(history === undefined || values['include-snapshot'],
+        'INVALID_ARGUMENTS', 'Use --include-snapshot with --history.');
       await call('acquire', { session: sessionArgument(positionals), conversationId, agent: values.agent,
-        ttlMs: integer(values['ttl-ms'], 'ttl-ms') });
+        ttlMs: integer(values['ttl-ms'], 'ttl-ms'), includeSnapshot: values['include-snapshot'], history });
       return;
     }
     case 'renew': {
@@ -335,6 +340,7 @@ async function main() {
         lease: STRING, text: STRING, stdin: BOOLEAN, expect: STRING,
         'lease-stdin': BOOLEAN, generation: STRING, 'operation-id': STRING,
         observe: BOOLEAN, until: STRING, quiet: STRING, 'until-exit': BOOLEAN, timeout: STRING,
+        'after-echo': BOOLEAN, 'settle-quiet-ms': STRING,
       });
       const session = command === 'key' ? positionals.shift() : sessionArgument(positionals);
       requireValue(session, 'INVALID_ARGUMENTS', 'Specify a session.');
@@ -348,10 +354,14 @@ async function main() {
           'INVALID_ARGUMENTS', 'Specify --text, or use --stdin with text input.');
         params[command] = values.stdin ? await stdinText() : values.text;
       }
+      const settleQuietMs = integer(values['settle-quiet-ms'], 'settle-quiet-ms');
+      requireValue((!values['after-echo'] && settleQuietMs === undefined) || values.until !== undefined,
+        'INVALID_ARGUMENTS', 'Use --after-echo and --settle-quiet-ms with --until TEXT.');
       const observing = values.observe || values['until-exit'] || values.until !== undefined || values.quiet !== undefined;
       requireValue(observing || values.timeout === undefined, 'INVALID_ARGUMENTS', 'Specify an observation mode with --timeout.');
       if (observing) {
         params.observe = { text: values.until, quietMs: integer(values.quiet, 'quiet'), exit: values['until-exit'],
+          afterEcho: values['after-echo'], settleQuietMs,
           timeoutMs: integer(values.timeout, 'timeout') ?? 10000 };
       }
       await call('input', params, { timeoutMs: observing ? params.observe.timeoutMs + 3000 : undefined });

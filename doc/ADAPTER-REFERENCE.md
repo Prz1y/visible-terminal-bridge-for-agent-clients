@@ -21,8 +21,8 @@ Use this when adding VTB to an agent framework, desktop app or tool runner. This
 | `focus` / `close-view` | `terminal_focus` / `terminal_close_view` | `focus` / `close-view` | Target a viewId. |
 | `read` / `wait` | `terminal_snapshot` / `terminal_wait` | `snapshot` / `wait` | Select full, structured, incremental or literal wait. |
 | `events` | `terminal_events` | `subscribe` / `unsubscribe` | Bounded adapter wait or a persistent protocol subscription. |
-| `acquire` / `renew` / `release` | `terminal_acquire` / `terminal_renew` / `terminal_release` | `acquire` / `renew` / `release` | A lease belongs to one principal. |
-| `line` / `text` / `key` | `terminal_input` | `input` | Send exactly one of line, text or keys. |
+| `acquire` / `renew` / `release` | `terminal_acquire` / `terminal_renew` / `terminal_release` | `acquire` / `renew` / `release` | A lease belongs to one principal. `acquire` accepts optional `includeSnapshot` (`--include-snapshot`) and `history` (`--history`). |
+| `line` / `text` / `key` | `terminal_input` | `input` | Send exactly one of line, text or keys. Text observation accepts optional `afterEcho` (`--after-echo`) and `settleQuietMs` (`--settle-quiet-ms`). |
 | `operation-status` | `terminal_operation_status` | `operation-status` | Query an input UUID as the submitting principal. |
 | `output` | `terminal_output` | `output` | Read captured bytes. Saving to a file is a CLI action. |
 | `secret-status` | `terminal_secret_status` | `secret-status` | Query reference status only. |
@@ -76,7 +76,7 @@ try {
 }
 ```
 
-The example prints the operation UUID before sending. Look for `reason: matched`, a marker ending in the original PID and `state: submitted`. The marker is assembled by the target shell so a simple echo of the command cannot satisfy the wait. For another program choose evidence appropriate to that program.
+The example prints the operation UUID before sending. Look for `reason: matched`, a marker ending in the original PID and `state: submitted`. The marker is assembled by the target shell so a simple echo of the command cannot satisfy the wait. When `acquire.includeSnapshot`, `input.afterEcho` and `input.settleQuietMs` are advertised, you can also pass `--include-snapshot` to `acquire` (requiring `read`) to satisfy `SCREEN_REQUIRED` atomically, and `--after-echo --settle-quiet-ms 200` on normal echoed shells (use `--quiet` when echo is disabled, such as `stty -echo`). For another program choose evidence appropriate to that program.
 
 For a host function, keep the high-level decision in the model and these checks in host code. Bind the target, authorized command and timeout there. Require any host approvals before calling VTB.
 

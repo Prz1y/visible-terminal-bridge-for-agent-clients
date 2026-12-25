@@ -33,7 +33,8 @@ await isolated(async ({ cli, info, env }) => {
       .every(name => names.includes('terminal_' + name)));
     const online = await tool('info');
     assert.equal(online.transport, 'local');
-    assert.ok(online.capabilities.features.includes('acquire.conversationId'));
+    assert.ok(['acquire.conversationId', 'acquire.includeSnapshot', 'input.afterEcho', 'input.settleQuietMs']
+      .every(feature => online.capabilities.features.includes(feature)));
     const [item] = await tool('list');
     assert.equal(item.captureOutput, false);
     assert.equal(item.recoveryMs, 0);
@@ -112,10 +113,27 @@ await isolated(async ({ cli, info, env }) => {
     const status = await tool('operation_status', { session, conversationId, operationId: actionId });
     assert.equal(status.state, 'submitted');
     await pipe(['release', session, '--lease-stdin', ...flag], bound.lease);
+    const atomicMcp = await tool('acquire', { session, conversationId, includeSnapshot: true });
+    assert.equal(atomicMcp.snapshot.pid, item.pid);
+    const mcpObs = await tool('input', {
+      session, conversationId, lease: atomicMcp.lease, expectRevision: atomicMcp.snapshot.revision,
+      keys: ['left'], observe: { text: 'BRIDGE_TUI_LEFT', afterEcho: true, settleQuietMs: 120, timeoutMs: 5000 },
+    });
+    assert.equal(mcpObs.reason, 'matched');
+    await pipe(['release', session, '--lease-stdin', ...flag], atomicMcp.lease);
+    const atomicCli = await cli('acquire', session, '--agent', 'cli-atomic', '--include-snapshot', '--history', '2', ...flag);
+    assert.equal(atomicCli.snapshot.pid, item.pid);
+    assert.ok(Array.isArray(atomicCli.snapshot.history));
+    const cliObs = await pipe([
+      'key', session, '--lease-stdin', '--expect', String(atomicCli.snapshot.revision),
+      '--until', 'BRIDGE_TUI_TAB', '--after-echo', '--settle-quiet-ms', '120', ...flag, 'tab',
+    ], atomicCli.lease);
+    assert.equal(cliObs.reason, 'matched');
+    await pipe(['release', session, '--lease-stdin', ...flag], atomicCli.lease);
     const log = await tool('logs', { session, limit: 100 });
     assert.ok(log.entries.some(e => e.operationId === actionId && e.conversationTag));
     assert.ok(!JSON.stringify(log).includes(conversationId));
-    console.log('PASS conversation-bound MCP and CLI reconnects, explicit flag precedence and scoped receipts');
+    console.log('PASS conversation-bound MCP and CLI reconnects, includeSnapshot, afterEcho/settleQuietMs, flag precedence and scoped receipts');
   } finally {
     await client.close();
   }

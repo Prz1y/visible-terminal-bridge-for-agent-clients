@@ -36,8 +36,8 @@
 | create | `create`。每个环境变量引用另需 `secret-use`，接收方、变量和绑定的创建 UUID 必须匹配。可选的 `captureOutput: true` 需要 `history`，与环境变量引用互斥。 |
 | secret, revoke-secret | 操作员 `secret`。通过可信输入通道登记，或使待用引用失效。 |
 | secret-status | `read`、`secret-use` 或 `secret`。只返回状态，限接收方和本地 control 角色。 |
-| acquire, renew, release | 会话的 `lease`。委派显示名来自授权。续租需要当前租约和代次。申请和续租均可指定 `ttlMs`。 |
-| input | `input` 和当前主体的有效租约。文本、单行命令或命名按键三选一。可指定代次、operationId、屏幕版本保护和一种观察模式。静默期必须短于超时。 |
+| acquire, renew, release | 会话的 `lease`。委派显示名来自授权。续租需要当前租约和代次。申请和续租均可指定 `ttlMs`。可选的 `acquire.includeSnapshot: true` 另需 `read`（`history > 0` 时另需 `history`），在取得租约后原子抓取最新快照；若前任写入不在途，同时满足 `SCREEN_REQUIRED`。 |
+| input | `input` 和当前主体的有效租约。文本、单行命令或命名按键三选一。可指定代次、operationId、屏幕版本保护和一种观察模式。静默期必须短于超时。文本观察支持可选的 `afterEcho` 和 `settleQuietMs`（100–2000 ms）。 |
 | operation-status | 会话的 `read`。按认证主体及对话查询一个输入 UUID 的回执。 |
 | open | `open` 允许启动本地操作员窗口或标签页。旁观传 `readOnly: true`，默认为交互。打开标签页还需能看到宿主视图和所属会话。每个视图描述都含 `readOnly` 标记。见[原生查看器](VIEWER.zh-CN.md)。 |
 | focus, close-view | 可见视图上的 `focus` 或 `close-view`。关闭其他主体的视图还要 `close-others`。即使视图由 Agent 打开，Agent 也不能分离持有人工控制权的视图。关闭视图保留 PTY。 |
@@ -69,6 +69,9 @@
 | `list.details` | `list({details:true})` 增加 `captureOutput` 和 `recoveryMs`。宽限期为零表示原所有者丢失时没有恢复保护。 |
 | `logs.details` | `logs({details:true})` 在有记录时包含会话范围的对话标签。 |
 | `acquire.conversationId`、`grant.managed` | 显式公布 0.3.0 已加入的对话绑定和托管授权。 |
+| `acquire.includeSnapshot` | `acquire({includeSnapshot:true, history?})` 原子返回最新 `snapshot`（需要 `read`，非零 `history` 另需 `history`），并在无前任在途写入时标记该租约已读屏。 |
+| `input.afterEcho` | `input` 的文本观察支持 `afterEcho: true`，在正常回显的 Shell 中跳过提交命令行回显产生的匹配。 |
+| `input.settleQuietMs` | `input` 的文本观察支持 `settleQuietMs`（100–2000 ms），匹配后继续等待短暂静默再返回最新快照，且保持 `reason: "matched"`。 |
 
 CLI 和 MCP 在协商支持后请求详情。适配器会拒绝不受支持的租约申请、输入、带保护的等待、带操作 ID 的创建及 Agent 关闭视图。不要用重发写入来探测其他版本。
 
