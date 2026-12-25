@@ -29,6 +29,8 @@
 | `logs` | `terminal_logs` | `logs` | 读取授权范围内的审计元数据。 |
 | `logs --recording` | `terminal_replay` | `logs` | 用 recording=true 读取屏幕录制。 |
 | `close` / `forget` | `terminal_close` / `terminal_forget` | `close` / `forget` | 结束会话、移除已结束的记录是两个动作。 |
+| — | `terminal_open` | `create` → `open` → `acquire` → `snapshot` | 写入模式下的 MCP 复合工具。动态适配 Broker 能力（`create.autoAttach`、`create.holdOnExit`、`list.context`、`acquire.includeSnapshot`）；附着或获取租约失败时绝不终止已创建的 PTY。 |
+| — | `terminal_run` | `acquire` → `snapshot` → `input` → `release` | 写入模式下的 MCP 复合工具。发送前拦截非运行会话、备用屏 TUI（`ALTERNATE_BUFFER`）和密码提示（`PASSWORD_PROMPT`）；Broker 不支持 `afterEcho`/`settleQuietMs` 时返回 `UNSUPPORTED_CAPABILITY`；遇 `STATE_UNKNOWN`、人工接管或超时保留租约且不重放；绝不关闭会话。 |
 
 **容易接错的一项**是 `terminal_attach`。它对应协议的 `open`。在当前终端里持续显示画面的原生前端才会在长连接上调用 `attach`，渲染初始画面，按需发送 `view-ready`，再处理 `frame`、`control`、`exit`、`lost` 和 `detach` 事件。`human-input`、`human-takeover`、`human-grant`、`human-private` 和 `resize` 属于人类视图操作，不能借这些接口替 Agent 输入。
 
@@ -159,7 +161,7 @@ node "--env-file=$envFile" .\bridge\examples\client.mjs screen $id
 | 现象 | 先查什么 |
 | --- | --- |
 | 没有工具或 JSON 解析失败 | 核对程序路径、参数分隔、stdio 传输和标准输出是否干净。`mcp` 与 `relay` 使用不同协议。 |
-| 只看到 10 个工具 | 当前为 MCP 只读模式。写入还需要宿主授权、Agent 凭据和 `--allow-write`。 |
+| 只看到 10 个工具 | 当前为 MCP 只读模式。写入还需要宿主授权、Agent 凭据和 `--allow-write`（共 22 个工具，含 `terminal_open` 和 `terminal_run`）。 |
 | 列表为空或 `FORBIDDEN` | 检查凭据路径、身份、会话范围和可见视图。 |
 | `AUTHENTICATION_FAILED` / `STALE_INSTANCE` | 停止输入，核实端点和实例，由操作者处理凭据。 |
 | `CONVERSATION_REQUIRED` | 传入本对话的 UUID，包括申请租约前的快照。 |

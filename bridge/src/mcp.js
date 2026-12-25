@@ -5,6 +5,7 @@ import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import * as z from 'zod/v4';
 import { implementation } from './ipc.js';
 import { invoke } from './adapter.js';
+import { terminalOpen, terminalOpenSchema, terminalRun, terminalRunSchema } from './composite.js';
 import { contract, inputFields, uuid } from './protocol.js';
 
 // Keep the UUID validator and JSON Schema format. Repeating its full regex
@@ -29,7 +30,8 @@ export async function runMcp(args = []) {
   const role = values['allow-write'] ? 'agent' : 'observer';
   const server = new McpServer(implementation);
   const adjustable = new Set(['terminal_list', 'terminal_snapshot', 'terminal_wait', 'terminal_events',
-    'terminal_logs', 'terminal_replay', 'terminal_create', 'terminal_input', 'terminal_close']);
+    'terminal_logs', 'terminal_replay', 'terminal_create', 'terminal_input', 'terminal_close',
+    'terminal_open', 'terminal_run']);
   function register(name, config, handler) {
     if (values.compact) {
       const schema = { ...config.inputSchema };
@@ -149,6 +151,36 @@ export async function runMcp(args = []) {
       description: 'Discard one exited or lost session and its last screen after preserving evidence. Active sessions are refused.',
       inputSchema: contract.forget.params.shape, annotations: { destructiveHint: true },
     }, params => call('forget', params));
+    register('terminal_open', {
+      description: 'Composite helper: create a PTY, optionally attach a visible view (default true), and optionally acquire a lease with snapshot in one turn. Partial failures never kill the created PTY.',
+      inputSchema: terminalOpenSchema,
+    }, async ({ compact = values.compact, ...params }, extra) => {
+      try {
+        const result = await terminalOpen(params, { role, agent, compact, signal: extra.signal });
+        return { content: [{ type: 'text', text: JSON.stringify(result) }] };
+      } catch (error) {
+        return { isError: true, content: [{ type: 'text', text: JSON.stringify({
+          code: error.code || 'BRIDGE_ERROR', message: error.name === 'BridgeError' ? error.message : 'Terminal request failed.',
+        }) }] };
+      }
+    });
+    register('terminal_run', {
+      description: 'Composite helper: optionally acquire and inspect a fresh snapshot, refuse alternate-buffer TUIs or password prompts without typing, send one line with bounded observation, and optionally release on clean completion. Never closes sessions.',
+      inputSchema: terminalRunSchema(session),
+    }, async ({ compact = values.compact, ...params }, extra) => {
+      try {
+        const result = await terminalRun(params, { role, agent, compact, signal: extra.signal });
+        return {
+          ...(result.ok === false ? { isError: true } : {}),
+          content: [{ type: 'text', text: JSON.stringify(result) }],
+        };
+      } catch (error) {
+        return { isError: true, content: [{ type: 'text', text: JSON.stringify({
+          code: error.code || 'BRIDGE_ERROR', message: error.name === 'BridgeError' ? error.message : 'Terminal request failed.',
+          ...(params.operationId ? { operationId: params.operationId } : {}),
+        }) }] };
+      }
+    });
   }
 
   await server.connect(new StdioServerTransport());

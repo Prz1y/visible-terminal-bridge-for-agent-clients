@@ -29,6 +29,8 @@ Use this when adding VTB to an agent framework, desktop app or tool runner. This
 | `logs` | `terminal_logs` | `logs` | Authorized audit metadata. |
 | `logs --recording` | `terminal_replay` | `logs` | Set recording to true for screen history. |
 | `close` / `forget` | `terminal_close` / `terminal_forget` | `close` / `forget` | Terminate versus discard an ended record. |
+| — | `terminal_open` | `create` → `open` → `acquire` → `snapshot` | Write-mode MCP composite helper. Adapts to broker capabilities (`create.autoAttach`, `create.holdOnExit`, `list.context`, `acquire.includeSnapshot`). Never kills the PTY if attach or acquire fails. |
+| — | `terminal_run` | `acquire` → `snapshot` → `input` → `release` | Write-mode MCP composite helper. Refuses non-running sessions, alternate-buffer TUIs (`ALTERNATE_BUFFER`) and password prompts (`PASSWORD_PROMPT`) before typing; rejects unsupported `afterEcho`/`settleQuietMs` with `UNSUPPORTED_CAPABILITY`; retains the lease without replay on `STATE_UNKNOWN`, takeover or timeout; never closes sessions. |
 
 **The naming trap.** MCP `terminal_attach` maps to `open`. A native foreground viewer calls `attach` on a persistent connection, renders the initial frame, acknowledges `view-ready` when required, then handles `frame`, `control`, `exit`, `lost` and `detach` events. Human-only operations are `human-input`, `human-takeover`, `human-grant`, `human-private` and `resize`. Never route agent input through them.
 
@@ -159,7 +161,7 @@ A screen revision is not an output byte offset. For opt-in capture, check `gap` 
 | Symptom | First useful check |
 | --- | --- |
 | No tools or invalid JSON | Verify executable, argument boundaries, stdio transport and clean stdout. `mcp` and `relay` speak different protocols. |
-| Only 10 tools | Read-only MCP mode. A writer also needs explicit host approval, an agent grant and `--allow-write`. |
+| Only 10 tools | Read-only MCP mode. A writer also needs explicit host approval, an agent grant and `--allow-write` (22 tools including `terminal_open` and `terminal_run`). |
 | Empty list / `FORBIDDEN` | Check the credential selector, principal, session scope and visible views. |
 | `AUTHENTICATION_FAILED` / `STALE_INSTANCE` | Stop writing. Verify the endpoint and pin. Reissue credentials only through the operator. |
 | `CONVERSATION_REQUIRED` | Supply the UUID owned by this chat, including on a pre-acquisition snapshot. |

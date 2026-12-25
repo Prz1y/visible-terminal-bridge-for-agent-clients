@@ -136,7 +136,7 @@ For writing, let the host own the lease, validate the current screen, apply appr
 | Check | Expected |
 | --- | --- |
 | `terminal_info` or `info` | `protocol=3`, `health.status=ready`, the operator's `runtimeId` and `brokerInstanceId`, and your assigned principal |
-| Tool discovery | 10 read tools or 20 total in write mode. The [broker grant](bridge/ACCESS.md) still determines access. |
+| Tool discovery | 10 read tools or 22 total in write mode (including `terminal_open` and `terminal_run` composite helpers). The [broker grant](bridge/ACCESS.md) still determines access. |
 | `terminal_list` with `status: active` | The demo UUID and PID match `$target`. Other sessions stay outside the grant. |
 | `terminal_snapshot` or `read` | The output visible in the demo window. A passive read leaves control unchanged. |
 | Write check with an agent grant | The marker contains the existing shell PID. A second writer is refused. |

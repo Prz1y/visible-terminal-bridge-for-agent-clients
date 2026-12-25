@@ -136,7 +136,7 @@ node @vtb read $id --conversation-id $chat
 | 检查方法 | 预期结果 |
 | --- | --- |
 | `terminal_info` 或 `info` | `protocol=3`，`health.status=ready`，运行目录和 Broker 实例 ID 与操作者一致，身份是刚才授权的客户端 |
-| 查询工具列表 | 默认 10 个只读工具，写入模式共 20 个。实际权限仍取决于 [Broker 授权](bridge/ACCESS.zh-CN.md)。 |
+| 查询工具列表 | 默认 10 个只读工具，写入模式共 22 个（含 `terminal_open` 和 `terminal_run` 复合工具）。实际权限仍取决于 [Broker 授权](bridge/ACCESS.zh-CN.md)。 |
 | `terminal_list` 设置 `status: active` | 演示会话的 UUID 和 PID 与 `$target` 相同，看不到未授权的其他会话。 |
 | `terminal_snapshot` 或 `read` | 与窗口内的输出对应。旁观不会改变控制权。 |
 | 使用写入身份验证 | 得到的标记包含原 Shell 的 PID。另一个写入者不能同时拿到租约。 |
