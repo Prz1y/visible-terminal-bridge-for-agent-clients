@@ -20,6 +20,8 @@ node src/cli.js focus $watch.viewId
 node src/cli.js close-view $watch.viewId
 ```
 
+要在一次调用内创建会话并打开可见视图（需 `create` 和 `open` 权限），可在 CLI `new` 使用 `--attach`（可选 `--tab-of`、`--read-only`、`--request-id`）、在 `terminal_create` 传入 `attach: true`，或在客户端启用 `mcp --auto-attach` / 环境变量 `VTB_AUTO_ATTACH=1`（显式 `attach: false` 或 `--no-attach` 优先覆盖默认策略）。若视图启动失败，已创建的 PTY 继续保持运行并返回 `attachError: { code, message }`，后续仍可通过 `open` / `terminal_attach` 手动打开。
+
 ## 身份与尺寸
 
 - 手动旁观时，在 `hello` 请求 `role: "observer"`，再用精确会话 ID 调用 `attach`。Broker 取凭据授权和 observer 权限的交集。查看器需要 `read` 和 `attach`，本地历史还需要 `history`。没有 `human-input` 的查看器不能成为主视图、调整尺寸、接管或交还控制权。
@@ -42,7 +44,7 @@ node src/cli.js close-view $watch.viewId
 
 默认人工输入优先。`VTB_AUTO_TAKEOVER=1` 或未设置时，在交互视图输入会立即从 Agent 手中接管。若设置 `VTB_AUTO_TAKEOVER=0`，Agent 持有租约期间必须按 **Ctrl+]** 再按 **t**。等显示 `YOU` 再输入。被阻止的按键、中断、粘贴或鼠标报告会丢弃，不会在稍后补发。进入私密模式前也受这一限制。租约过期或释放后，第一个普通按键立即生效。
 
-- 把设置放入用于 `open` 或手动 `attach` 的 CLI 环境或 Node 环境文件。stdio MCP 使用原有服务环境，例如 `"env": { "VTB_AUTO_TAKEOVER": "0" }`。编辑环境后只需重启对应的适配器。设置对新视图生效，旧视图不再需要时可分离。
+- 把设置放入用于 `open`、`new --attach` 或手动 `attach` 的 CLI 环境或 Node 环境文件。stdio MCP 使用原有服务环境，例如 `"env": { "VTB_AUTO_TAKEOVER": "0" }`。编辑环境后只需重启对应的适配器。设置对新视图生效，旧视图不再需要时可分离。
 - 若 Broker 启动时值为 `0`，所有新交互视图都需要快捷键接管，包括自动启动的 Broker。要按客户端选择偏好，先以默认值启动共享 Broker。取消设置或设为 `1` 可对新视图使用默认行为。
 - 只读访问、私密输入和人工明确交接规则保持不变。另一人工视图仍须显式接管。
 

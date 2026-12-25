@@ -90,7 +90,7 @@ session scope. A view grant never widens the session scope.
 | output | `history` on the exact session. Opt-in PTY output by UTF-8 byte cursor. See [capture and gaps](OUTPUT.md). |
 | subscribe, unsubscribe | `read` on the session. Return an initial structured snapshot, then ordered [screen and control events](SCREEN.md) until cancellation, disconnect or forget. |
 | logs | `read` and `audit` on the session, plus `history` and `recording` for a content timeline. [Journal status, pagination, gaps and offline export](AUDIT.md). |
-| create | `create`. Each env reference additionally requires `secret-use` and matching recipient, variable and any bound creation UUID. Optional `captureOutput: true` needs `history` and excludes env references. |
+| create | `create`. Each env reference additionally requires `secret-use` and matching recipient, variable and any bound creation UUID. Optional `captureOutput: true` needs `history` and excludes env references. Optional `attach: true` additionally requires `open` (and visibility of `attachOptions.tabOf`) before PTY creation; on attach failure the PTY remains running and `attachError` is returned instead of `view`. |
 | secret, revoke-secret | Operator `secret`. Register through a trusted input channel, or invalidate a pending reference. |
 | secret-status | `read`, `secret-use` or `secret`. Status only, restricted to the recipient and local control role. |
 | acquire, renew, release | `lease` on the session. Delegated labels come from the grant. Renew requires the current lease and generation. Optional `ttlMs` applies on acquisition or renewal. |
@@ -133,6 +133,7 @@ the capabilities of the connected broker as well as its own.
 | `wait.fresh` | [Fresh text matching](INPUT.md#waiting-for-text) on observed input and waits with a baseline. |
 | `create.once` | [Creation deduplication](INPUT.md#once-per-terminal-creation) for a supplied operation UUID. |
 | `create.conversationId` | `create` accepts a chat UUID and compares it when checking an operation retry. |
+| `create.autoAttach` | `create` accepts optional `attach` and `attachOptions` (`tabOf`, `readOnly`, `requestId`, `autoTakeover: false`) to open a visible view after PTY startup. Returns `view` on attachment or `attachError: {code, message}` while keeping the PTY running on attach failure. Retries with the same `operationId` reuse the cached attach outcome with deterministic `requestId` (`create:<operationId>`). |
 | `grant.requireConversation` | The operator may issue [shared agent grants](ACCESS.md#shared-agent-grants) with `requireConversation: true`. These grants carry this field in `access` and require matching clients. |
 | `list.details` | `list({details:true})` adds `captureOutput` and `recoveryMs`. A zero grace period means the PTY has no pending owner-loss protection. |
 | `logs.details` | `logs({details:true})` includes session-scoped conversation tags where available. |

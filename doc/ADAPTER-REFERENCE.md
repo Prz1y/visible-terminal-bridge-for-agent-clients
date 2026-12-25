@@ -16,7 +16,7 @@ Use this when adding VTB to an agent framework, desktop app or tool runner. This
 | CLI | MCP | Protocol 3 | Notes |
 | --- | --- | --- | --- |
 | `info` / `list` | `terminal_info` / `terminal_list` | `info` / `list` | Check the instance and granted scope. |
-| `new` | `terminal_create` | `create` | A new PTY. The creator gains access to that session. |
+| `new` | `terminal_create` | `create` | A new PTY. The creator gains access to that session. Optional `attach`/`attachOptions` (`create.autoAttach`) opens a visible view with partial-success fallback (`attachError`). |
 | `open` | `terminal_attach` | `open` | Open or reuse a desktop view. Inspect state. |
 | `focus` / `close-view` | `terminal_focus` / `terminal_close_view` | `focus` / `close-view` | Target a viewId. |
 | `read` / `wait` | `terminal_snapshot` / `terminal_wait` | `snapshot` / `wait` | Select full, structured, incremental or literal wait. |
@@ -43,7 +43,7 @@ Set a role and exact session scope first. `--allow` is repeatable. Once supplied
 | Observe one session | `read` under an observer grant plus `--session UUID` |
 | Send input to an existing shell | Agent role with `read`, `lease`, `input`. MCP also needs `--allow-write`. |
 | Read scrollback or captured output | `read` and `history`. Captured bytes exist only for sessions created with capture enabled. |
-| Create a shell | `create`. Add `history` for capture or `secret-use` for a delegated one-use environment reference. Keep these two launch modes separate. |
+| Create a shell | `create`. Add `history` for capture or `secret-use` for a delegated one-use environment reference. Keep these two launch modes separate. Add `open` (and visibility of `attachOptions.tabOf` when used) for `attach: true`. |
 | Manage desktop views | `read` and `open`, plus `focus` or `close-view` as needed. Closing someone else's view additionally needs `close-others`. |
 | Read audit and recordings | `read` and `audit`. Add `history` and `recording` for content. The selected stream must have been enabled. |
 | End a running session | `close`, exact UUID, current lease, explicit operator authorization and confirmation. For a delegated CLI, pipe the lease to `close UUID --confirm --stdin`. |
@@ -116,7 +116,7 @@ With matching VTB 0.5.0-dev.0 components, issue a [shared agent grant](bridge/AC
 
 For a lost **input** reply, query `operation-status` under the original instance, principal, conversation, session and operation UUID. `queued` and `sent` can still be in progress. `submitted` means the backend accepted bytes. `cancelled` and `rejected` mean they were not submitted. `unknown` requires independent evidence. Never automatically repeat a command. Up to 4,096 explicit operations per session are retained for five minutes after settlement.
 
-For **creation**, check [negotiated capabilities](bridge/PROTOCOL.md#protocol-3-feature-discovery). Save a fresh `operationId` before launching. With `create.once`, the same principal on the same broker can retrieve the same session using the identical request. Changed parameters, including a changed conversation ID, cause `OPERATION_CONFLICT`. For five minutes after removal or eviction, a repeat cannot launch another PTY. Check inventory and actual work after an instance change, record expiry or uncertain outcome. See [retention and limits](bridge/INPUT.md#once-per-terminal-creation).
+For **creation**, check [negotiated capabilities](bridge/PROTOCOL.md#protocol-3-feature-discovery). Save a fresh `operationId` before launching. With `create.once`, the same principal on the same broker can retrieve the same session using the identical request. Changed parameters, including a changed conversation ID or `attach`/`attachOptions`, cause `OPERATION_CONFLICT`. With `create.autoAttach`, retrying `attach: true` with the same `operationId` uses deterministic `create:<operationId>` and replays the cached attach outcome without opening a second window. For five minutes after removal or eviction, a repeat cannot launch another PTY. Check inventory and actual work after an instance change, record expiry or uncertain outcome. See [retention and limits](bridge/INPUT.md#once-per-terminal-creation).
 
 ## Protocol client example
 

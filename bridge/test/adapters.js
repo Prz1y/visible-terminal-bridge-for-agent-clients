@@ -1,8 +1,24 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
+import { autoAttachEnv, createAttachTimeoutMs } from '../src/adapter.js';
 import { cliPath, cwd, exec, isolated } from './wire.js';
+
+// Unit-test VTB_AUTO_ATTACH parsing semantics and centralized create+attach timeout.
+assert.equal(createAttachTimeoutMs, 30000);
+assert.equal(autoAttachEnv(undefined), false);
+assert.equal(autoAttachEnv(''), false);
+assert.equal(autoAttachEnv('0'), false);
+assert.equal(autoAttachEnv('false'), false);
+assert.equal(autoAttachEnv('FALSE'), false);
+assert.equal(autoAttachEnv('1'), true);
+assert.equal(autoAttachEnv('true'), true);
+assert.equal(autoAttachEnv('TRUE'), true);
 
 await isolated(async ({ cli, info, env }) => {
   const session = (await cli('new', '--name', 'adapter', '--program', process.execPath, '--', 'test/tui-fixture.js')).id;
@@ -120,3 +136,118 @@ await isolated(async ({ cli, info, env }) => {
     await client.close();
   }
 }, { VTB_AUDIT: '1', VTB_RECORDING: '1' });
+
+// Auto-attach precedence across MCP (--auto-attach, VTB_AUTO_ATTACH, explicit attach) and CLI (new --attach/--no-attach).
+const mockHost = pathToFileURL(path.join(cwd, 'test', 'mock-view-host.mjs')).href;
+const viewLog = path.join(os.tmpdir(), `vtb-adapter-views-${randomUUID()}.jsonl`);
+try {
+  await isolated(async ({ env }) => {
+    const runCli = async (args, extraEnv = {}) => {
+      const { stdout } = await exec(process.execPath, [cliPath, ...args], {
+        cwd, env: { ...env, ...extraEnv }, windowsHide: true, timeout: 20000,
+      });
+      return JSON.parse(stdout);
+    };
+    const withMcp = async (mcpArgs, extraEnv, fn) => {
+      const mcp = new Client({ name: 'auto-attach-test', version: '1' });
+      await mcp.connect(new StdioClientTransport({
+        command: process.execPath, args: [cliPath, 'mcp', '--allow-write', ...mcpArgs],
+        cwd, env: { ...env, ...extraEnv }, stderr: 'pipe',
+      }));
+      try {
+        const tools = (await mcp.listTools()).tools;
+        assert.equal(tools.length, 20);
+        const call = async (method, args = {}, expected) => {
+          const response = await mcp.callTool({ name: 'terminal_' + method, arguments: args });
+          const payload = JSON.parse(response.content[0].text);
+          assert.equal(Boolean(response.isError), Boolean(expected), method);
+          if (expected) assert.equal(payload.code, expected);
+          return payload;
+        };
+        return await fn(call, tools);
+      } finally {
+        await mcp.close();
+      }
+    };
+
+    const fixture = { program: process.execPath, args: ['test/tui-fixture.js'] };
+
+    // 1. Default omitted attach (no flag, no env) returns exact baseline keys and opens no view.
+    await withMcp([], {}, async call => {
+      const s = await call('create', { ...fixture, name: 'mcp-default' });
+      assert.ok(!Object.hasOwn(s, 'view') && !Object.hasOwn(s, 'attachError'));
+      await runCli(['close', s.id]);
+    });
+
+    // 2. --auto-attach defaults attach to true (even if VTB_AUTO_ATTACH=0); explicit attach: false overrides it.
+    await withMcp(['--auto-attach'], { VTB_AUTO_ATTACH: '0' }, async call => {
+      const s1 = await call('create', { ...fixture, name: 'mcp-flag-on' });
+      assert.equal(s1.view?.state, 'attached');
+      assert.equal(s1.view.kind, 'window');
+      assert.ok(!Object.hasOwn(s1, 'attachError'));
+      // attachOptions without explicit attach uses --auto-attach default (true) and opens a read-only tab.
+      const sTab = await call('create', { ...fixture, name: 'mcp-flag-tab',
+        attachOptions: { tabOf: s1.view.viewId, readOnly: true } });
+      assert.equal(sTab.view?.state, 'attached');
+      assert.equal(sTab.view.kind, 'tab');
+      assert.equal(sTab.view.readOnly, true);
+      assert.equal(sTab.view.windowId, s1.view.windowId);
+      // Explicit attach: false overrides --auto-attach and opens no view.
+      const sOff = await call('create', { ...fixture, name: 'mcp-flag-override', attach: false });
+      assert.ok(!Object.hasOwn(sOff, 'view') && !Object.hasOwn(sOff, 'attachError'));
+      for (const id of [sTab.id, sOff.id, s1.id]) await runCli(['close', id]);
+    });
+
+    // 3. VTB_AUTO_ATTACH=1 and 'true' default attach to true; explicit attach: false overrides; '0'/'false' ignored.
+    for (const truthy of ['1', 'true']) {
+      await withMcp([], { VTB_AUTO_ATTACH: truthy }, async call => {
+        const s = await call('create', { ...fixture, name: `mcp-env-${truthy}` });
+        assert.equal(s.view?.state, 'attached');
+        const off = await call('create', { ...fixture, name: `mcp-env-off-${truthy}`, attach: false });
+        assert.ok(!Object.hasOwn(off, 'view') && !Object.hasOwn(off, 'attachError'));
+        for (const id of [s.id, off.id]) await runCli(['close', id]);
+      });
+    }
+    for (const falsy of ['0', 'false']) {
+      await withMcp([], { VTB_AUTO_ATTACH: falsy }, async call => {
+        const s = await call('create', { ...fixture, name: `mcp-env-ignore-${falsy}` });
+        assert.ok(!Object.hasOwn(s, 'view') && !Object.hasOwn(s, 'attachError'));
+        await runCli(['close', s.id]);
+      });
+    }
+
+    // 4. VTB_AUTO_TAKEOVER=0 is respected on create with attach: true (matching open).
+    await withMcp([], { VTB_AUTO_TAKEOVER: '0' }, async call => {
+      const s = await call('create', { ...fixture, name: 'mcp-no-takeover', attach: true });
+      assert.equal(s.view?.state, 'attached');
+      assert.equal(s.view.autoTakeover, false);
+      await runCli(['close', s.id]);
+    });
+
+    // 5. CLI new --attach / --tab-of / --read-only / --no-attach / VTB_AUTO_ATTACH=1 / VTB_AUTO_TAKEOVER=0.
+    const cliWin = await runCli(['new', '--name', 'cli-attach', '--attach', '--program', process.execPath, '--', 'test/tui-fixture.js'],
+      { VTB_AUTO_TAKEOVER: '0' });
+    assert.equal(cliWin.view?.state, 'attached');
+    assert.equal(cliWin.view.autoTakeover, false);
+    const cliTab = await runCli(['new', '--name', 'cli-tab', '--attach', '--tab-of', cliWin.view.viewId, '--read-only',
+      '--program', process.execPath, '--', 'test/tui-fixture.js']);
+    assert.equal(cliTab.view?.state, 'attached');
+    assert.equal(cliTab.view.kind, 'tab');
+    assert.equal(cliTab.view.readOnly, true);
+    assert.equal(cliTab.view.windowId, cliWin.view.windowId);
+    const cliEnvOn = await runCli(['new', '--name', 'cli-env-on', '--program', process.execPath, '--', 'test/tui-fixture.js'],
+      { VTB_AUTO_ATTACH: '1' });
+    assert.equal(cliEnvOn.view?.state, 'attached');
+    const cliNoAttach = await runCli(['new', '--name', 'cli-no-attach', '--no-attach', '--program', process.execPath, '--', 'test/tui-fixture.js'],
+      { VTB_AUTO_ATTACH: '1' });
+    assert.ok(!Object.hasOwn(cliNoAttach, 'view') && !Object.hasOwn(cliNoAttach, 'attachError'));
+    await assert.rejects(
+      runCli(['new', '--read-only', '--program', process.execPath, '--', 'test/tui-fixture.js']),
+      error => JSON.parse(error.stderr).error.code === 'INVALID_ARGUMENTS',
+    );
+    for (const id of [cliTab.id, cliEnvOn.id, cliNoAttach.id, cliWin.id]) await runCli(['close', id]);
+    console.log('PASS MCP --auto-attach, VTB_AUTO_ATTACH, explicit attach: false override, CLI --attach/--tab-of/--read-only and VTB_AUTO_TAKEOVER=0');
+  }, { NODE_OPTIONS: '--import=' + mockHost, VTB_TEST_VIEW_MODE: 'attach', VTB_TEST_VIEW_LOG: viewLog });
+} finally {
+  await fs.rm(viewLog, { force: true });
+}

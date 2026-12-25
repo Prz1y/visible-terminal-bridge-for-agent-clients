@@ -78,6 +78,8 @@ $server = [ordered]@{ command = $info.nodePath; args = $launch; env = $vars }
 
 先备份已有配置，再把 `vtb` 条目合并到对应对象下，保留其他服务。重新加载适配器，查看工具列表，调用 `terminal_info`。**配置里填凭据文件路径。不要把文件内容粘贴到聊天或配置中。**
 
+如果 Agent 授权包含 `create` 和 `open`，可以在 `$launch` 中加入 `'--auto-attach'`（或在 `$vars` 中设置 `VTB_AUTO_ATTACH=1`），让 `terminal_create` 默认打开可见桌面窗口。优先级为显式 `attach`（`true`/`false`）> `--auto-attach` > `VTB_AUTO_ATTACH=1` > 默认 `false`。若开窗失败，已创建的 PTY 继续运行并返回 `attachError`。
+
 ### 不同软件的配置位置
 
 下表对应各宿主公开的启动格式，不代表每款应用都经过了 VTB 实机验收。请核对你用的版本、执行工具的主机和对应的官方文档。

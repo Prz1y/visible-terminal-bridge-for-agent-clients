@@ -10,7 +10,7 @@ import { attachTerminal } from '../src/attach.js';
 import { ScreenState } from '../src/screen.js';
 import { rolePermissions } from '../src/protocol.js';
 import { TerminalSession } from '../src/session.js';
-import { attachViewer, closeView, endViews, listViews, resizeViewer, viewerReady } from '../src/views.js';
+import { attachViewer, closeView, endViews, listViews, openView, resizeViewer, setViewHost, viewerReady } from '../src/views.js';
 
 // Cover the default independently of the developer's environment.
 delete process.env.VTB_AUTO_TAKEOVER;
@@ -641,3 +641,55 @@ try {
   fastExit.dispose();
 }
 console.log('PASS a session exit overtaking initial frame preparation is reflected in the attached frame');
+
+// Exercise openView with a headless injected view host: attached, resolved failed, thrown launch and invalid tab host.
+const openedSession = new TerminalSession({ program: 'open-view-fixture' });
+openedSession.pty = { async resize() {} };
+const opener = human('control');
+const openStates = [];
+openedSession.on('state', (transition, view) => openStates.push({ transition, viewId: view?.viewId, reason: view?.reason }));
+try {
+  let launchCount = 0;
+  setViewHost({
+    launch(view, fail) {
+      launchCount++;
+      if (view.requestId === 'fail-resolved') return setImmediate(() => fail('LAUNCH_FAILED'));
+      if (view.requestId === 'fail-throw') throw new Error('synthetic launch throw');
+      setImmediate(async () => {
+        const viewerCtx = human(view.readOnly ? 'observer' : 'human');
+        await attachViewer(viewerCtx, openedSession, { viewId: view.viewId, viewerPid: process.pid, cols: 80, rows: 24 });
+        await viewerReady(viewerCtx.viewer);
+      });
+    },
+    async windowOperation(view) {
+      return { hwnd: 4242, pid: process.pid, tabId: 'tab-' + view.viewId };
+    },
+  });
+  const ok = await openView(opener, openedSession, { requestId: 'req-ok' });
+  assert.equal(ok.state, 'attached');
+  assert.equal(ok.windowHandle, 4242);
+  // Same requestId coalesces without launching again.
+  const reused = await openView(opener, openedSession, { requestId: 'req-ok' });
+  assert.equal(reused.viewId, ok.viewId);
+  assert.equal(launchCount, 1);
+
+  const failedResolved = await openView(opener, openedSession, { requestId: 'fail-resolved' });
+  assert.equal(failedResolved.state, 'failed');
+  assert.equal(failedResolved.reason, 'LAUNCH_FAILED');
+
+  const failedThrown = await openView(opener, openedSession, { requestId: 'fail-throw' });
+  assert.equal(failedThrown.state, 'failed');
+  assert.equal(failedThrown.reason, 'LAUNCH_FAILED');
+
+  // Manual view (no windowId) cannot be a tabOf host -> openView throws INVALID_HOST.
+  const manualViewer = human('human');
+  const manual = await attachViewer(manualViewer, openedSession, { cols: 80, rows: 24 });
+  assert.throws(() => openView(opener, openedSession, { tabOf: manual.viewId, requestId: 'bad-host' }), { code: 'INVALID_HOST' });
+  assert.ok(openStates.some(s => s.transition === 'attached' && s.viewId === ok.viewId));
+  assert.ok(openStates.some(s => s.transition === 'view-failed' && s.viewId === failedResolved.viewId));
+  console.log('PASS openView headless host attached, coalescing, resolved failed, thrown launch and invalid tab host');
+} finally {
+  setViewHost();
+  endViews(openedSession, { forget: true });
+  openedSession.dispose();
+}

@@ -16,7 +16,7 @@
 | CLI | MCP | 协议 3 | 说明 |
 | --- | --- | --- | --- |
 | `info` / `list` | `terminal_info` / `terminal_list` | `info` / `list` | 检查实例与授权范围。 |
-| `new` | `terminal_create` | `create` | 新建 PTY，创建者获得该会话的访问权。 |
+| `new` | `terminal_create` | `create` | 新建 PTY，创建者获得该会话的访问权。可选的 `attach`/`attachOptions`（`create.autoAttach`）在创建后自动打开可见视图，失败时保留 PTY 并返回 `attachError`。 |
 | `open` | `terminal_attach` | `open` | 打开或复用桌面视图，检查状态。 |
 | `focus` / `close-view` | `terminal_focus` / `terminal_close_view` | `focus` / `close-view` | 操作目标是 viewId。 |
 | `read` / `wait` | `terminal_snapshot` / `terminal_wait` | `snapshot` / `wait` | 读取完整画面、结构化网格、增量或等待指定文字。 |
@@ -43,7 +43,7 @@
 | 旁观指定会话 | 观察者身份、`read` 和 `--session UUID` |
 | 向已有 Shell 输入 | Agent 身份加 `read`、`lease`、`input`。MCP 还要允许写入并带上 `--allow-write`。 |
 | 读屏幕历史或输出缓冲 | `read` 和 `history`。只有创建时开启了捕获的会话才有输出缓冲。 |
-| 创建 Shell | `create`。捕获输出另需 `history`，使用一次性环境引用另需 `secret-use`。两种启动方式互斥。 |
+| 创建 Shell | `create`。捕获输出另需 `history`，使用一次性环境引用另需 `secret-use`。两种启动方式互斥。使用 `attach: true` 另需 `open` 权限（指定 `attachOptions.tabOf` 时还需该视图可见）。 |
 | 管理桌面窗口 | `read`、`open`，按需加 `focus` 或 `close-view`。关闭其他身份的视图另需 `close-others`。 |
 | 读审计和录制 | `read` 和 `audit`。读取内容还需 `history` 和 `recording`。对应数据流须已开启。 |
 | 结束正在运行的会话 | `close`、准确的 UUID、当前租约、用户明确授权和确认参数。委派 CLI 通过管道把租约传给 `close UUID --confirm --stdin`。 |
@@ -116,7 +116,7 @@ try {
 
 **输入回执丢失时**，用提交时的身份、对话、实例、会话和操作 UUID 查询 `operation-status`。`queued` 和 `sent` 可能仍在处理中。`submitted` 表示后端已接收输入。`cancelled` 和 `rejected` 表示未提交。`unknown` 需要另查证据。不要自动重发。每个会话最多保留 4,096 条显式输入记录，操作结束后保留 5 分钟。
 
-**创建会话前**，检查[协议能力](bridge/PROTOCOL.zh-CN.md#协议-3-特性发现)，生成并保存新的 `operationId`。支持 `create.once` 时，同一身份在同一 Broker 实例上按原参数重试会返回原会话，修改参数（包括对话 ID）会收到 `OPERATION_CONFLICT`。会话被清除或淘汰后的 5 分钟内，同一操作也不会再次启动进程。实例改变、记录过期或结果不明时，先检查会话列表和实际任务。[创建去重的边界](bridge/INPUT.zh-CN.md#每次创建只启动一个终端)
+**创建会话前**，检查[协议能力](bridge/PROTOCOL.zh-CN.md#协议-3-特性发现)，生成并保存新的 `operationId`。支持 `create.once` 时，同一身份在同一 Broker 实例上按原参数重试会返回原会话，修改参数（包括对话 ID 或 `attach`/`attachOptions`）会收到 `OPERATION_CONFLICT`。支持 `create.autoAttach` 时，携带相同 `operationId` 重试 `attach: true` 会使用确定性 `create:<operationId>` 并复用缓存的附加结果，不会弹出重复窗口。会话被清除或淘汰后的 5 分钟内，同一操作也不会再次启动进程。实例改变、记录过期或结果不明时，先检查会话列表和实际任务。[创建去重的边界](bridge/INPUT.zh-CN.md#每次创建只启动一个终端)
 
 ## 从公开协议接入
 

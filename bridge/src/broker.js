@@ -1,6 +1,6 @@
 import net from 'node:net';
 import path from 'node:path';
-import { createHmac, randomBytes } from 'node:crypto';
+import { createHmac, randomBytes, randomUUID } from 'node:crypto';
 import { BridgeError, requireValue } from './errors.js';
 import { TerminalSession, validateSize } from './session.js';
 import { subscribe, unsubscribe } from './subscriptions.js';
@@ -85,25 +85,103 @@ function creationFingerprint(params) {
   return createHmac('sha256', creationKey).update(canonical).digest('hex');
 }
 
-function creationResult(context, id) {
+const attachFailureMessages = {
+  UNSUPPORTED_HOST: 'Automatic terminal windows are unsupported on this platform.',
+  UNSUPPORTED_PATH: 'The executable, CLI or runtime path cannot be launched by Windows Terminal.',
+  LAUNCH_FAILED: 'Could not launch the visible terminal viewer.',
+  ATTACH_TIMEOUT: 'The visible terminal viewer did not attach in time.',
+  TAB_HOST_CHANGED: 'The target Windows Terminal window changed during launch.',
+  VIEW_CLOSED: 'The terminal view was closed before attaching.',
+  SESSION_EXITED: 'The terminal session exited before the view attached.',
+  SESSION_LOST: 'The PTY owner was lost before the view attached.',
+  DISCONNECTED: 'The terminal viewer disconnected before attaching.',
+};
+
+function attachFailureMessage(code) {
+  return attachFailureMessages[code] || 'Could not attach a visible terminal view.';
+}
+
+async function attachCreatedSession(context, session, requestId, attachOptions) {
+  try {
+    session.requireDisclosure(context);
+    const view = await openView(context, session, { ...attachOptions, requestId });
+    if (view.state === 'attached') return { view };
+    const code = view.reason || 'ATTACH_FAILED';
+    return { attachError: { code, message: attachFailureMessage(code) } };
+  } catch (error) {
+    return {
+      attachError: {
+        code: error instanceof BridgeError ? error.code : 'ATTACH_FAILED',
+        message: error instanceof BridgeError ? error.message : 'Could not attach a visible terminal view.',
+      },
+    };
+  }
+}
+
+function canAttachNow(context, id) {
+  return currentGrant(context) && visibleSession(context, id) &&
+    !context.abort.signal.aborted && !context.peer.socket.destroyed;
+}
+
+function ensureAttachment(context, session, record, reqId, attachOptions) {
+  if (record?.attachPending) return record.attachPending;
+  if (record?.attachOutcome) return Promise.resolve(record.attachOutcome);
+  if (!canAttachNow(context, session.id)) return Promise.resolve(undefined);
+  const promise = attachCreatedSession(context, session, reqId, attachOptions);
+  if (!record) return promise;
+  const tracked = promise.then(outcome => {
+    record.attachOutcome = outcome;
+    delete record.attachPending;
+    return outcome;
+  });
+  record.attachPending = tracked;
+  return tracked;
+}
+
+async function finishCreation(context, id, attach, attachOptions, operationId, record) {
+  requireValue(currentGrant(context), 'FORBIDDEN', 'This credential is no longer authorized.');
+  const session = sessionFor(id);
+  requireValue(visibleSession(context, id), 'FORBIDDEN', 'This session is outside the grant.');
+  let attachment;
+  if (attach) {
+    const reqId = attachOptions.requestId ?? (operationId ? `create:${operationId}` : randomUUID());
+    attachment = await ensureAttachment(context, session, record, reqId, attachOptions);
+    requireValue(attachment, 'DISCONNECTED', 'The client disconnected before attaching a view.');
+  }
+  return creationResult(context, id, attachment);
+}
+
+function creationResult(context, id, attachment) {
   requireValue(currentGrant(context), 'FORBIDDEN', 'This credential is no longer authorized.');
   const session = sessionFor(id);
   requireValue(visibleSession(context, id), 'FORBIDDEN', 'This session is outside the grant.');
   audit.connected(context, session);
-  return session.info();
+  return attachment ? { ...session.info(), ...attachment } : session.info();
 }
 
 async function newSession(context, request) {
   requireValue(currentGrant(context), 'FORBIDDEN', 'This credential is no longer authorized.');
   requireValue(!survivor, 'RECOVERY_ONLY', 'Create new sessions in the original runtime.');
   const { principalId } = context.access;
+  const attach = Boolean(request.attach);
+  requireValue(attach || request.attachOptions === undefined,
+    'INVALID_PARAMS', 'Specify attach: true when providing attachOptions.');
+  const attachOptions = attach ? {
+    readOnly: false,
+    ...(request.attachOptions?.tabOf !== undefined && { tabOf: request.attachOptions.tabOf.toLowerCase() }),
+    ...(request.attachOptions?.readOnly !== undefined && { readOnly: request.attachOptions.readOnly }),
+    ...(request.attachOptions?.requestId !== undefined && { requestId: request.attachOptions.requestId }),
+    ...(request.attachOptions?.autoTakeover === false && { autoTakeover: false }),
+  } : undefined;
   // CLI, MCP and raw callers may spell defaults differently. Fingerprint
   // exactly the options that will reach the backend, before consuming refs.
   const params = {
     program: process.platform === 'win32' ? 'powershell.exe' : process.env.SHELL || '/bin/sh',
     args: [], cols: 100, rows: 30, envRefs: {}, wsl: false, captureOutput: false, ...request,
+    attach, ...(attachOptions ? { attachOptions } : {}),
     cwd: path.resolve(request.cwd || process.cwd()), operationId: request.operationId?.toLowerCase(),
   };
+  if (!attach) delete params.attachOptions;
   const key = params.operationId && principalId + '/' + params.operationId;
   let digest;
   if (key) {
@@ -113,7 +191,8 @@ async function newSession(context, request) {
     if (old && !(old.expires <= now)) {
       requireValue(old.digest === digest, 'OPERATION_CONFLICT', 'This create operation ID was already used with different parameters.');
       requireValue(!old.unknown, 'STATE_UNKNOWN', 'Terminal startup could not be confirmed. Inspect session inventory.');
-      return creationResult(context, old.pending ? await old.pending : old.sessionId);
+      const id = old.pending ? await old.pending : old.sessionId;
+      return finishCreation(context, id, attach, attachOptions, params.operationId, old);
     }
     if (old) creations.delete(key);
     if (creations.size >= creationCapacity) {
@@ -147,8 +226,9 @@ async function newSession(context, request) {
     record.pending = pending;
     creations.set(key, record);
   }
+  let id;
   try {
-    return creationResult(context, await pending);
+    id = await pending;
   } catch (error) {
     // Definite spawn failures leave no session. Secret references consumed
     // by the attempted start remain consumed. An uncertain start or one
@@ -163,6 +243,7 @@ async function newSession(context, request) {
   } finally {
     if (record) delete record.pending;
   }
+  return finishCreation(context, id, attach, attachOptions, params.operationId, record);
 }
 
 async function startSession(context, session, options, operationId, record) {

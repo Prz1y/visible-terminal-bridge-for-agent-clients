@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { cliPath, cwd, isolated } from './wire.js';
@@ -105,6 +107,45 @@ try {
   assert.ok(terminal.screen(first.revision).lines);
   console.log('PASS lossless styles, wide and joined glyphs, internal blanks, explicit spaces, wrapping and invalidated bases');
 } finally { terminal.dispose(); }
+
+// Unit-test compactResult('create', ...) for baseline, attached view, and attachError payloads.
+{
+  const baseCreate = {
+    id: randomUUID(), name: 'c1', pid: 1234, program: 'node', status: 'running',
+    createdAt: new Date().toISOString(), exitedAt: null, lostAt: null,
+    sshConnection: 'unknown', remoteTask: 'unknown', private: false, exit: null,
+    size: { cols: 100, rows: 30 },
+    control: { owner: 'available', agent: null, principalId: null, generation: 0,
+      expiresAt: null, viewId: null, disconnected: false, private: false },
+  };
+  const compactBase = compactResult('create', baseCreate);
+  assert.ok(!Object.hasOwn(compactBase, 'view') && !Object.hasOwn(compactBase, 'attachError'));
+
+  const attachedCreate = {
+    ...baseCreate,
+    view: {
+      viewId: randomUUID(), sessionId: baseCreate.id, ownerId: randomUUID(), kind: 'window',
+      state: 'attached', primary: true, readOnly: false, viewerPid: 5678,
+      windowId: 'vtb-test', windowHandle: 99, windowPid: 111, autoTakeover: false,
+    },
+  };
+  const compactAttached = compactResult('create', attachedCreate);
+  assert.equal(compactAttached.view.state, 'attached');
+  assert.equal(compactAttached.view.viewId, attachedCreate.view.viewId);
+  assert.equal(compactAttached.view.autoTakeover, false);
+  assert.equal(compactAttached.view.viewerPid, 5678);
+  assert.ok(!Object.hasOwn(compactAttached.view, 'sessionId'));
+  assert.ok(!Object.hasOwn(compactAttached.view, 'readOnly'));
+
+  const failedCreate = {
+    ...baseCreate,
+    attachError: { code: 'LAUNCH_FAILED', message: 'Could not launch the visible terminal viewer.' },
+  };
+  const compactFailed = compactResult('create', failedCreate);
+  assert.deepEqual(compactFailed.attachError, failedCreate.attachError);
+  assert.ok(!Object.hasOwn(compactFailed, 'view'));
+  console.log('PASS compact create preserves view.state and attachError cleanly');
+}
 
 // Only synthetic screens and public tool definitions go to the optional
 // tokenizer. Never send credentials, lease responses or tool arguments.
@@ -281,6 +322,41 @@ await isolated(async ({ cli, env, info, peer, hello }) => {
     for (const sdk of clients) await sdk.close();
   }
 }, { VTB_AUDIT: '1', VTB_RECORDING: '1' });
+
+// Verify compact MCP terminal_create with attach: true and compact: false override end-to-end.
+{
+  const mockHost = pathToFileURL(path.join(cwd, 'test', 'mock-view-host.mjs')).href;
+  await isolated(async ({ cli, env }) => {
+    const sdk = new Client({ name: 'compact-create-test', version: '1' });
+    await sdk.connect(new StdioClientTransport({
+      command: process.execPath, args: [cliPath, 'mcp', '--compact', '--allow-write'], cwd, env,
+    }));
+    try {
+      const tools = (await sdk.listTools()).tools;
+      const createTool = tools.find(t => t.name === 'terminal_create');
+      assert.equal(createTool.inputSchema.properties.attachOptions.properties.tabOf.format, 'uuid');
+      assert.equal(createTool.inputSchema.properties.attachOptions.properties.tabOf.pattern, undefined);
+      const compactRes = JSON.parse((await sdk.callTool({
+        name: 'terminal_create',
+        arguments: { name: 'compact-attach', program: process.execPath, args: ['test/tui-fixture.js'], attach: true },
+      })).content[0].text);
+      assert.equal(compactRes.view?.state, 'attached');
+      assert.ok(!Object.hasOwn(compactRes.view, 'sessionId'));
+      const fullRes = JSON.parse((await sdk.callTool({
+        name: 'terminal_create',
+        arguments: { name: 'full-attach', program: process.execPath, args: ['test/tui-fixture.js'], attach: true, compact: false },
+      })).content[0].text);
+      assert.equal(fullRes.view?.state, 'attached');
+      assert.equal(fullRes.view.sessionId, fullRes.id);
+      assert.equal(fullRes.exitedAt, null);
+      await cli('close', compactRes.id);
+      await cli('close', fullRes.id);
+      console.log('PASS compact MCP terminal_create with attach: true and compact: false override');
+    } finally {
+      await sdk.close();
+    }
+  }, { NODE_OPTIONS: '--import=' + mockHost, VTB_TEST_VIEW_MODE: 'attach' });
+}
 
 if (process.argv.includes('--measure')) {
   const code = [

@@ -78,6 +78,8 @@ $server = [ordered]@{ command = $info.nodePath; args = $launch; env = $vars }
 
 Back up the existing configuration. Merge the `vtb` entry into the appropriate object and preserve other servers. Reload the adapter, list tools, then call `terminal_info`. **Never paste the contents of a credential file into a chat or a JSON setting.**
 
+If the agent grant includes `create` and `open`, add `'--auto-attach'` to `$launch` (or set `VTB_AUTO_ATTACH=1` in `$vars`) so `terminal_create` opens a visible desktop view by default. Precedence is explicit `attach` (`true`/`false`) > `--auto-attach` > `VTB_AUTO_ATTACH=1` > default `false`. If view launch fails, the created PTY stays running and `terminal_create` returns `attachError`.
+
 ### Host configuration examples
 
 Host formats change. These examples describe launch settings, not product certification. Check the linked documentation for your installed version and the machine where the host runs.

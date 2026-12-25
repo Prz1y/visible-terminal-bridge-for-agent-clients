@@ -139,11 +139,24 @@ function page(value) {
   return { ...value, common, entries };
 }
 
+function viewSummary(value) {
+  const out = { ...value };
+  if (out.viewerPid === null) delete out.viewerPid;
+  if (!out.readOnly) delete out.readOnly;
+  if (out.sessionId) delete out.sessionId;
+  return out;
+}
+
 export function compactResult(method, result) {
   switch (method) {
     case 'info': return { ...result, compact: true };
     case 'list': return result.map(session);
-    case 'create':
+    case 'create': {
+      const out = session(result);
+      if (result.view) out.view = viewSummary(result.view);
+      if (result.attachError) out.attachError = { ...result.attachError };
+      return out;
+    }
     case 'close': return session(result);
     case 'snapshot': return screen(result);
     case 'events':

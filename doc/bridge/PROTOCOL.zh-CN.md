@@ -33,7 +33,7 @@
 | output | 精确会话的 `history`。按 UTF-8 字节游标读取已启用的 PTY 输出。参见[采集与缺口](OUTPUT.zh-CN.md)。 |
 | subscribe, unsubscribe | 会话的 `read`。先返回结构化快照，再按顺序发送[屏幕和控制事件](SCREEN.zh-CN.md)，直到取消、断开或忘记会话。 |
 | logs | 会话的 `read` 和 `audit`，查看内容时间线还需 `history` 和 `recording`。参见[日志状态、分页、缺口和离线导出](AUDIT.zh-CN.md)。 |
-| create | `create`。每个环境变量引用另需 `secret-use`，接收方、变量和绑定的创建 UUID 必须匹配。可选的 `captureOutput: true` 需要 `history`，与环境变量引用互斥。 |
+| create | `create`。每个环境变量引用另需 `secret-use`，接收方、变量和绑定的创建 UUID 必须匹配。可选的 `captureOutput: true` 需要 `history`，与环境变量引用互斥。可选的 `attach: true` 在创建 PTY 前另需 `open` 权限（若指定 `attachOptions.tabOf` 还需该视图可见）；若打开视图失败，保留运行中的 PTY 并返回 `attachError` 而非 `view`。 |
 | secret, revoke-secret | 操作员 `secret`。通过可信输入通道登记，或使待用引用失效。 |
 | secret-status | `read`、`secret-use` 或 `secret`。只返回状态，限接收方和本地 control 角色。 |
 | acquire, renew, release | 会话的 `lease`。委派显示名来自授权。续租需要当前租约和代次。申请和续租均可指定 `ttlMs`。 |
@@ -65,6 +65,7 @@
 | `wait.fresh` | 观察输入及带基线的等待使用[新文本匹配](INPUT.zh-CN.md#等待文本)。 |
 | `create.once` | 提供操作 UUID 时进行[创建去重](INPUT.zh-CN.md#每次创建只启动一个终端)。 |
 | `create.conversationId` | `create` 接收对话 UUID，检查操作重试时也比较该字段。 |
+| `create.autoAttach` | `create` 接收可选的 `attach` 与 `attachOptions`（`tabOf`、`readOnly`、`requestId`、`autoTakeover: false`），在 PTY 启动后自动打开可见视图。附加成功返回 `view`，失败时保留运行中的 PTY 并返回 `attachError: {code, message}`。携带相同 `operationId` 重试时使用确定性 `requestId`（`create:<operationId>`）并复用缓存结果，不会重复开窗。 |
 | `grant.requireConversation` | 操作员可为[共享 Agent 授权](ACCESS.zh-CN.md#多个对话共用一份授权)指定 `requireConversation: true`。此类授权在 `access` 中携带该字段，客户端也需支持。 |
 | `list.details` | `list({details:true})` 增加 `captureOutput` 和 `recoveryMs`。宽限期为零表示原所有者丢失时没有恢复保护。 |
 | `logs.details` | `logs({details:true})` 在有记录时包含会话范围的对话标签。 |

@@ -3,7 +3,14 @@ import { BridgeError, requireValue } from './errors.js';
 import { allowed, visibleView } from './access.js';
 import { validateSize } from './session.js';
 import { autoTakeover } from './viewer-input.js';
-import { launch, windowOperation } from './windows-terminal.js';
+import { launch as defaultLaunch, windowOperation as defaultWindowOperation } from './windows-terminal.js';
+
+const viewHost = { launch: defaultLaunch, windowOperation: defaultWindowOperation };
+
+export function setViewHost(overrides) {
+  viewHost.launch = overrides?.launch ?? defaultLaunch;
+  viewHost.windowOperation = overrides?.windowOperation ?? defaultWindowOperation;
+}
 
 // Records survive disconnect for inspection. Only connected peers participate
 // in primary-view election, in handshake order (independent of launch order).
@@ -95,7 +102,7 @@ export function openView(context, session, { tabOf, requestId = 'default', readO
     if (view.state === 'opening') disconnect(view, reason);
   };
   try {
-    launch(view, fail);
+    viewHost.launch(view, fail);
   } catch {
     fail('LAUNCH_FAILED');
   }
@@ -153,7 +160,7 @@ export async function focusView(viewId) {
   const view = findView(viewId);
   requireValue(view.state === 'attached', 'NOT_ATTACHED', 'This view is not attached.');
   if (!view.windowId) return { viewId, focused: false, reason: 'unsupported-host' };
-  const result = await windowOperation(view, true);
+  const result = await viewHost.windowOperation(view, true);
   if (view.state !== 'attached') return { viewId, focused: false, reason: 'disconnected' };
   return { viewId, ...result };
 }
@@ -215,7 +222,7 @@ export async function viewerReady(view) {
   requireValue(view.state === 'opening', 'ALREADY_ATTACHED', 'This view is already attached.');
   requireValue(view.awaitingReady, 'VIEW_NOT_READY', 'The initial frame is still being prepared.');
   if (view.windowId) {
-    const identity = await (view.identifying ??= windowOperation(view));
+    const identity = await (view.identifying ??= viewHost.windowOperation(view));
     if (view.state !== 'opening') return describe(view);
     if (identity.hwnd) view.identity = identity;
     if (identity.hwnd && view.expectedHandle && identity.hwnd !== view.expectedHandle) {

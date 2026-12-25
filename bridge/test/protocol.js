@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
+import { pathToFileURL } from 'node:url';
 import Ajv from 'ajv/dist/2020.js';
 import { cwd, exec, isolated } from './wire.js';
 
@@ -25,7 +28,7 @@ await isolated(async ({ cli, info, registration, peer, hello }) => {
   await c.denied('INVALID_PARAMS', 'hello', { ...hello, requireCapabilities: Array(65).fill('list') });
   await c.denied('AUTHENTICATION_FAILED', 'ping');
   const params = { ...hello, minProtocol: 1, maxProtocol: 3, requireCapabilities:
-    ['snapshot', 'list', 'list.details', 'logs.details', 'input.handoff', 'create.once', 'wait.fresh'] };
+    ['snapshot', 'list', 'list.details', 'logs.details', 'input.handoff', 'create.once', 'wait.fresh', 'create.autoAttach'] };
   const guard = { brokerInstanceId: registration.brokerInstanceId };
   await c.denied('STALE_INSTANCE', 'hello', params, { brokerInstanceId: randomUUID() });
   conforms('request.hello', { id: 8, method: 'hello', params, ...guard });
@@ -75,6 +78,9 @@ await isolated(async ({ cli, info, registration, peer, hello }) => {
   await c.denied('INVALID_PARAMS', 'acquire', { session: name, agent: 'test' });
   await c.denied('INVALID_PARAMS', 'close', { session: name });
   await c.denied('INVALID_PARAMS', 'create', { program: 'bad', extra: true });
+  await c.denied('INVALID_PARAMS', 'create', { program: process.execPath, attach: false, attachOptions: { readOnly: true } });
+  await c.denied('INVALID_PARAMS', 'create', { program: process.execPath, attachOptions: { readOnly: true } });
+  await c.denied('INVALID_PARAMS', 'create', { program: process.execPath, attach: true, attachOptions: { unknown: true } });
   await c.denied('INVALID_PARAMS', 'input', { session, lease: randomUUID(), line: '', text: '' });
   await c.denied('INVALID_REQUEST', 'list', {}, { extra: true });
   await c.denied('STALE_INSTANCE', 'list', {}, { brokerInstanceId: randomUUID() });
@@ -259,3 +265,108 @@ await isolated(async ({ peer, hello, file }) => {
   await admin.call('close', { session: revokedSession.id });
   console.log('PASS submitted create remains registered after credential revocation');
 }, { VTB_MAX_SESSIONS: '1', VTB_RETAIN_SESSIONS: '1' });
+
+const mockHost = pathToFileURL(path.join(cwd, 'test', 'mock-view-host.mjs')).href;
+const viewLog = path.join(os.tmpdir(), `vtb-proto-views-${randomUUID()}.jsonl`);
+try {
+  await isolated(async ({ peer, hello, file }) => {
+    const c = await peer();
+    await c.call('hello', { ...hello, role: 'control', requireCapabilities: ['create.autoAttach', 'create.once'] });
+    const fixture = { program: process.execPath, args: ['test/tui-fixture.js'] };
+    const readLaunches = async () => (await fs.readFile(viewLog, 'utf8').catch(e => e.code === 'ENOENT' ? '' : Promise.reject(e)))
+      .trim().split('\n').filter(Boolean).map(line => JSON.parse(line));
+    const findByName = async name => {
+      for (let i = 0; i < 200; ++i) {
+        const match = (await c.call('list')).find(s => s.name === name);
+        if (match) return match;
+        await delay(25);
+      }
+      assert.fail('Session not created: ' + name);
+    };
+    const sendInFlight = async (client, params) => {
+      client.socket.write(JSON.stringify({ id: 2001, method: 'create', params }) + '\n' +
+        JSON.stringify({ id: 2002, method: 'ping', params: {} }) + '\n');
+      const reply = await client.receive();
+      assert.equal(reply.id, 2002, 'Expected create to still be in-flight during startSession');
+      assert.ok(reply.result.running);
+    };
+
+    // Baseline omitted attach returns exact baseline shape without view/attachError.
+    const baseOp = randomUUID();
+    const baseReq = { ...fixture, name: 'proto-base', operationId: baseOp };
+    conforms('request.create', { id: 1, method: 'create', params: baseReq });
+    const baseReply = await c.request('create', baseReq);
+    conforms('success.create', baseReply);
+    assert.ok(!Object.hasOwn(baseReply.result, 'view') && !Object.hasOwn(baseReply.result, 'attachError'));
+    // Explicit attach: false shares fingerprint with omitted attach.
+    assert.equal((await c.call('create', { ...baseReq, attach: false })).id, baseReply.result.id);
+    await c.denied('OPERATION_CONFLICT', 'create', { ...baseReq, attach: true });
+    await c.call('close', { session: baseReply.result.id });
+
+    // Auto-attach with operationId deduplicates both PTY and view launch across concurrent & sequential retries.
+    const attachOp = randomUUID();
+    const attachReq = { ...fixture, name: 'proto-attach', operationId: attachOp, attach: true };
+    conforms('request.create', { id: 2, method: 'create', params: attachReq });
+    const [firstReply, secondReply] = await Promise.all([
+      c.request('create', attachReq),
+      c.request('create', { ...attachReq, attachOptions: { readOnly: false } }),
+    ]);
+    conforms('success.create', firstReply);
+    conforms('success.create', secondReply);
+    assert.equal(firstReply.result.id, secondReply.result.id);
+    assert.equal(firstReply.result.view.state, 'attached');
+    assert.equal(secondReply.result.view.viewId, firstReply.result.view.viewId);
+    assert.ok(!Object.hasOwn(firstReply.result, 'attachError'));
+    const thirdReply = await c.request('create', { ...attachReq, operationId: attachOp.toUpperCase() });
+    conforms('success.create', thirdReply);
+    assert.equal(thirdReply.result.id, firstReply.result.id);
+    assert.equal(thirdReply.result.view.viewId, firstReply.result.view.viewId);
+    await c.denied('OPERATION_CONFLICT', 'create', { ...attachReq, attach: false });
+    await c.denied('OPERATION_CONFLICT', 'create', { ...attachReq, attachOptions: { readOnly: true } });
+    const launches = await readLaunches();
+    assert.equal(launches.length, 1);
+    assert.equal(launches[0].requestId, `create:${attachOp.toLowerCase()}`);
+    await c.call('close', { session: firstReply.result.id });
+
+    // Disconnect during startSession must NOT launch a view or cache attachOutcome; a valid retry then attaches once.
+    const abortGrant = await c.call('grant', { displayName: 'abort-tester', role: 'agent',
+      permissions: ['create', 'read', 'open'], sessions: [], views: [] });
+    const abortCred = JSON.parse(await fs.readFile(file('client-' + abortGrant.principalId + '.json'), 'utf8'));
+    const abortPeer = await peer();
+    await abortPeer.call('hello', { ...hello, ...abortCred });
+    const abortReq = { ...fixture, name: 'proto-abort-attach', operationId: randomUUID(), attach: true };
+    await sendInFlight(abortPeer, abortReq);
+    abortPeer.socket.destroy();
+    const createdAborted = await findByName(abortReq.name);
+    await delay(100);
+    assert.equal((await readLaunches()).length, 1, 'Disconnected client must not spawn a desktop view');
+    const retryPeer = await peer();
+    await retryPeer.call('hello', { ...hello, ...abortCred });
+    const retried = await retryPeer.call('create', abortReq);
+    assert.equal(retried.id, createdAborted.id);
+    assert.equal(retried.view?.state, 'attached');
+    assert.equal((await readLaunches()).length, 2, 'Valid retry after abort attaches once');
+    const retriedAgain = await retryPeer.call('create', abortReq);
+    assert.equal(retriedAgain.view?.viewId, retried.view.viewId);
+    assert.equal((await readLaunches()).length, 2, 'Subsequent retry reuses cached outcome');
+    await c.call('close', { session: createdAborted.id });
+
+    // Grant revocation during startSession must NOT spawn a desktop view.
+    const revokeGrant = await c.call('grant', { displayName: 'revoke-tester', role: 'agent',
+      permissions: ['create', 'read', 'open'], sessions: [], views: [] });
+    const revokeCred = JSON.parse(await fs.readFile(file('client-' + revokeGrant.principalId + '.json'), 'utf8'));
+    const revokePeer = await peer();
+    await revokePeer.call('hello', { ...hello, ...revokeCred });
+    const revokeReq = { ...fixture, name: 'proto-revoke-attach', operationId: randomUUID(), attach: true };
+    await sendInFlight(revokePeer, revokeReq);
+    await c.call('revoke', { principalId: revokeGrant.principalId });
+    const createdRevoked = await findByName(revokeReq.name);
+    await delay(100);
+    assert.equal((await readLaunches()).length, 2, 'Revoked grant must not spawn a desktop view');
+    await c.call('close', { session: createdRevoked.id });
+
+    console.log('PASS create.autoAttach schema, baseline parity, deterministic requestId, deduplication, and disconnect/revoke guards');
+  }, { NODE_OPTIONS: '--import=' + mockHost, VTB_TEST_VIEW_MODE: 'attach', VTB_TEST_VIEW_LOG: viewLog });
+} finally {
+  await fs.rm(viewLog, { force: true });
+}

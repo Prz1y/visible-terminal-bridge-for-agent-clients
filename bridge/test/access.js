@@ -140,6 +140,14 @@ await isolated(async ({ file, env, cli, info, registration, peer, hello }) => {
   await scoped.denied('FORBIDDEN', 'focus', { viewId: watch.viewId });
   await scoped.denied('FORBIDDEN', 'open', { session, tabOf: watch.viewId });
   await scoped.denied('FORBIDDEN', 'close-view', { viewId });
+  // create({ attach: true }) enforces open permission and tabOf view visibility BEFORE creating any PTY.
+  const beforeCount = (await admin.call('list')).length;
+  await left.denied('FORBIDDEN', 'create', { ...fixture, name: 'no-open-perm', attach: true });
+  assert.equal((await admin.call('list')).length, beforeCount);
+  const scopedCreator = await login(await issue('agent', ['read', 'create', 'open'], [session], [viewId]));
+  await scopedCreator.denied('FORBIDDEN', 'create', { ...fixture, name: 'disallowed-tab', attach: true, attachOptions: { tabOf: watch.viewId } });
+  await scopedCreator.denied('VIEW_NOT_FOUND', 'create', { ...fixture, name: 'missing-tab', attach: true, attachOptions: { tabOf: randomUUID() } });
+  assert.equal((await admin.call('list')).length, beforeCount);
   const manager = await login(await issue('agent', ['close-view', 'close-others'], [session], [viewId]));
   assert.equal((await manager.call('close-view', { viewId })).state, 'disconnected');
   await monitor.call('ping');

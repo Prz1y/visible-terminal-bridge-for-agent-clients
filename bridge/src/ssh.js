@@ -142,7 +142,7 @@ export function serveRelay(input, output, connectLocal) {
       else {
         requireValue(client, 'AUTHENTICATION_FAILED', 'Complete SSH relay negotiation first.');
         const params = validateRequest(message, client.hello.brokerInstanceId);
-        const timeout = params.observe?.timeoutMs ?? params.timeoutMs ?? 15000;
+        const timeout = params.observe?.timeoutMs ?? params.timeoutMs ?? (method === 'create' && params.attach ? 30000 : 15000);
         result = await client.request(method, params, Math.min(300000, timeout) + 4000);
       }
       peer.send({ id, result });

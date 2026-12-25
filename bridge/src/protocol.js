@@ -84,6 +84,11 @@ const view = object({
   viewerPid: count.nullable(), windowId: label.optional(), windowHandle: count.optional(),
   windowPid: count.optional(), reason: label.optional(),
 });
+const openViewResult = view.extend({ autoTakeover });
+const attachOptions = object({
+  tabOf: uuid.optional(), readOnly: flag.optional(), requestId: label.max(128).optional(), autoTakeover,
+});
+const attachError = object({ code: label, message: label });
 const color = z.union([count.max(255), string.regex(/^#[0-9a-f]{6}$/)]);
 const row = object({
   wrapped: flag, runs: z.array(object({
@@ -203,8 +208,8 @@ export const contract = {
   create: method(object({
     name: label.optional(), program: label.optional(), args: strings.optional(), cwd: label.optional(),
     ...size.partial().shape, envRefs: z.record(string, uuid).optional(), wsl: flag.optional(), operationId: uuid.optional(),
-    captureOutput: flag.optional(), conversationId,
-  }), sessionInfo),
+    captureOutput: flag.optional(), conversationId, attach: flag.optional(), attachOptions: attachOptions.optional(),
+  }), sessionInfo.extend({ view: openViewResult.optional(), attachError: attachError.optional() })),
   output: method(target.extend({ after: count.optional(), limit: z.union([z.literal(0), count.min(4).max(262144)]).optional() }),
     target.extend({ capacityBytes: count, first: count, start: count, next: count, end: count,
       gap: flag, more: flag, text: string, status: sessionInfo.shape.status, exit: sessionInfo.shape.exit })),
@@ -226,7 +231,7 @@ export const contract = {
     reason: label.nullable(), revision: count.nullable(), generation: count.nullable(),
   })),
   open: method(target.extend({ tabOf: uuid.optional(), requestId: label.max(128).optional(), readOnly: flag.optional(),
-    autoTakeover }), view.extend({ autoTakeover })),
+    autoTakeover }), openViewResult),
   focus: method(viewTarget, object({ viewId: uuid, focused: flag, reason: label })),
   'close-view': method(viewTarget, view),
   attach: method(target.extend({ viewId: uuid.optional(), viewerPid: z.int().positive().optional(), autoTakeover, ...size.shape }),
@@ -247,7 +252,7 @@ export const methodNames = Object.keys(contract).filter(name => name !== 'hello'
 // Dotted names describe behavior or optional fields, never new RPC methods.
 export const capabilities = [...methodNames, 'list.details', 'logs.details', 'grant.managed',
   'acquire.conversationId', 'input.handoff', 'create.once', 'wait.fresh', 'close-view.human',
-  'grant.requireConversation', 'create.conversationId'];
+  'grant.requireConversation', 'create.conversationId', 'create.autoAttach'];
 
 export function validateRequest(message, brokerInstanceId) {
   requireValue(envelope.safeParse(message).success, 'INVALID_REQUEST', 'Invalid request envelope.');

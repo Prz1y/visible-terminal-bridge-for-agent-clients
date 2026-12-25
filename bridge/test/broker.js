@@ -13,7 +13,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { startPty } from '../src/pty.js';
 import { TerminalSession } from '../src/session.js';
-import { cliPath, connect, cwd, exec, isolatedEnvironment, removeEmptyRuntime, startupTimeout } from './wire.js';
+import { cliPath, connect, cwd, exec, isolated, isolatedEnvironment, removeEmptyRuntime, startupTimeout } from './wire.js';
 
 const windows = process.platform === 'win32';
 const runtime = await fs.mkdtemp(path.join(os.tmpdir(), 'vtb-lifecycle-'));
@@ -264,6 +264,72 @@ async function delayedClose() {
   console.log('PASS held close request, two pending replies, one native close, confirmed process exit', terminal.pid);
 }
 
+async function testCreateAutoAttachPartialSuccess() {
+  const mockHost = pathToFileURL(path.join(cwd, 'test', 'mock-view-host.mjs')).href;
+  const viewLog = path.join(os.tmpdir(), `vtb-broker-views-${randomUUID()}.jsonl`);
+  try {
+    await isolated(async ({ peer, hello }) => {
+      const admin = await peer();
+      await admin.call('hello', { ...hello, role: 'control', lifecycleEvents: true });
+      const opId = randomUUID();
+      const request = { name: 'partial-resolved', program: process.execPath, args: ['test/tui-fixture.js'],
+        operationId: opId, attach: true };
+
+      // 1. Resolved view.state === 'failed': keep PTY running, return attachError, audit created + view-failed,
+      //    replay returns cached attachError without spawning a second view, and subsequent manual open succeeds.
+      const created = await admin.call('create', request);
+      assert.equal(created.status, 'running');
+      assert.ok(!gone(created.pid));
+      assert.equal(created.view, undefined);
+      assert.equal(created.attachError?.code, 'LAUNCH_FAILED');
+      assert.ok(created.attachError.message.length > 0);
+      assert.ok((await admin.call('wait', { session: created.id, text: 'BRIDGE_TUI_READY' })).matched);
+
+      const replayed = await admin.call('create', request);
+      assert.equal(replayed.id, created.id);
+      assert.equal(replayed.attachError?.code, 'LAUNCH_FAILED');
+      assert.equal(replayed.view, undefined);
+
+      const launchesBeforeOpen = (await fs.readFile(viewLog, 'utf8')).trim().split('\n').length;
+      assert.equal(launchesBeforeOpen, 1);
+
+      const manualOpen = await admin.call('open', { session: created.id });
+      assert.equal(manualOpen.state, 'attached');
+      assert.equal(manualOpen.sessionId, created.id);
+
+      const auditPage = await admin.call('logs', { session: created.id, limit: 50 });
+      const transitions = auditPage.entries.filter(e => e.event === 'lifecycle').map(e => e.action);
+      assert.ok(transitions.includes('created'));
+      assert.ok(transitions.includes('view-failed'));
+      assert.ok(transitions.includes('attached'));
+
+      // 2. Thrown error during attach (tabOf pointing to manual view without windowId -> INVALID_HOST):
+      //    keep PTY running, return attachError, and subsequent manual open succeeds cleanly.
+      const manualViewer = await peer();
+      await manualViewer.call('hello', { ...hello, role: 'human' });
+      const { viewId: manualViewId } = await manualViewer.call('attach', { session: created.id, cols: 80, rows: 24 });
+      const second = await admin.call('create', {
+        name: 'partial-thrown', program: process.execPath, args: ['test/tui-fixture.js'],
+        attach: true, attachOptions: { tabOf: manualViewId },
+      });
+      assert.equal(second.status, 'running');
+      assert.ok(!gone(second.pid));
+      assert.equal(second.view, undefined);
+      assert.equal(second.attachError?.code, 'INVALID_HOST');
+      assert.ok(second.attachError.message.length > 0);
+      const secondOpen = await admin.call('open', { session: second.id });
+      assert.equal(secondOpen.state, 'attached');
+
+      await manualViewer.call('detach', { viewId: manualViewId });
+      await admin.call('close', { session: second.id });
+      await admin.call('close', { session: created.id });
+      console.log('PASS create.autoAttach partial-success (resolved failed & thrown), audit trail, idempotent replay and manual open recovery');
+    }, { NODE_OPTIONS: '--import=' + mockHost, VTB_TEST_VIEW_MODE: 'fail-once-then-attach', VTB_TEST_VIEW_LOG: viewLog, VTB_AUDIT: '1' });
+  } finally {
+    await fs.rm(viewLog, { force: true });
+  }
+}
+
 async function loseConpty(client, reg, session) {
   // Pin the helper's process handle, then verify both edges of the process
   // tree, the fixture, the executable and this checkout before fault injection.
@@ -465,6 +531,7 @@ try {
   assert.equal((await cli('info')).health.status, 'offline');
   console.log('PASS failed auto-start diagnosed without publishing a broker');
   await delayedClose();
+  await testCreateAutoAttachPartialSuccess();
 } finally {
   for (const socket of sockets) socket.destroy();
   await mcp?.close();

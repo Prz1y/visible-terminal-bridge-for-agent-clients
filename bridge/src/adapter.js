@@ -40,8 +40,19 @@ async function nextScreen(client, { session, since, preferDelta, generation, tim
   }
 }
 
+export const createAttachTimeoutMs = 30000;
+
+export function autoAttachEnv(value = process.env.VTB_AUTO_ATTACH) {
+  if (value === undefined) return false;
+  const normalized = String(value).trim().toLowerCase();
+  return normalized === '1' || normalized === 'true';
+}
+
 export async function invoke(method, params, options = {}) {
   if (method === 'open' && !params.readOnly && !autoTakeover()) params = { ...params, autoTakeover: false };
+  if (method === 'create' && params.attach && !params.attachOptions?.readOnly && !autoTakeover()) {
+    params = { ...params, attachOptions: { ...params.attachOptions, autoTakeover: false } };
+  }
   const result = await request(method, params, options);
   return options.compact ? compactResult(method, result) : result;
 }
@@ -109,6 +120,8 @@ async function request(method, params, { role, autoStart = false, exact = false,
     // Require deduplication before relying on a create operation ID.
     if (method === 'create' && params.operationId) need('create.once');
     if (method === 'create' && params.conversationId) need('create.conversationId');
+    if (method === 'create' && (params.attach !== undefined || params.attachOptions !== undefined)) need('create.autoAttach');
+    if (method === 'create' && params.attach && timeoutMs === undefined) timeoutMs = createAttachTimeoutMs;
     if (method === 'grant' && params.requireConversation) need('grant.requireConversation');
     if (method === 'close-view' && client.hello.access.role === 'agent') need('close-view.human');
     if (method === 'acquire' || method === 'input') need('input.handoff');

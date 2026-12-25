@@ -27,6 +27,14 @@ node src/cli.js focus $watch.viewId
 node src/cli.js close-view $watch.viewId
 ```
 
+To create a session and open its visible view in one call (requires `create` and
+`open`), pass `--attach` on CLI `new` (optionally `--tab-of`, `--read-only`,
+`--request-id`), `attach: true` on `terminal_create`, or enable `--auto-attach`
+on `mcp` / `VTB_AUTO_ATTACH=1` in the client environment (explicit `attach: false`
+or `--no-attach` overrides the default). If view launch fails, the created PTY
+stays running and the response includes `attachError: { code, message }` so a
+later `open` / `terminal_attach` can still attach cleanly.
+
 ## Identity and size
 
 - For a manual observer, request `role: "observer"` at `hello`, then
@@ -87,7 +95,7 @@ The guard also applies before entering private mode. When the lease expires
 or is released, the first ordinary key works immediately.
 
 - Put the setting in the existing CLI environment or Node env file used
-  for `open` or manual `attach`. For a stdio MCP client, use its existing
+  for `open`, `new --attach` or manual `attach`. For a stdio MCP client, use its existing
   server environment, for example `"env": { "VTB_AUTO_TAKEOVER": "0" }`.
   Restart only that adapter to reread an edited environment. New views use
   the setting. Detach an older view if it is no longer needed.
