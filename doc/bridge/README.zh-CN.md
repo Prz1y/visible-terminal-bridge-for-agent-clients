@@ -2,7 +2,9 @@
 
 [English](README.md) · **简体中文** · [项目首页](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/blob/dev/doc/README.zh-CN.md) · [Codex 接入](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/blob/dev/doc/codex/README.zh-CN.md) · [Antigravity 接入](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/blob/dev/doc/antigravity/README.zh-CN.md) · [接入其他 Agent](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/blob/dev/doc/AGENT-INTEGRATION.zh-CN.md) · [工作原理](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/blob/dev/doc/HOW-IT-WORKS.zh-CN.md)
 
-先分清三个概念。**会话**里跑着 Shell 或 SSH，**视图**是你看见的窗口，**租约**决定当前哪个 Agent 能输入。Broker 负责管理它们。运行命令用会话 ID，切换或关闭某个窗口用视图 ID。
+关掉 VTB 窗口后，SSH 客户端仍在原来的**会话**里运行。你可以稍后再接回去，也可以同时开几个窗口或标签页。每个窗口或标签页都是这个会话的一个**视图**。
+
+多个 Agent 可以同时查看同一个会话，只有持有**写租约**的 Agent 能输入。发命令用会话 ID，切换或关闭某个窗口用视图 ID。
 
 做服务器验证时，可以直接看 [SIT 现场的 SSH、串口和 BMC SOL 用法](SIT.zh-CN.md)。没有实物也可以用[软件回环](SIT.zh-CN.md#没有板卡也能试的回环练习)检查串口工具和日志导出。
 
