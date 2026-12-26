@@ -68,8 +68,9 @@ export function authorize(context, method, params, findView) {
   }
   if (method === 'create' && params.captureOutput && !allowed(context, 'history')) deny();
   if (method === 'create' && Object.keys(params.envRefs || {}).length && !allowed(context, 'secret-use')) deny();
+  if (method === 'create' && params.attach && !allowed(context, 'open')) deny();
   if (method === 'attach' && params.viewId && context.access.principalId !== operatorId) deny();
-  const id = params.viewId ?? params.tabOf;
+  const id = params.viewId ?? params.tabOf?.toLowerCase();
   if (id) {
     const view = findView(id);
     if (!visibleView(context, view)) deny();

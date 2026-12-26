@@ -29,6 +29,63 @@ node src/cli.js close-view $watch.viewId
 
 The Windows broker looks for an explicit absolute path to `wt.exe` in `VTB_WT_PATH`, then the WindowsApps alias, then absolute local directories on `PATH`. Set the override before starting the broker. The host can still deny foreground focus.
 
+## Create and open together
+
+```powershell
+$a = node src/cli.js new --name task --attach --hold-on-exit onError | ConvertFrom-Json
+$b = node src/cli.js new --name watch --attach --tab-of $a.view.viewId --read-only | ConvertFrom-Json
+```
+
+Set `VTB_AUTO_ATTACH=1` (or `true`) for a default on CLI `new` and
+MCP `terminal_create`. The CLI flags `--attach` and `--no-attach`
+override that default. A stdio MCP configured with `--auto-attach`
+enables it even when the environment is set to false. An explicit
+MCP `attach: true` or `attach: false` overrides the configured default.
+The disabled values are `0` and `false`. With attachment enabled the
+`attachOptions` object accepts `tabOf`, `readOnly` and `requestId`.
+
+A successful create always reports the PTY. If requested, `view`
+reports a completed attachment or `attachError` contains its diagnostic.
+An unsupported host or failed attachment can leave a live PTY. Inspect
+its exact session ID and use `open` to try again. Retrying the same
+creation `operationId` reuses the original creation and attachment
+receipt. Use `list` for the current view state. Creating and opening
+a view does not acquire input control.
+
+## Hold on exit
+
+Use the optional `create.holdOnExit` policy (CLI `--hold-on-exit`).
+
+| Value | Bridge-launched windows after natural termination |
+| --- | --- |
+| `never` (default) | Detach. |
+| `onError` | Keep the last screen for a nonzero or signaled exit or lost PTY. |
+| `always` | Keep the last screen for any natural exit or loss. |
+
+With the applicable policy, a fast-exiting process can finish before its
+window attaches. The viewer then opens on the final frame in read-only mode.
+Existing manual viewers keep their final screen on natural termination.
+Every retained view is read-only, and any explicit session close detaches
+its views. An active interactive privacy session detaches on exit, keeping
+its terminal content restricted. For private environment-reference sessions,
+the existing authorized local operator can view the final frame. Private
+scrollback and copy mode remain unavailable.
+
+The broker retains at most `VTB_RETAIN_VIEWS` (default 16) automatically
+held windows across all exited sessions. An oldest eligible held window
+detaches when the limit is reached. An attached tab host needed by an
+opening tab is protected. Every session retains its own independent
+`VTB_MAX_VIEWS` bound, and manual viewers are outside the automatic hold
+queue. Check `HELD_VIEW_LIMIT` in the detached view's reason. The separate
+session retention limit still applies to the final screen.
+
+In an exited view, the status row displays the exit code or PTY-loss state
+and its local time. Use the wheel or **PgUp/PgDn** to review authorized
+history and **Ctrl+] c** for copy mode. **Esc** returns to the final screen.
+Press **Enter**, **q**, or **Ctrl+] d** to dismiss the final view
+(Enter and q are ignored while browsing in copy mode). Other keys,
+mouse events and paste cannot send input or resize the PTY.
+
 ## Identity and size
 
 - For a manual observer, request `role: "observer"` at `hello`, then
@@ -36,9 +93,12 @@ The Windows broker looks for an explicit absolute path to `wt.exe` in `VTB_WT_PA
   grant with observer permissions. A viewer needs `read` and `attach`.
   Local history also requires `history`. A viewer without `human-input`
   cannot become primary, resize, take over or grant control.
-- For a desktop observer use `open({session, readOnly: true})`. The host
-  binds the resulting launch with an observer connection. A pending launch
-  rejects a mismatched mode. The default is interactive. Reuse keys include
+- For a desktop observer use `open({session, readOnly: true})`. A normal
+  read-only window uses an observer connection. An environment-reference
+  session can instead bind an authorized local operator to a read-only
+  launch. The broker enforces its interaction restriction independently of
+  the login role. A pending launch rejects a mismatched authentication mode.
+  The default on a running session is interactive. Reuse keys include
   mode, takeover policy, session, surface kind, target window and request ID.
 - Match the short session ID and full view ID in the title to `list`. The
   broker uses the unique launch title to bind a Windows Terminal handle,
@@ -114,9 +174,8 @@ the first upward turn freezes up to 1,000 lines of scrollback in this view.
 Each reported step moves three lines. Other viewers and the program keep
 running. The status bar shows `History` and the distance from the frozen
 screen. Scroll back to the bottom or press **Esc** to see the latest output.
-Typing while browsing stays local. If the PTY exits or is lost during
-review, a manual attachment leaves the frozen view and shows the last
-available screen. A lost PTY has no confirmed exit code.
+Typing while browsing stays local. If the PTY exits or is lost during review, a retained manual or automatic
+attachment leaves the frozen view and shows the last available screen. A lost PTY has no confirmed exit code.
 
 Press **Ctrl+]**, release it, then press **c** to switch to copy mode at
 the current position. This turns off mouse reporting so you can select text

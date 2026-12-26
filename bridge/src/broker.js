@@ -1,6 +1,6 @@
 import net from 'node:net';
 import path from 'node:path';
-import { createHmac, randomBytes } from 'node:crypto';
+import { createHmac, randomBytes, randomUUID } from 'node:crypto';
 import { BridgeError, requireValue } from './errors.js';
 import { TerminalSession, validateSize } from './session.js';
 import { subscribe, unsubscribe } from './subscriptions.js';
@@ -85,24 +85,88 @@ function creationFingerprint(params) {
   return createHmac('sha256', creationKey).update(canonical).digest('hex');
 }
 
-function creationResult(context, id) {
+const attachFailureMessages = {
+  UNSUPPORTED_HOST: 'Automatic terminal windows are unsupported on this platform.',
+  UNSUPPORTED_PATH: 'The executable, CLI or runtime path cannot be launched by Windows Terminal.',
+  LAUNCH_FAILED: 'Could not launch the visible terminal viewer.',
+  ATTACH_TIMEOUT: 'The visible terminal viewer did not attach in time.',
+  TAB_HOST_CHANGED: 'The target Windows Terminal window changed during launch.',
+  VIEW_CLOSED: 'The terminal view was closed before attaching.',
+  SESSION_EXITED: 'The terminal session exited before the view attached.',
+  SESSION_LOST: 'The PTY owner was lost before the view attached.',
+  DISCONNECTED: 'The terminal viewer disconnected before attaching.',
+  PRIVATE_SESSION: 'The viewer cannot disclose this private session.',
+  HELD_VIEW_LIMIT: 'Held view capacity reached. Close another retained window first.',
+};
+
+async function attachCreatedSession(context, session, options) {
+  try {
+    const view = await openView(context, session, options);
+    if (view.state === 'attached') return { view };
+    const code = view.reason || 'ATTACH_FAILED';
+    return { attachError: { code, message: attachFailureMessages[code] || 'Could not attach a visible terminal view.' } };
+  } catch (error) {
+    return { attachError: error instanceof BridgeError
+      ? { code: error.code, message: error.message }
+      : { code: 'ATTACH_FAILED', message: 'Could not attach a visible terminal view.' } };
+  }
+}
+
+function ensureAttachment(context, session, record, options) {
+  if (record?.attachPending) return record.attachPending;
+  if (record?.attachOutcome) return record.attachOutcome;
+  // A submitted create can survive loss of its requesting peer. Starting a
+  // new window is a separate side effect and needs a live authorized peer.
+  requireValue(currentGrant(context), 'FORBIDDEN', 'This credential is no longer authorized.');
+  requireValue(!context.abort.signal.aborted && !context.peer.socket.destroyed,
+    'DISCONNECTED', 'The client disconnected before launching a view.');
+  const pending = attachCreatedSession(context, session, { ...options, requestId: options.requestId ?? randomUUID() });
+  if (!record) return pending;
+  record.attachPending = pending.then(outcome => {
+    record.attachOutcome = outcome;
+    delete record.attachPending;
+    return outcome;
+  });
+  return record.attachPending;
+}
+
+function creationSession(context, id) {
   requireValue(currentGrant(context), 'FORBIDDEN', 'This credential is no longer authorized.');
   const session = sessionFor(id);
   requireValue(visibleSession(context, id), 'FORBIDDEN', 'This session is outside the grant.');
+  return session;
+}
+
+async function finishCreation(context, id, options, record) {
+  const session = creationSession(context, id);
+  const attachment = options && await ensureAttachment(context, session, record, options);
+  creationSession(context, id);
   audit.connected(context, session);
-  return session.info();
+  const info = session.info();
+  if (attachment?.view && ['exited', 'lost'].includes(info.status)) {
+    return { ...info, view: { ...attachment.view, readOnly: true, primary: false } };
+  }
+  return { ...info, ...attachment };
 }
 
 async function newSession(context, request) {
   requireValue(currentGrant(context), 'FORBIDDEN', 'This credential is no longer authorized.');
   requireValue(!survivor, 'RECOVERY_ONLY', 'Create new sessions in the original runtime.');
   const { principalId } = context.access;
+  const operationId = request.operationId?.toLowerCase();
+  const attach = request.attach === true;
+  const attachOptions = attach ? {
+    readOnly: request.attachOptions?.readOnly ?? false,
+    tabOf: request.attachOptions?.tabOf?.toLowerCase(),
+    requestId: request.attachOptions?.requestId ?? (operationId && `create:${operationId}`),
+    autoTakeover: request.attachOptions?.autoTakeover,
+  } : undefined;
   // CLI, MCP and raw callers may spell defaults differently. Fingerprint
   // exactly the options that will reach the backend, before consuming refs.
   const params = {
     program: process.platform === 'win32' ? 'powershell.exe' : process.env.SHELL || '/bin/sh',
-    args: [], cols: 100, rows: 30, envRefs: {}, wsl: false, captureOutput: false, ...request,
-    cwd: path.resolve(request.cwd || process.cwd()), operationId: request.operationId?.toLowerCase(),
+    args: [], cols: 100, rows: 30, envRefs: {}, wsl: false, captureOutput: false, holdOnExit: 'never', ...request,
+    cwd: path.resolve(request.cwd || process.cwd()), operationId, attach, attachOptions,
   };
   const key = params.operationId && principalId + '/' + params.operationId;
   let digest;
@@ -113,7 +177,7 @@ async function newSession(context, request) {
     if (old && !(old.expires <= now)) {
       requireValue(old.digest === digest, 'OPERATION_CONFLICT', 'This create operation ID was already used with different parameters.');
       requireValue(!old.unknown, 'STATE_UNKNOWN', 'Terminal startup could not be confirmed. Inspect session inventory.');
-      return creationResult(context, old.pending ? await old.pending : old.sessionId);
+      return finishCreation(context, old.pending ? await old.pending : old.sessionId, attachOptions, old);
     }
     if (old) creations.delete(key);
     if (creations.size >= creationCapacity) {
@@ -121,9 +185,12 @@ async function newSession(context, request) {
       requireValue(creations.size < creationCapacity, 'OPERATION_LIMIT', 'Create operation capacity reached. Wait for older records to expire.');
     }
   }
+  // Check the requested host and open permission before consuming any
+  // secret references or creating a PTY. A replay uses its original receipt.
+  if (attach) authorize(context, 'open', { tabOf: attachOptions.tabOf }, findView);
   requireValue(starting.size + sessions.size - retained.size < health.limits.activeSessions,
     'SESSION_LIMIT', 'Active session capacity reached. Inspect active sessions.');
-  const { name, args, cols, rows, captureOutput, program, cwd } = params;
+  const { name, args, cols, rows, captureOutput, holdOnExit, program, cwd } = params;
   requireValue(typeof program === 'string' && program.length > 0 && Array.isArray(args) &&
     args.every(argument => typeof argument === 'string'), 'INVALID_PROGRAM', 'Specify a program and string arguments.');
   requireValue(name === undefined || typeof name === 'string' && name.trim().length > 0 &&
@@ -136,7 +203,7 @@ async function newSession(context, request) {
   requireValue(!captureOutput || !envRecipient,
     'PRIVATE_SESSION', 'Output capture cannot be combined with private environment references.');
   const env = childEnvironment(params, principalId);
-  const session = new TerminalSession({ name, program, cols, rows, envRecipient, captureOutput });
+  const session = new TerminalSession({ name, program, cols, rows, envRecipient, captureOutput, holdOnExit });
   // Capture the authenticated creator once, independently of subsequent leases.
   const { displayName, role } = context.access;
   session.createdBy = { principalId, displayName, role };
@@ -147,8 +214,9 @@ async function newSession(context, request) {
     record.pending = pending;
     creations.set(key, record);
   }
+  let id;
   try {
-    return creationResult(context, await pending);
+    id = await pending;
   } catch (error) {
     // Definite spawn failures leave no session. Secret references consumed
     // by the attempted start remain consumed. An uncertain start or one
@@ -163,6 +231,7 @@ async function newSession(context, request) {
   } finally {
     if (record) delete record.pending;
   }
+  return finishCreation(context, id, attachOptions, record);
 }
 
 async function startSession(context, session, options, operationId, record) {
@@ -200,7 +269,7 @@ function registerSession(session, principalId) {
   lifecycle(session, 'created', null, principalId);
   const retain = () => {
     lifecycle(session, session.status);
-    endViews(session, { keepManual: !session.closeRequested });
+    endViews(session, { keepManual: !session.closeRequested, keepAll: session.shouldHoldOnExit() });
     retained.add(session);
     if (retained.size > health.limits.retainedSessions) forget(retained.values().next().value);
   };
@@ -259,10 +328,19 @@ function attachedViewer(context, viewId) {
   return view;
 }
 
+// A launch can bind a control login to a read-only view. The display
+// restriction is enforced on the broker as well as the renderer.
+function interactiveViewer(context, viewId) {
+  const view = attachedViewer(context, viewId);
+  view.session.ensureRunning();
+  requireValue(!view.readOnly, 'FORBIDDEN', 'A read-only view cannot submit human input or change control.');
+  return view;
+}
+
 // Check live ownership at the broker even if the viewer has a stale frame.
 // The explicit human-takeover action remains available under either policy.
 function implicitWriter(context, viewId) {
-  const view = attachedViewer(context, viewId);
+  const view = interactiveViewer(context, viewId);
   view.session.expire();
   requireValue(view.autoTakeover || view.session.control.owner !== 'agent',
     'TAKEOVER_REQUIRED', 'Press Ctrl+] then t before typing. No input was sent.');
@@ -372,7 +450,6 @@ async function dispatch(context, method, params, brokerInstanceId) {
         unknownOperation(params.session, params.operationId);
     case 'open': {
       const session = sessionFor(params.session);
-      session.requireDisclosure(context);
       return openView(context, session, params);
     }
     case 'focus':
@@ -394,9 +471,9 @@ async function dispatch(context, method, params, brokerInstanceId) {
       return session.privacy(context, params.viewId, params.active, () => revalidate(session));
     }
     case 'human-takeover':
-      return attachedViewer(context, params.viewId).session.takeover(principalId, params.viewId);
+      return interactiveViewer(context, params.viewId).session.takeover(principalId, params.viewId);
     case 'human-grant': {
-      const { session } = attachedViewer(context, params.viewId);
+      const { session } = interactiveViewer(context, params.viewId);
       return session.grant(principalId, params.viewId, () => revalidate(session));
     }
     case 'resize': {

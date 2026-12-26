@@ -60,7 +60,7 @@ export function launch(view, fail) {
   const launcher = spawn(wt, [
     '-w', view.windowId, 'new-tab', '--title', title, '--suppressApplicationTitle',
     process.execPath, cliPath, 'attach', view.session.id, '--view-id', view.viewId, '--runtime-dir', runtimeDirectory,
-    '--broker-instance', identity.brokerInstanceId, ...(view.readOnly ? ['--read-only'] : []),
+    '--broker-instance', identity.brokerInstanceId, ...(view.observer ? ['--read-only'] : []),
   ], { stdio: 'ignore' });
   launcher.once('error', () => fail('LAUNCH_FAILED'));
   launcher.once('exit', code => { if (code !== 0) fail('LAUNCH_FAILED'); });

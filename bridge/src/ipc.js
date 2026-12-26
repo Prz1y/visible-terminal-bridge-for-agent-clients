@@ -11,7 +11,7 @@ import { promisify } from 'node:util';
 import { isBindingFile, validateBinding } from './bindings.js';
 import { BridgeError, requireValue } from './errors.js';
 import { ptyBackend } from './pty.js';
-import { protocol, methodNames, maxFrameBytes, uuid, contract, event, failure, requestId } from './protocol.js';
+import { protocol, methodNames, maxFrameBytes, uuid, contract, event, failure, requestId, viewRequestTimeoutMs } from './protocol.js';
 
 const windows = process.platform === 'win32';
 
@@ -339,7 +339,8 @@ export class BridgeClient extends EventEmitter {
     });
   }
 
-  request(method, params = {}, timeoutMs = 15000) {
+  request(method, params = {}, timeoutMs) {
+    timeoutMs ??= viewRequestTimeoutMs(method, params, Boolean(this.sshHost)) ?? 15000;
     return new Promise((resolve, reject) => {
       const id = this.nextId++;
       const timer = setTimeout(() => {

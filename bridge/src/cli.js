@@ -11,7 +11,9 @@ const HELP = `Visible Terminal Bridge
   start [--foreground]                   Start the local broker
   recover [OLD_SESSION_UUID]             List surviving Windows PTYs or attach as operator
   relay                                  Serve an authorized SSH stdio connection
-  new [--name NAME] [--cwd DIR] [--program FILE] [--capture-output | --env-ref NAME=REF ...] [--wsl] [-- ARG ...]
+  new [--name NAME] [--cwd DIR] [--program FILE] [--capture-output | --env-ref NAME=REF ...] [--wsl]
+      [--attach [--tab-of VIEW_ID] [--read-only] [--request-id ID] | --no-attach]
+      [--hold-on-exit never|onError|always] [-- ARG ...]
   grant --name NAME --role ROLE [--managed] [--require-conversation] [--allow PERMISSION]... [--session ID | --all-sessions] [--view ID | --all-views]
                                          --require-conversation enforces per-chat UUIDs on shared agent grants.
                                          --managed requires --allow and renews the grant on broker startup.
@@ -45,7 +47,7 @@ const HELP = `Visible Terminal Bridge
   close SESSION_ID --confirm --stdin     Delegated agent close with piped lease
   forget SESSION_ID                      Discard one exited or lost session and screen
   stop                                   Stop the broker after sessions exit
-  mcp [--compact] [--allow-write] [--agent NAME] [--default-cwd DIR]
+  mcp [--compact] [--allow-write] [--auto-attach] [--agent NAME] [--default-cwd DIR]
                                          Start the stdio MCP adapter
 
 Use --lease-stdin instead of --lease for piped leases. Input accepts
@@ -65,6 +67,7 @@ Keep credentials out of command arguments.
 Use --read-only to watch without input or shared resize permission.
 Set VTB_RECOVERY_MS=300000 before starting the Windows broker to allow
 five minutes for an operator to reclaim a surviving non-secret terminal.
+VTB_AUTO_ATTACH=1 enables visible window attachment on new and mcp.
 VTB_AUTO_TAKEOVER=0 requires Ctrl+] t during an agent lease only.
 The default (1) lets ordinary human input take over immediately.
 Ctrl+] g hands off the current input context, t takes control, d detaches.
@@ -216,8 +219,19 @@ async function main() {
       const { values, positionals, conversationId } = conversationArgs(args, {
         name: STRING, cwd: STRING, program: STRING, cols: STRING, rows: STRING,
         'env-ref': { ...STRING, multiple: true }, wsl: BOOLEAN, 'env-refs-stdin': BOOLEAN, 'operation-id': STRING,
-        'capture-output': BOOLEAN,
+        'capture-output': BOOLEAN, attach: BOOLEAN, 'no-attach': BOOLEAN,
+        'tab-of': STRING, 'read-only': BOOLEAN, 'request-id': STRING, 'hold-on-exit': STRING,
       });
+      requireValue(!(values.attach && values['no-attach']), 'INVALID_ARGUMENTS', 'Do not combine --attach and --no-attach.');
+      requireValue(values['hold-on-exit'] === undefined || ['never', 'onError', 'always'].includes(values['hold-on-exit']),
+        'INVALID_ARGUMENTS', 'Use --hold-on-exit never, onError, or always.');
+      const { autoAttachEnv } = await import('./adapter.js');
+      const attach = values.attach ? true : values['no-attach'] ? false : autoAttachEnv();
+      const attachOptions = {
+        tabOf: values['tab-of'], readOnly: values['read-only'], requestId: values['request-id'],
+      };
+      const hasOptions = Object.values(attachOptions).some(value => value !== undefined);
+      requireValue(attach || !hasOptions, 'INVALID_ARGUMENTS', 'Use --tab-of, --read-only and --request-id with attachment enabled.');
       const envRefs = Object.create(null);
       if (values['env-refs-stdin']) {
         requireValue(!values['env-ref'], 'INVALID_ARGUMENTS', 'Choose one reference source.');
@@ -234,7 +248,8 @@ async function main() {
       await call('create', { name: values.name, conversationId, cwd: values.cwd || (process.env.VTB_SSH_HOST ? undefined : process.cwd()),
         envRefs: Object.keys(envRefs).length ? envRefs : undefined, wsl: values.wsl,
         operationId: values['operation-id'], program: values.program, args: positionals, captureOutput: values['capture-output'],
-        cols: integer(values.cols, 'cols'), rows: integer(values.rows, 'rows') },
+        holdOnExit: values['hold-on-exit'], cols: integer(values.cols, 'cols'), rows: integer(values.rows, 'rows'),
+        ...(attach && { attach: true }), ...(hasOptions && { attachOptions }) },
       { autoStart: true });
       return;
     }
@@ -246,8 +261,7 @@ async function main() {
     case 'open': {
       const { values, positionals } = argumentsFor(args, { 'tab-of': STRING, 'request-id': STRING, 'read-only': BOOLEAN });
       await call('open', { session: sessionArgument(positionals), tabOf: values['tab-of'], requestId: values['request-id'],
-        readOnly: values['read-only'] },
-        { timeoutMs: 16000 });
+        readOnly: values['read-only'] });
       return;
     }
     case 'focus':

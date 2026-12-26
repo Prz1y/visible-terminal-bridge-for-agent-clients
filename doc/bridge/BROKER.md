@@ -118,7 +118,7 @@ Effective values appear in `health.limits`.
 | `VTB_MAX_SESSIONS` | 32 | Starting, running and closing PTYs per broker |
 | `VTB_RETAIN_SESSIONS` | 32 | Exited and lost records, oldest completion removed first |
 | `VTB_MAX_VIEWS` | 16 | Opening and attached views per session |
-| `VTB_RETAIN_VIEWS` | 16 | Failed and disconnected views per session, oldest removed first |
+| `VTB_RETAIN_VIEWS` | 16 | Failed and disconnected views per session, and the global cap for automatically held exited windows. Oldest eligible views are removed first |
 
 An active limit rejects new work. Retention never terminates a live PTY.
 Forgetting or evicting an ended session discards its screen and views.

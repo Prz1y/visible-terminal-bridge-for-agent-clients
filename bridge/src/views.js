@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { BridgeError, requireValue } from './errors.js';
-import { allowed, visibleView } from './access.js';
+import { allowed, currentGrant, visibleSession, visibleView } from './access.js';
+import { viewAttachTimeoutMs } from './protocol.js';
 import { validateSize } from './session.js';
 import { autoTakeover } from './viewer-input.js';
 import { launch, windowOperation } from './windows-terminal.js';
@@ -9,15 +10,22 @@ import { launch, windowOperation } from './windows-terminal.js';
 // in primary-view election, in handshake order (independent of launch order).
 const records = new Map();
 const connected = new Set();
+// Only bridge-launched windows retained by the opt-in exit policy enter
+// this FIFO. A manual viewer and a live session keep their existing limit.
+const heldViews = new Set();
+const ended = session => session.status === 'exited' || session.status === 'lost';
+const active = view => view.state === 'opening' || view.state === 'attached';
+const readOnly = view => view.readOnly || ended(view.session);
 
 function primary(session) {
+  if (session.status !== 'running') return;
   return [...connected].find(view => view.session === session && !view.readOnly && allowed(view.context, 'resize'));
 }
 
 function describe(view) {
   return {
     viewId: view.viewId, sessionId: view.session.id, ownerId: view.ownerId, kind: view.kind, state: view.state,
-    primary: primary(view.session) === view, readOnly: view.readOnly, viewerPid: view.viewerPid ?? null,
+    primary: primary(view.session) === view, readOnly: readOnly(view), viewerPid: view.viewerPid ?? null,
     windowId: view.windowId, windowHandle: view.identity?.hwnd, windowPid: view.identity?.pid,
     reason: view.reason,
   };
@@ -28,16 +36,29 @@ export function listViews(context, session) {
   return { viewerCount: views.filter(view => view.state === 'attached').length, views };
 }
 
-function record(context, session, kind, readOnly, automatic) {
-  const active = [...records.values()].filter(view => view.session === session &&
-    (view.state === 'opening' || view.state === 'attached'));
-  requireValue(active.length < context.limits.activeViews, 'VIEW_LIMIT', 'Active view capacity reached for this session.');
+function makeHeldRoom(limit, host) {
+  while (heldViews.size >= limit) {
+    const oldest = [...heldViews].find(view => view !== host &&
+      ![...records.values()].some(opening => opening.state === 'opening' && opening.host === view));
+    if (!oldest) return false;
+    disconnect(oldest, 'HELD_VIEW_LIMIT');
+  }
+  return true;
+}
+
+function record(context, session, kind, readOnly, automatic, host, timeoutMs = viewAttachTimeoutMs) {
+  const count = [...records.values()].filter(view => view.session === session && active(view)).length;
+  requireValue(count < context.limits.activeViews, 'VIEW_LIMIT', 'Active view capacity reached for this session.');
+  const hold = ended(session) && kind !== 'manual';
+  requireValue(!hold || makeHeldRoom(context.limits.retainedViews, host),
+    'HELD_VIEW_LIMIT', 'Held view capacity reached. Close another retained window first.');
   const view = { viewId: randomUUID(), ownerId: context.access.principalId, session, kind, readOnly, autoTakeover: automatic, state: 'opening',
     retention: context.limits.retainedViews };
   records.set(view.viewId, view);
+  if (hold) heldViews.add(view);
   view.timer = setTimeout(() => {
     if (view.state === 'opening') disconnect(view, 'ATTACH_TIMEOUT');
-  }, 12000);
+  }, timeoutMs);
   return view;
 }
 
@@ -58,6 +79,7 @@ function settle(view) {
   clearTimeout(view.timer);
   delete view.awaitingReady;
   delete view.identifying;
+  delete view.host;
   view.resolve?.(openResult(view));
   delete view.resolve;
   delete view.opening;
@@ -69,35 +91,82 @@ function attached(view) {
   view.session.emit('state', 'attached', view);
 }
 
-export function openView(context, session, { tabOf, requestId = 'default', readOnly = false, autoTakeover: requested }) {
-  session.ensureRunning();
+function requireOpenAccess(context, session) {
+  requireValue(!context.abort.signal.aborted && !context.peer.socket.destroyed,
+    'DISCONNECTED', 'The client disconnected before launching a view.');
+  requireValue(currentGrant(context) && allowed(context, 'open'), 'FORBIDDEN', 'This credential is no longer authorized to open a view.');
+  requireValue(!session.disposed, 'SESSION_NOT_FOUND', 'No such terminal session.');
+  requireValue(visibleSession(context, session.id), 'FORBIDDEN', 'This session is outside the grant.');
+  session.requireDisclosure(context);
+}
+
+function waitForEnd(session, signal, timeoutMs) {
+  return new Promise((resolve, reject) => {
+    const finish = error => {
+      clearTimeout(timer);
+      session.off('end', complete);
+      session.off('dispose', complete);
+      signal.removeEventListener('abort', cancel);
+      if (error) reject(error);
+      else resolve();
+    };
+    const complete = () => finish();
+    const cancel = () => finish(new BridgeError('DISCONNECTED', 'The client disconnected before launching a view.'));
+    const timer = setTimeout(() => finish(new BridgeError('ATTACH_TIMEOUT', 'The final screen did not settle in time.')), timeoutMs);
+    session.once('end', complete);
+    session.once('dispose', complete);
+    signal.addEventListener('abort', cancel, { once: true });
+    if (signal.aborted) cancel();
+    else if (session.status !== 'closing' || session.disposed) complete();
+  });
+}
+
+export async function openView(context, session, { tabOf, requestId = 'default', readOnly: requestedReadOnly = false, autoTakeover: requested }) {
+  const deadline = performance.now() + viewAttachTimeoutMs;
+  requireOpenAccess(context, session);
+  if (session.status === 'closing' && session.ended && !session.closeRequested && session.holdOnExit !== 'never') {
+    await waitForEnd(session, context.abort.signal, viewAttachTimeoutMs);
+    requireOpenAccess(context, session);
+  }
+  const holding = ended(session) && session.shouldHoldOnExit();
+  if (!holding) session.ensureRunning();
   requireValue(typeof requestId === 'string' && requestId.length > 0 && requestId.length <= 128,
     'INVALID_REQUEST_ID', 'Use a nonempty request ID of at most 128 characters.');
-  const host = tabOf === undefined ? null : findView(tabOf);
-  requireValue(!host || host.state === 'attached' && host.windowId,
+  const host = tabOf === undefined ? null : findView(tabOf.toLowerCase());
+  requireValue(!host || visibleView(context, host), 'FORBIDDEN', 'This view is outside the grant.');
+  requireValue(!host || host.state === 'attached' && !!host.windowId,
     'INVALID_HOST', 'Target an attached bridge-launched window or tab.');
   const kind = host ? 'tab' : 'window';
-  const automatic = readOnly || (autoTakeover() && requested !== false);
+  const restricted = requestedReadOnly || holding;
+  const automatic = restricted || (autoTakeover() && requested !== false);
   for (const view of records.values()) {
     if (view.session === session && visibleView(context, view) && view.kind === kind && view.requestId === requestId &&
-        view.readOnly === readOnly && view.autoTakeover === automatic && (!host || host.windowId === view.windowId)) {
+        readOnly(view) === restricted && (holding || view.autoTakeover === automatic) && (!host || host.windowId === view.windowId)) {
       if (view.state === 'opening') return view.opening;
       if (view.state === 'attached') return openResult(view);
     }
   }
-  const view = record(context, session, kind, readOnly, automatic);
+  const remaining = Math.ceil(deadline - performance.now());
+  requireValue(remaining > 0, 'ATTACH_TIMEOUT', 'The visible terminal viewer did not attach in time.');
+  const view = record(context, session, kind, restricted, automatic, host, remaining);
   view.requestId = requestId;
   view.windowId = host?.windowId || `vtb-${view.viewId}`;
   view.expectedHandle = host?.identity?.hwnd;
+  view.host = host;
+  // A normal read-only launch authenticates as an observer. The local
+  // operator can view recipient-restricted output with a control login,
+  // but the broker still binds the requested read-only interaction policy.
+  view.observer = restricted && !session.envRecipient;
   const opening = new Promise(resolve => { view.resolve = resolve; });
   view.opening = opening;
   const fail = reason => {
     if (view.state === 'opening') disconnect(view, reason);
   };
   try {
+    requireOpenAccess(context, session);
     launch(view, fail);
-  } catch {
-    fail('LAUNCH_FAILED');
+  } catch (error) {
+    fail(error instanceof BridgeError ? error.code : 'LAUNCH_FAILED');
   }
   return opening;
 }
@@ -105,9 +174,10 @@ export function openView(context, session, { tabOf, requestId = 'default', readO
 function disconnect(view, reason) {
   const { session, context, listeners } = view;
   const wasPrimary = primary(session) === view;
+  heldViews.delete(view);
   if (context) {
     context.viewer = null;
-    if (reason) context.notify(view, 'detach');
+    if (reason) context.notify(view, 'detach', { reason });
     for (const [event, listener] of Object.entries(listeners)) session.off(event, listener);
     connected.delete(view);
     view.cancelAttach?.();
@@ -139,11 +209,22 @@ export function closeView(viewId) {
   return describe(view);
 }
 
-export function endViews(session, { forget = false, keepManual = false } = {}) {
-  for (const view of records.values()) {
-    if (view.session !== session || keepManual && view.kind === 'manual') continue;
-    if (view.state === 'attached' || view.state === 'opening') {
-      disconnect(view, session.status === 'lost' ? 'SESSION_LOST' : 'SESSION_EXITED');
+export function endViews(session, { forget = false, keepManual = false, keepAll = false } = {}) {
+  for (const view of [...records.values()]) {
+    if (view.session !== session) continue;
+    if (active(view)) {
+      // Interactive privacy has no post-exit disclosure context. Shut its
+      // viewer down along with the other masked views.
+      if (!forget && !session.privateView && (keepAll || keepManual && view.kind === 'manual')) {
+        if (view.kind === 'manual' || heldViews.has(view)) continue;
+        if (makeHeldRoom(view.retention)) {
+          heldViews.add(view);
+          continue;
+        }
+        disconnect(view, 'HELD_VIEW_LIMIT');
+      } else {
+        disconnect(view, session.status === 'lost' ? 'SESSION_LOST' : 'SESSION_EXITED');
+      }
     }
     if (forget) records.delete(view.viewId);
   }
@@ -161,15 +242,16 @@ export async function focusView(viewId) {
 export async function attachViewer(context, session, { viewId, viewerPid, cols, rows, autoTakeover: requested }) {
   requireValue(!context.viewer, 'ALREADY_ATTACHED', 'This viewer is already attached.');
   validateSize(cols, rows);
-  const readOnly = !allowed(context, 'human-input');
+  const observer = !allowed(context, 'human-input');
+  const restricted = observer || ended(session);
   // A Windows Terminal process may start with a fresh environment. Its
   // authenticated pending view carries the policy selected at open time.
   const view = viewId === undefined
-    ? record(context, session, 'manual', readOnly, readOnly || (autoTakeover() && requested !== false))
+    ? record(context, session, 'manual', restricted, restricted || (autoTakeover() && requested !== false))
     : findView(viewId);
   requireValue(view.session === session && view.state === 'opening' && !view.context,
     'INVALID_VIEW', 'The view launch is stale, already bound or for a different session.');
-  requireValue(view.readOnly === readOnly && (!viewId || !readOnly || context.access.role === 'observer'),
+  requireValue(!viewId || view.observer === observer && (!observer || context.access.role === 'observer'),
     'FORBIDDEN', 'The viewer must use the access mode selected at launch.');
   const listeners = {
     frame: frame => {
@@ -188,7 +270,16 @@ export async function attachViewer(context, session, { viewId, viewerPid, cols, 
       view.cancelAttach = () => reject(new BridgeError('DISCONNECTED', 'The viewer disconnected during attachment.'));
     });
     async function initialFrame() {
-      if (primary(session) === view && session.status === 'running') await session.resize(cols, rows);
+      if (primary(session) === view && session.status === 'running') {
+        try {
+          await session.resize(cols, rows);
+        } catch (error) {
+          // A naturally ending PTY can overtake a queued resize. A retained
+          // viewer can still display the final screen without that resize.
+          if (!(session.ended && !session.closeRequested &&
+              (view.kind === 'manual' || session.holdOnExit !== 'never'))) throw error;
+        }
+      }
       requireValue(context.viewer === view, 'DISCONNECTED', 'The viewer disconnected.');
       return session.currentFrame();
     }
@@ -202,7 +293,7 @@ export async function attachViewer(context, session, { viewId, viewerPid, cols, 
     // Older manual attach clients have no rendering acknowledgement.
     if (viewerPid === undefined && !viewId) attached(view);
     return { frame, primary: primary(session) === view, viewId: view.viewId,
-      ...(!view.autoTakeover && { autoTakeover: false }) };
+      ...(readOnly(view) && { readOnly: true }), ...(!view.autoTakeover && { autoTakeover: false }) };
   } catch (error) {
     if (context.viewer === view) disconnect(view, error instanceof BridgeError ? error.code : 'ATTACH_FAILED');
     throw error;
@@ -218,7 +309,8 @@ export async function viewerReady(view) {
     const identity = await (view.identifying ??= windowOperation(view));
     if (view.state !== 'opening') return describe(view);
     if (identity.hwnd) view.identity = identity;
-    if (identity.hwnd && view.expectedHandle && identity.hwnd !== view.expectedHandle) {
+    if ((view.host && view.host.state !== 'attached') ||
+        (identity.hwnd && view.expectedHandle && identity.hwnd !== view.expectedHandle)) {
       disconnect(view, 'TAB_HOST_CHANGED');
       return describe(view);
     }
@@ -228,7 +320,8 @@ export async function viewerReady(view) {
 }
 
 export async function resizeViewer(view, { cols, rows }) {
-  requireValue(!view.readOnly, 'FORBIDDEN', 'A read-only view cannot resize the shared terminal.');
+  view.session.ensureRunning();
+  requireValue(!readOnly(view), 'FORBIDDEN', 'A read-only view cannot resize the shared terminal.');
   validateSize(cols, rows);
   Object.assign(view, { cols, rows });
   if (primary(view.session) === view && view.session.status === 'running') {
