@@ -71,6 +71,24 @@ try {
   assert.deepEqual(input, ['\x1b[1;5R']);
   assert.ok(!frame.rows.join('').includes('[6n'));
   assert.equal((await session.snapshot()).grid, undefined);
+
+  // Palette 0-15 must serialize as standard 16-color SGR (30-37/90-97, 40-47/100-107)
+  // rather than 38;5;N/48;5;N so terminals like Windows Terminal preserve bold-as-bright
+  // highlighting on standard ANSI colors, while 16-255 and RGB stay extended SGR.
+  const sgrRow = {
+    wrapped: false,
+    runs: [
+      { width: 1, cells: ['A'], styles: ['bold'], fg: 4 },
+      { width: 1, cells: ['B'], styles: ['bold'], fg: 0, bg: 7 },
+      { width: 1, cells: ['C'], fg: 9, bg: 11 },
+      { width: 1, cells: ['D'], fg: 208, bg: 16 },
+      { width: 1, cells: ['E'], fg: '#0a141e', bg: '#c86432' },
+    ],
+  };
+  assert.equal(
+    styledLine(sgrRow),
+    '\x1b[0;1;34mA\x1b[0;1;30;47mB\x1b[0;91;103mC\x1b[0;38;5;208;48;5;16mD\x1b[0;38;2;10;20;30;48;2;200;100;50mE\x1b[0m',
+  );
   console.log('PASS Unicode cells, RGB and palette styles, cursor, modes, clipped rendering and one broker device reply');
 
   await write('\r\x1b[33m界\x1b[0m');

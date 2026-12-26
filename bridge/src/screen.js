@@ -50,10 +50,16 @@ export function textLine(line, scratch) {
   return '';
 }
 
-function colorCode(value, prefix) {
-  if (typeof value === 'number') return prefix + ';5;' + value;
+function colorCode(value, fg) {
+  if (typeof value === 'number') {
+    // Emit standard 16-color SGR for palette indexes 0-15 so hosts like
+    // Windows Terminal preserve bold-as-bright highlighting on dark colors.
+    if (value < 8) return String((fg ? 30 : 40) + value);
+    if (value < 16) return String((fg ? 90 : 100) + value - 8);
+    return (fg ? '38;5;' : '48;5;') + value;
+  }
   const rgb = Number.parseInt(value.slice(1), 16);
-  return [prefix, 2, rgb >> 16 & 255, rgb >> 8 & 255, rgb & 255].join(';');
+  return [fg ? 38 : 48, 2, rgb >> 16 & 255, rgb >> 8 & 255, rgb & 255].join(';');
 }
 
 function render(row, cols, styled) {
@@ -63,8 +69,8 @@ function render(row, cols, styled) {
     if (styled) {
       const codes = [0];
       if (names) for (const name of names) codes.push(styles[name]);
-      if (fg !== undefined) codes.push(colorCode(fg, 38));
-      if (bg !== undefined) codes.push(colorCode(bg, 48));
+      if (fg !== undefined) codes.push(colorCode(fg, true));
+      if (bg !== undefined) codes.push(colorCode(bg, false));
       text += '\x1b[' + codes.join(';') + 'm';
     }
     for (const cell of cells) {
