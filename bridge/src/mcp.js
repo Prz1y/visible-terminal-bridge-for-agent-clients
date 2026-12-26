@@ -39,7 +39,9 @@ export function resolveDefaultCwd(flagValue, env = process.env) {
     return fromFlag ? trimmed : undefined;
   }
   if (!path.isAbsolute(trimmed)) throw new BridgeError('INVALID_ARGUMENTS', 'Use an absolute directory for ' + source + '.');
-  const resolved = path.normalize(trimmed);
+  // On Windows a rooted path can still omit the drive. Pin it to the
+  // adapter's drive because the broker's working directory is independent.
+  const resolved = path.resolve(trimmed);
   let stats;
   try {
     stats = statSync(resolved);

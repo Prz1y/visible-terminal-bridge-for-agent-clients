@@ -8,6 +8,9 @@ import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 import { cliPath, cwd, exec, isolated } from './wire.js';
 
 assert.equal(resolveDefaultCwd(undefined, {}), undefined);
+// A Windows path rooted on the adapter's current drive must be fixed to
+// that drive before being sent to a broker with an independent cwd.
+assert.equal(resolveDefaultCwd(path.sep, {}), path.resolve(path.sep));
 assert.equal(resolveDefaultCwd('/workspace', { VTB_SSH_HOST: 'fixture' }), '/workspace');
 assert.equal(resolveDefaultCwd(undefined, { VTB_SSH_HOST: 'fixture', VTB_DEFAULT_CWD: cwd }), undefined);
 for (const invalid of ['', '.', cliPath, path.join(cwd, 'unknown-directory')]) {
