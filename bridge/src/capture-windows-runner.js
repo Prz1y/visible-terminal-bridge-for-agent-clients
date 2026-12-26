@@ -19,7 +19,7 @@ function display(stream, text) {
 }
 
 async function copy(source, file, visible, encoding) {
-  const decoder = new TextDecoder(encoding);
+  const decoder = new TextDecoder(encoding, { ignoreBOM: true });
   const validator = new TextDecoder(encoding, { fatal: true });
   let valid = true, saved = true;
   const forward = async text => {
@@ -54,7 +54,7 @@ async function run() {
   // and environment. /s strips precisely the outer pair of quotes. The
   // child's process exit code cannot be shadowed by an environment variable.
   const executable = command ? path.join(process.env.SystemRoot, 'System32', 'cmd.exe') : data.file;
-  const args = command ? ['/d', data.unicode ? '/u' : '/a', '/s', '/v:off', '/c', '"' + data.line + '"'] : data.args;
+  const args = command ? ['/d', data.unicode ? '/u' : '/a', '/s', '/e:on', '/v:off', '/c', '"' + data.line + '"'] : data.args;
   const encoding = command && data.unicode ? 'utf-16le' : 'utf-8';
   const stdout = await open(path.join(directory, 'stdout'), 'wx', 0o600);
   let stderr;

@@ -65,24 +65,37 @@ function powerShellCommand(line, directory, marker) {
 // cmd.exe's /u makes its built-in commands produce UTF-16LE on redirected
 // handles. External executables keep their own encoding (UTF-8 text).
 const cmdBuiltins = new Set('assoc cd chdir copy date del dir echo erase exit ftype md mkdir move rd rem rename ren rmdir set time type ver verify vol'.split(' '));
+const cmdUnsupported = new Set('call for if goto shift start pushd popd setlocal endlocal doskey prompt title path color pause'.split(' '));
 function cmdCommand(line, directory, marker) {
+  // Percent expansion can introduce quotes and operators before CMD parses the
+  // command, even inside quoted arguments. It is unsafe to validate beforehand.
+  if (/%[^%]*%/u.test(line)) invalid('Use ordinary CMD input for percent expansion.');
   let quoted = false;
   for (const char of line) {
     if (char === '"') quoted = !quoted;
     else if (!quoted && /[&|<>^()]/u.test(char)) invalid('Use one foreground CMD command without a pipeline, group or redirection.');
   }
   if (quoted) invalid('Close the CMD argument quotes.');
-  const first = /^\s*(?:"([^"]+)"|([^ ]+))(.*)$/u.exec(line);
+  const first = /^ *(?:@ *)*(?:"([^"]+)"|([^ @][^ ]*))(.*)$/u.exec(line);
   const name = (first?.[1] ?? first?.[2] ?? '').toLowerCase();
   const rest = first?.[3]?.trim() ?? '';
-  if (!name || /[%!]/u.test(name) ||
-      /^(?:call|for|if|goto|shift|start|pushd|popd|setlocal|endlocal|doskey|prompt|title|path|color|pause)$/iu.test(name) ||
-      /^(?:cd|chdir|date|time|verify)$/u.test(name) && rest ||
-      name === 'set' && /[=\/]/u.test(rest) || name === 'exit' && !/^\/b -?\d+$/iu.test(rest)) {
+  const bare = first?.[2] !== undefined;
+  // CMD also recognizes attached built-in arguments (e.g. cd.. or echo:text).
+  // Some spellings may resolve an external executable instead. Use explicit
+  // spacing for built-ins and a quoted or qualified path for such executables.
+  const attached = bare && /^([a-z]+)[.,;=+:/\\\[\]]/u.exec(name)?.[1];
+  if (attached && (cmdBuiltins.has(attached) || cmdUnsupported.has(attached)) && name !== 'echo.') {
+    invalid('Separate CMD built-in names from their arguments or use a qualified executable path.');
+  }
+  if (!name || /[%!]/u.test(name) || bare && (
+      cmdUnsupported.has(name) ||
+      /^(?:cd|chdir|verify)$/u.test(name) && rest ||
+      /^(?:date|time)$/u.test(name) && !/^\/t$/iu.test(rest) ||
+      name === 'set' && /[=\/]/u.test(rest) || name === 'exit' && !/^\/b -?\d+$/iu.test(rest))) {
     invalid('Use ordinary CMD input for shell state changes and compound commands.');
   }
   if ([process.execPath, runner, directory].some(value => /["%!\r\n]/u.test(value))) invalid('The local capture path cannot be quoted safely in CMD.');
-  const data = payload({ line, unicode: cmdBuiltins.has(name) });
+  const data = payload({ line, unicode: bare && (cmdBuiltins.has(name) || name === 'echo.') });
   return `"${process.execPath}" "${runner}" "${directory}" ${marker} ${data}`;
 }
 

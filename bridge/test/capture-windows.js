@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { readFile } from 'node:fs/promises';
+import { readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
+import { windowsCommand } from '../src/capture-windows.js';
 import { cleanCaptureLogs, cliPath, cwd, exec, isolated } from './wire.js';
 
 if (process.platform !== 'win32') {
@@ -25,7 +26,14 @@ if (process.platform !== 'win32') {
     return result;
   }
   const where = path.join(process.env.SystemRoot, 'System32', 'where.exe');
-  const pwsh = spawnSync(where, ['$PATH:pwsh.exe'], { windowsHide: true, encoding: 'utf8' }).stdout?.trim().split(/\r?\n/u)[0];
+  const candidates = spawnSync(where, ['$PATH:pwsh.exe'], { windowsHide: true, encoding: 'utf8' }).stdout?.trim().split(/\r?\n/u) ?? [];
+  let pwsh;
+  for (const candidate of candidates) {
+    const info = await stat(candidate).catch(() => null);
+    // An App Execution Alias is not necessarily an installed shell; invoking
+    // a zero-byte WindowsApps alias can open an interactive installation prompt.
+    if (info?.isFile() && info.size > 0) { pwsh = candidate; break; }
+  }
   const windowsPowerShell = path.join(process.env.SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
   const shells = [[windowsPowerShell, 'powershell', 'Windows PowerShell 5.1'], ...(pwsh ? [[pwsh, 'powershell', 'PowerShell 7']] : []),
     [path.join(process.env.SystemRoot, 'System32', 'cmd.exe'), 'cmd', 'CMD']];
@@ -78,6 +86,18 @@ if (process.platform !== 'win32') {
       const location = await mcp(native('process.stdout.write(process.cwd())'));
       completed(location, 0, true);
       assert.equal(path.resolve(location.stdout), path.resolve(cwd));
+      const bom = await mcp(native("process.stdout.write(String.fromCodePoint(0xfeff)+'out');process.stderr.write(String.fromCodePoint(0xfeff)+'err')"));
+      completed(bom, 0, true);
+      assert.equal(bom.stdout, '\ufeffout');
+      assert.equal(bom.stderr, '\ufefferr');
+      assert.equal(await readFile(path.join(bom.logs, 'stdout'), 'utf8'), '\ufeffout');
+      assert.equal(await readFile(path.join(bom.logs, 'stderr'), 'utf8'), '\ufefferr');
+      const invalidText = await mcp(native("process.stdout.write(Buffer.from([0xc3]));process.stderr.write('valid');process.exitCode=4"));
+      assert.equal(invalidText.state, 'completed', label);
+      assert.equal(invalidText.exitCode, 4, label);
+      assert.equal(invalidText.succeeded, false, label);
+      assert.equal(invalidText.logsComplete, false, label);
+      assert.equal(invalidText.stderr, 'valid');
       if (ps) {
         const cmdlet = await mcp("Write-Output '中文'");
         completed(cmdlet, null, true);
@@ -137,6 +157,31 @@ if (process.platform !== 'win32') {
         completed(builtin, 0, true);
         assert.equal(builtin.stdout, '中文\r\n');
         assert.equal(builtin.stderr, '');
+        const quietBuiltin = await mcp('@ @echo 中文');
+        completed(quietBuiltin, 0, true);
+        assert.equal(quietBuiltin.stdout, '中文\r\n');
+        const blankLine = await mcp('echo.');
+        completed(blankLine, 0, true);
+        assert.equal(blankLine.stdout, '\r\n');
+        const percent = await mcp('echo 100%');
+        completed(percent, 0, true);
+        assert.equal(percent.stdout, '100%\r\n');
+        // Reject before sending input. These forms can introduce a second
+        // command after expansion or invoke an unapproved interactive command.
+        for (const line of ['echo %VTB_TEST_CONTEXT%', 'echo "%VTB_TEST_CONTEXT%"', 'echo.中文', 'cd..', '@set VTB_TEST_CONTEXT=other']) {
+          await mcp(line, {}, 'CAPTURE_UNAVAILABLE');
+        }
+        for (const line of ['@start synthetic', 'start,synthetic', 'date', '@time']) {
+          await assert.rejects(windowsCommand('cmd', line, cwd, '0123456789abcdef0123'), { code: 'CAPTURE_UNAVAILABLE' });
+        }
+        for (const line of ['date /t', 'time /t']) {
+          const query = await mcp(line);
+          completed(query, 0, true);
+          assert.ok(query.stdout.trim());
+        }
+        const quotedNative = await mcp(native('process.stdout.write(JSON.stringify(process.argv.slice(1)))') + ' "a b" "" "trailing\\\\"');
+        completed(quotedNative, 0, true);
+        assert.deepEqual(JSON.parse(quotedNative.stdout), ['a b', '', 'trailing\\']);
         const internalFailure = await mcp('dir /b vtb-missing-cmd-file');
         completed(internalFailure, 1, false);
         assert.ok(internalFailure.stderr.length);
@@ -196,6 +241,28 @@ if (process.platform !== 'win32') {
       const resumed = await mcp(native("process.stdout.write('resumed')"));
       completed(resumed, 0, true);
       assert.equal(resumed.stdout, 'resumed');
+      // A program may handle Ctrl+C itself and need time to flush cleanup
+      // output. The wrapper must allow that ordinary foreground behavior.
+      const gracefulBefore = await observer.call('output', { session, limit: 0 });
+      const graceful = mcp(native("process.once('SIGINT',()=>{process.stderr.write('handled-'+process.pid+'\\n');setTimeout(()=>{process.stdout.write('cleaned-'+process.pid+'\\n');clearTimeout(fallback);process.exitCode=5},500)});const fallback=setTimeout(()=>process.exit(41),6000);process.stdout.write('graceful-'+process.pid+'\\n')"),
+        { observe: { timeoutMs: 10000 } });
+      let gracefulPid;
+      for (let i = 0; i < 60; i++) {
+        await delay(100);
+        const out = await observer.call('output', { session, after: gracefulBefore.end, limit: 262144 });
+        const match = /graceful-(\d+)/u.exec(out.text);
+        if (match) { gracefulPid = Number(match[1]); break; }
+      }
+      assert.ok(gracefulPid, `${label}: no live graceful child PID`);
+      await call('input', { ...base, keys: ['ctrl-c'] });
+      const gracefulResult = await graceful;
+      const gracefulOutput = await observer.call('output', { session, after: gracefulBefore.end, limit: 262144 });
+      assert.ok(gracefulOutput.text.includes('handled-' + gracefulPid), `${label}: Ctrl+C did not reach the child`);
+      assert.ok(gracefulOutput.text.includes('cleaned-' + gracefulPid), `${label}: cleanup output was lost`);
+      if (gracefulResult.logsComplete) {
+        assert.ok(gracefulResult.stdout.includes('cleaned-' + gracefulPid));
+        assert.ok(gracefulResult.stderr.includes('handled-' + gracefulPid));
+      }
       console.log(`PASS ${label}: CLI and MCP, native statuses, independent streams, full Unicode logs, bounded previews, inherited context, live output and Ctrl+C`);
       observer.socket.destroy();
       await call('release', { ...binding, lease: base.lease });
