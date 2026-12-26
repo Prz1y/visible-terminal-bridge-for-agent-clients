@@ -2,7 +2,7 @@
 
 [English](CLIENTS.md) · **简体中文** · [桥接器指南](README.zh-CN.md)
 
-使用已安装的 `vt-bridge` 命令，或在包根目录执行 `node src/cli.js`。各次操作都选用同一运行目录、指定的[授权](ACCESS.zh-CN.md)和获准的权限。每个逻辑客户端应使用专属凭据。通过主体 ID 核对身份，显示名可能重复。默认本地操作员权限很高。每次 CLI 或 MCP 调用都可能使用新的 IPC 连接。
+使用已安装的 `vt-bridge` 命令，或在包根目录执行 `node src/cli.js`。各次操作都选用同一运行目录、指定的[授权](ACCESS.zh-CN.md)和获准的权限。每个逻辑客户端应使用专属凭据。通过主体 ID 核对身份，显示名可能重复。默认本地操作员权限很高。CLI 命令通常使用新连接。MCP 进程按需创建并复用最多八个已认证的 IPC 或 SSH 连接，每个连接由一次调用独占。更多并发调用等待空闲连接。取消只会关闭对应的连接及待处理的等待或订阅。已关闭或被撤权的连接需要在下一次调用时重新认证。回复丢失后检查会话与操作状态，适配器不会自动重放已提交的请求。
 
 ## 多个对话共用一个客户端
 
@@ -48,7 +48,7 @@ $held.lease | vt-bridge release $id --conversation-id $chat --lease-stdin
 | `logs ID [--after N] [--limit N]` | `terminal_logs` | 读取获准的审计元数据。下一页的 after 游标取 page.next。 |
 | `logs ID --recording [--jsonl]` | `terminal_replay` | 读取获准的录像页。JSONL 模式下 stdout 只含记录，stderr 提供分页元数据。检查 gap 和 more。 |
 
-持续查看使用长连接协议订阅。Agent 的单次限时观察使用一个专属订阅，返回时关闭连接。超时不改变会话。遇到状态缺失、只有控制变化的事件或基线丢失时，重新读取获准的快照。不要从此前的更新推测私密画面。
+持续查看使用长连接协议订阅。Agent 的单次限时观察使用一个专属订阅。MCP 在复用连接前解除对应订阅，取消或无法确认订阅解除结果时关闭连接。超时不改变会话。遇到状态缺失、只有控制变化的事件或基线丢失时，重新读取获准的快照。不要从此前的更新推测私密画面。
 
 按操作员批准的私密流程处理秘密。只有本地操作员可以用 `secret --stdin` 登记值。按需使用 `--for`、`--env-name`、`--operation-id` 和 `--ttl-ms` 限定用途。接收方为其他主体时，应提供环境变量名或创建操作 UUID。将名称到引用的 JSON 映射传给 `new --env-refs-stdin --operation-id UUID`，或使用 MCP 的 `envRefs`。可信本地操作员可用管道将引用传给 `revoke-secret --stdin`。不要把明文放在输入行、工具参数、会话记录或报告里。
 
@@ -78,3 +78,13 @@ $held.lease | vt-bridge release $id --conversation-id $chat --lease-stdin
 ```
 
 仅为获准写入的客户端配置 `--allow-write` 和 `--agent <label>`。[工具表](README.zh-CN.md#mcp-工具速查)列出默认的十个工具和可选的十个写工具。除读取外，写入模式可创建会话、打开、聚焦和分离视图、申请和续租、输入、释放、关闭及忘记会话。打开桌面视图需要受支持的终端宿主。使用前先检查可用方法和授权限制。关闭、忘记、查询操作和读取日志使用精确 UUID。关闭运行中会话还需要当前租约、确认和用户授权。宿主控制台的后备方案有独立状态，不能用来绕过拒绝。
+
+### RPC 延迟测量
+
+在 `bridge` 包目录运行下列隔离合成基准。使用未改动的 Protocol 3 检出目录作为对照组。
+
+```sh
+node scripts/bench-mcp.js --baseline-cli=/path/to/baseline/bridge/src/cli.js
+```
+
+基准让实际 MCP stdio 适配器连接同一个临时 Broker，测量进程初始化及首次调用、连接预热后的列表与完整/增量快照、首次及预热后的十路并发读取，以及申请租约、读屏、发送输入并观察、释放租约的工作流。不提供 `--baseline-cli` 时仅测当前适配器。`--iterations`、`--cold` 和 `--batches` 分别设置顺序、冷启动和并发/工作流样本数。首次调用依然包含认证和连接建立耗时。
