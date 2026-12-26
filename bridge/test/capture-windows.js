@@ -1,24 +1,12 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { readFile, readdir, rmdir, unlink } from 'node:fs/promises';
+import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
-import { cliPath, cwd, exec, isolated } from './wire.js';
-
-async function cleanLogs(runtime) {
-  for (const name of await readdir(runtime)) {
-    if (!/^command-[a-f0-9-]{36}-[a-f0-9-]{36}$/u.test(name)) continue;
-    const dir = path.join(runtime, name);
-    for (const file of await readdir(dir)) {
-      assert.ok(['ready', 'stdout', 'stderr', 'status.json'].includes(file), file);
-      await unlink(path.join(dir, file));
-    }
-    await rmdir(dir);
-  }
-}
+import { cleanCaptureLogs, cliPath, cwd, exec, isolated } from './wire.js';
 
 if (process.platform !== 'win32') {
   console.log('SKIP Windows capture');
@@ -196,6 +184,6 @@ if (process.platform !== 'win32') {
     }
   } finally {
     await client.close();
-    await cleanLogs(env.VTB_RUNTIME_DIR);
+    await cleanCaptureLogs(env.VTB_RUNTIME_DIR);
   }
 });

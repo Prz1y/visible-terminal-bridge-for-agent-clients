@@ -83,6 +83,18 @@ export async function removeEmptyRuntime(directory) {
   }
 }
 
+export async function cleanCaptureLogs(runtime) {
+  for (const name of await fs.readdir(runtime)) {
+    if (!/^command-[a-f0-9-]{36}-[a-f0-9-]{36}$/.test(name)) continue;
+    const dir = path.join(runtime, name);
+    for (const file of await fs.readdir(dir)) {
+      assert.ok(['ready', 'stdout', 'stderr', 'status.json', 'status.tmp'].includes(file), file);
+      await fs.unlink(path.join(dir, file));
+    }
+    await fs.rmdir(dir);
+  }
+}
+
 export async function isolated(test, settings = {}) {
   const runtime = await fs.mkdtemp(path.join(os.tmpdir(), 'vtb-wire-'));
   const env = { ...isolatedEnvironment(runtime), ...settings };
