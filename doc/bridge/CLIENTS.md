@@ -85,6 +85,66 @@ reply, check inventory. Only retry the identical creation within its
 [deduplication window](INPUT.md#once-per-terminal-creation) on the original
 instance. `operation-status` looks up input receipts only.
 
+## Command receipts and guided replies
+
+Use the local adapter with a matching Broker. Both options extend
+`terminal_input`. Inspect a new handoff screen before sending anything.
+Pass its exact session UUID, lease, generation, `expectRevision`, conversation
+binding and a new operation UUID. The adapter never acquires control for you.
+A passive preview cannot acknowledge a handoff.
+
+### Capture a foreground command
+
+For a nonsecret foreground line, add `capture`. The command still runs in the
+visible terminal. A wrapper separates output before the PTY combines it.
+Use ordinary input for full-screen, interactive, self-redirecting or background
+programs. Redirection can change buffering and color. The wrapper is visible
+and may be retained in shell history. Keep secrets out of the command.
+
+| Mode | When to use it |
+| --- | --- |
+| `bash` | A local Bash 5+ prompt with `tee`. The receipt uses the shell's active `pipefail` policy and includes per-stage codes for pipelines. |
+| `ssh-bash` | A verified remote Bash 5+ prompt in a local PTY. Set `VTB_CAPTURE_SSH_HOST` on the adapter to a matching, authorized OpenSSH alias with batch SFTP access. Optionally set `VTB_SSH_CONFIG` to an absolute configuration path. |
+| `powershell` | Local PowerShell. Check `succeeded` for cmdlets and the native exit code for external programs. |
+| `cmd` | Local Command Prompt. Use the reported command status for the completed foreground invocation. |
+
+For example, in an existing Bash session with a checked empty prompt, inspect
+the acquisition response first. Replace `$id` with its UUID and use the same
+`$chat` at each step.
+
+```powershell
+$held = vt-bridge acquire $id --agent review --conversation-id $chat --include-snapshot | ConvertFrom-Json
+$held.snapshot.lines
+```
+
+After checking the output, run a single capture and release the same lease.
+
+```powershell
+$op = [guid]::NewGuid().ToString()
+$held.lease | vt-bridge --compact line $id --conversation-id $chat --lease-stdin --generation $held.control.generation --expect $held.snapshot.revision --operation-id $op --capture bash --text "printf 'ok'; printf 'note' >&2"
+$held.lease | vt-bridge release $id --conversation-id $chat --lease-stdin
+```
+
+- `state: completed` confirms the command ended. Check `exitCode` or `succeeded`. Warnings can accompany exit code zero. `submitted` refers to input acceptance. `unknown` requires inspection. Never resubmit automatically.
+- `stdout` and `stderr` each carry at most the last 2 KiB of text. Check the two `truncated` flags and `logsComplete` separately. `logs` identifies the private local operation directory under the runtime. Capture requires `history` permission. Private sessions are excluded. Persisted files remain until the operator removes them.
+- The SSH option transfers log files by SFTP, with strict host verification, from a unique temporary directory on the same machine and account. It runs the test only in the original shell. An interrupted transfer may leave files to inspect at `cleanupPending`. The remote Broker relay is a separate transport.
+- Use `observe.timeoutMs` or CLI `--timeout` for the observation deadline. Inspect both the submission status and local evidence on loss of a receipt. A close response carries `closeRequested: true` as the caller's intent. A PTY exit code describes that session's termination. `lost` means the PTY outcome is unconfirmed.
+
+### Answer a fixed set of prompts
+
+In `vtbtui`, a local operator selects the running session, opens Details with
+**D** and toggles **G**. The default is off. For a known, nonsecret sequence
+use a checked initial `line` and an ordered `replies` array, for example
+`[{"prompt":"Continue?","answer":"yes"}]`. Use an exact prompt line without
+trailing spaces. A mismatch, lost lease or disabled setting stops further
+answers. Inspect `repliesSent`, `stopped` and the resulting screen. Choose
+either replies or capture on a line. Both accept only a timeout in `observe`.
+
+For a deliberate interrupt on a rapidly redrawing screen, send `keys:["ctrl-c"]`
+to the verified session under the current lease and generation, omitting
+`expectRevision` for that one action. The handoff and ownership checks still
+apply.
+
 ## Bounded reads
 
 | CLI | MCP | Behavior |

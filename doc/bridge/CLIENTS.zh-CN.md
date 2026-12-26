@@ -38,6 +38,47 @@ $held.lease | vt-bridge release $id --conversation-id $chat --lease-stdin
 
 启动新终端前另存一个操作 UUID。使用 `new --operation-id UUID --conversation-id UUID`，或在 `terminal_create` 中传 `operationId` 和 `conversationId`。回复丢失后，先检查清单。只在原实例的[创建去重窗口](INPUT.zh-CN.md#每次创建只启动一个终端)内重试参数完全相同的创建请求。`operation-status` 只查询输入回执。
 
+## 命令回执与引导应答
+
+在本机适配器和匹配的 Broker 上使用 `terminal_input` 的两个可选参数。先检查交接后的新画面，确认实际主机和输入现场。传入精确的会话 UUID、租约、当前代次、已检查的 `expectRevision`、对话标识和新操作 UUID。被动预览无法代替交接确认。
+
+### 采集前台命令
+
+需要分别保存两路输出时，给非敏感的 `line` 增加 `capture`。包装命令在原窗口内运行，在数据进入 PTY 前分流。全屏程序、交互问答、自行重定向和后台任务使用普通输入。重定向可能改变缓冲或颜色。包装命令可见并可能留在 Shell 历史中，避免在命令里传秘密。
+
+| 模式 | 使用条件 |
+| --- | --- |
+| `bash` | 本机 Bash 5 或更高版本，有 `tee`。结果沿用现有 `pipefail` 设置，管道另附各段退出码。 |
+| `ssh-bash` | 在本机 PTY 中已核实的远端 Bash 5 或更高版本。给适配器设置 `VTB_CAPTURE_SSH_HOST`，指向同一台机器、同一账号且有批处理 SFTP 权限的 OpenSSH 别名。可用 `VTB_SSH_CONFIG` 指定配置文件绝对路径。 |
+| `powershell` | 本地 PowerShell。cmdlet 看 `succeeded`，外部程序看原生退出码。 |
+| `cmd` | 本地命令提示符。检查前台程序完成后的状态。 |
+
+以已有的 Bash 会话为例。`$id` 为会话 UUID，`$chat` 为同一对话 UUID。先查看申请租约返回的画面。
+
+```powershell
+$held = vt-bridge acquire $id --agent review --conversation-id $chat --include-snapshot | ConvertFrom-Json
+$held.snapshot.lines
+```
+
+确认处于空白提示符后执行一次采集，再交还租约。
+
+```powershell
+$op = [guid]::NewGuid().ToString()
+$held.lease | vt-bridge --compact line $id --conversation-id $chat --lease-stdin --generation $held.control.generation --expect $held.snapshot.revision --operation-id $op --capture bash --text "printf 'ok'; printf 'note' >&2"
+$held.lease | vt-bridge release $id --conversation-id $chat --lease-stdin
+```
+
+- `state: completed` 表示命令已结束。检查 `exitCode` 或 `succeeded` 判断结果。程序有警告时也可能返回 0。`submitted` 仅确认输入提交。`unknown` 需要核实现场，避免自动重发。
+- `stdout` 和 `stderr` 各返回末尾最多 2 KiB 文本。`truncated` 分别标注预览截断情况，`logsComplete` 标注完整日志的采集结果。`logs` 指向本机私有运行目录下本次操作的目录。需要 `history` 权限，私密会话禁用此功能。持久化的日志由操作者清理。
+- SSH 模式只在原会话执行测试。通过严格核验主机身份的 SFTP 从远端独立临时目录取回日志。传输中断时注意检查 `cleanupPending`。远程 Broker 中继有单独的配置和权限。
+- 用 `observe.timeoutMs` 或 CLI `--timeout` 限定观察时间。回执丢失时同时核实提交状态和本机证据。关闭回执的 `closeRequested: true` 表示调用方请求了关闭，PTY 的退出码属于会话进程。`lost` 表示会话结束结果无法确认。
+
+### 按预期提示依次应答
+
+本地操作者在 `vtbtui` 选中运行中的会话，按 **D** 进详情，再用 **G** 切换开关。默认关闭。对于已知、非敏感的提示，给已确认的初始 `line` 传入有序的 `replies` 数组，例如 `[{"prompt":"Continue?","answer":"yes"}]`。匹配当前行的完整提示文字，省略尾部空格。提示不符、租约失效或关闭开关时停止后续输入。核对 `repliesSent`、`stopped` 和返回画面。`replies` 与 `capture` 二选一，`observe` 只可设置超时。
+
+若已确认要中断高速重绘的前台任务，向精确会话发送 `keys:["ctrl-c"]`，保留当前租约和代次，仅这次省略 `expectRevision`。交接及控制权检查仍生效。
+
 ## 限时和分页读取
 
 | CLI | MCP | 行为 |

@@ -533,6 +533,7 @@ try {
   await mcpError('SESSION_NOT_FOUND', 'terminal_close', { session: randomUUID(), lease, confirm: true });
   const closed = await mcpCall('terminal_close', { session, lease, confirm: true });
   assert.equal(closed.status, 'exited');
+  assert.equal(closed.closeRequested, true);
   assert.equal(closed.pending, false);
   assert.ok(closed.exit);
   await eventually(() => gone(created.pid), 'actual PTY process exit');

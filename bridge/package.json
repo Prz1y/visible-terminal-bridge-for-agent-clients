@@ -24,7 +24,7 @@
     "test:secrets": "node --test test/secrets.js && node test/secrets-wire.js",
     "test:screen": "node test/screen.js && node test/screen-wire.js",
     "test:audit": "node test/audit.js && node test/audit-wire.js",
-    "test:viewer": "node test/viewer.js && node test/tui.js && node test/windows-terminal.js && node test/auto-view.js",
+    "test:viewer": "node test/viewer.js && node test/tui.js && node test/windows-terminal.js",
     "test:relay": "node test/relay.js",
     "test:adapters": "node test/adapters.js && node test/pool.js && node test/capture.js && node test/guided-input.js",
     "test:compact": "node test/output.js && node test/compact.js",

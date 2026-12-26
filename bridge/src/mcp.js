@@ -61,7 +61,9 @@ export async function runMcp(args = []) {
   const defaultAttach = values['allow-write'] && (values['auto-attach'] ?? autoAttachEnv());
   const agent = values.agent || `mcp-${randomUUID().slice(0, 8)}`;
   const role = values['allow-write'] ? 'agent' : 'observer';
-  const server = new McpServer(implementation);
+  const server = new McpServer(implementation, {
+    instructions: 'Start with terminal_info and active sessions. Check the exact host and handoff screen. Prefer text deltas. A submission or quiet screen cannot prove completion. Stop writing on takeover.',
+  });
   const pool = createBridgePool({ role });
   const adjustable = new Set(['terminal_list', 'terminal_snapshot', 'terminal_wait', 'terminal_events',
     'terminal_logs', 'terminal_replay', 'terminal_create', 'terminal_acquire', 'terminal_input', 'terminal_close']);
@@ -102,11 +104,11 @@ export async function runMcp(args = []) {
     inputSchema: {}, annotations: readOnly,
   }, (params, extra) => call('info', params, extra));
   register('terminal_list', {
-    description: 'List sessions, owners, views, capture and recovery settings. Prefer active. Defaults to all. Optional creationContext returns public labels declared at creation.',
+    description: 'Prefer active sessions. Check owner and views. Optional creationContext gives public labels from creation only.',
     inputSchema: contract.list.params.omit({ details: true }).shape, annotations: readOnly,
   }, (params, extra) => call('list', params, extra));
   register('terminal_snapshot', {
-    description: 'Read the actual rendered terminal screen and cursor. Supply a previous revision for changed rows.',
+    description: 'Read text first. Use since with the last snapshot revision for changed rows. Request structured only for layout.',
     inputSchema: named('snapshot'),
     annotations: readOnly,
   }, (params, extra) => call('snapshot', params, extra));
@@ -175,7 +177,7 @@ export async function runMcp(args = []) {
       inputSchema: named('renew'),
     }, (params, extra) => call('renew', params, extra));
     register('terminal_input', {
-      description: 'Use a lease and new operationId. For a checked foreground line add capture (split logs) or replies (guided prompts), exact UUID, generation and expectRevision. Inspect unknown outcomes before continuing.',
+      description: 'Use lease and fresh operationId. With exact session UUID, generation and inspected expectRevision, a line can use capture (split logs) or replies (opt-in exact prompts). For rapid redraw Ctrl+C, keep the lease and generation and omit expectRevision.',
       inputSchema: {
         ...inputFields, session,
         capture: z.enum(['bash', 'ssh-bash', 'powershell', 'cmd']).optional(),
@@ -190,7 +192,7 @@ export async function runMcp(args = []) {
       inputSchema: named('release'),
     }, (params, extra) => call('release', params, extra));
     register('terminal_close', {
-      description: 'End the exact PTY and its views only with explicit user authorization. Running sessions require confirm=true and your current lease. Check pending/status/exit.',
+      description: 'Close only with user authorization, exact UUID, confirm=true and current lease. Check pending and status. The PTY exit code may reflect shutdown.',
       inputSchema: contract.close.params.omit({ agent: true }).shape,
       annotations: { destructiveHint: true, idempotentHint: true },
     }, (params, extra) => call('close', { ...params, agent }, extra));

@@ -62,7 +62,10 @@ same request. --env-refs-stdin takes one JSON map of references.
 Read after each acquisition and check unfinished edits before writing.
 line, text and key optionally observe output after submission:
   [--observe | --until TEXT [--settle-quiet-ms MS] | --quiet MS | --until-exit] [--timeout MS]
-Observation is not proof of success. Never resend on timeout without checking.
+For --capture use an exact UUID, lease, generation, operation ID and inspected --expect.
+Use only non-secret foreground commands with history permission. ssh-bash also
+requires the approved VTB_CAPTURE_SSH_HOST for SFTP. Verify exitCode/succeeded
+and logsComplete separately. Never resend on timeout without checking.
 Use one-use references only for authorized launch, status or revocation.
 Keep credentials out of command arguments.
 

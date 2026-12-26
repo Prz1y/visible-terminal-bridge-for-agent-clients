@@ -138,6 +138,9 @@ export async function invokeOnClient(client, method, params = {}, { exact = fals
     }
     const result = method === 'events' ? await nextScreen(client, params, signal) :
       await client.request(method, params, timeoutMs);
+    // A close receipt records this client's intent. The PTY's exit status
+    // cannot establish which process ended it or the fate of a remote job.
+    if (method === 'close') result.closeRequested = true;
     return compact ? compactResult(method, result) : result;
   } catch (error) {
     disconnectOnUncertainty(client, error);

@@ -11,7 +11,7 @@ const relayHello = contract.hello.params.omit({ principalId: true, token: true }
 
 export function sshOptions(host, config) {
   requireValue(/^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/.test(host),
-    'INVALID_ENDPOINT', 'Select an OpenSSH host alias in VTB_SSH_HOST.');
+    'INVALID_ENDPOINT', 'Select a valid OpenSSH host alias.');
   requireValue(config === undefined || path.isAbsolute(config),
     'INVALID_ENDPOINT', 'VTB_SSH_CONFIG must be an absolute path.');
   return [
