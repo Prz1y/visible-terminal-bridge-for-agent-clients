@@ -9,8 +9,9 @@ broker. Use recovery when the original broker process has actually died.
 
 ## Before a run
 
-Select a dedicated private runtime in an approved operator PowerShell. Set
-the grace period **before** startup. A running broker keeps its old policy.
+Select a dedicated private runtime in an approved operator PowerShell with
+`VTB_CREDENTIAL_FILE` and `VTB_SSH_HOST` unset. Set the grace period
+**before** startup. A running broker keeps its old policy.
 
 ```powershell
 $env:VTB_RUNTIME_DIR = Join-Path $env:LOCALAPPDATA 'VTB\lab'
@@ -19,10 +20,11 @@ vt-bridge start
 vt-bridge info
 ```
 
-Leave the variable unset or set it to `0` to disable recovery. Set an integer from 30000 through 3600000 milliseconds
-to allow a local operator time to reclaim an orphaned console. Record the
-session UUID, broker instance and local program PID when selecting the
-original session. Recovery is limited to Windows sessions launched without
+Leave the variable unset or set it to `0` to disable recovery. On Windows,
+set an integer from 30000 through 3600000 milliseconds to give a local
+operator time to reclaim an orphaned console. Verify the running session's
+`recoveryMs` in `vt-bridge list` and record its UUID, broker instance and
+local program PID. Recovery is limited to Windows sessions launched without
 environment secret references. Keep sensitive jobs out of this optional
 mode unless their policy allows the operator to reclaim them.
 
@@ -44,36 +46,42 @@ vt-bridge recover $old
 ```
 
 1. Compare `sourceSession`, `sourceInstance` and `pid` with the recorded
-   identifiers. Discovery lists candidate registrations only. A source
-   instance pin, if present, filters the results. The attach path verifies
-   the new endpoint and instance before using its credentials.
-2. The original helper may keep the actual process and PTY handles. It pauses
-   forwarding and confirms the original owner PID is gone. Only then can it
-   become a single-session broker in a fresh private directory below the old
-   runtime. It uses the standard local pipe and authorization path. It never
-   launches a replacement program, restores keys or accepts a new session.
+   identifiers before entering the UUID. Discovery lists candidate
+   registrations. A source instance pin, if present, filters the results.
+   Record `runtimeDirectory`, the new `brokerInstanceId` and the new `session`
+   UUID from the selected registration. The attach path authenticates the
+   private recovery endpoint and pins the verified instance.
+2. The original helper may keep the actual process and PTY handles. It
+   pauses forwarding and confirms the original owner PID is gone. Only
+   then can it become a single-session broker in a fresh private directory
+   named `recovery-<sourceSession>` below the old runtime. It uses the
+   standard local pipe and authorization path, with the original program
+   still in the same PTY.
 3. The first local operator must attach before `claimBy` (UTC).
-   The grace period begins at loss of the original helper control channel
-   and includes private broker initialization. Expect `PRIVATE YOU`. This
-   is a new screen model. Previously parsed text, terminal modes, unsaved
-   capture bytes, subscriptions, old grants, input
-   receipts and leases are unavailable. Output around the failure may be
-   lost or temporarily blocked. An unfinished line can **still** be in the
-   program. Inspect the current application and request a safe redraw if
-   appropriate. Do not press Enter or replay a command blindly.
-4. A confirmed attachment cancels the initial deadline. Detach with
-   Ctrl+] then d. Reconnect with the original UUID through `recover`.
-   For deliberate sharing, use the returned recovery runtime, **new**
-   broker pin and **new** session UUID. Issue fresh, scoped grants. End
-   private mode only when the application has cleared both buffers and
-   history. Explicitly hand off with Ctrl+] then g.
+   The grace period starts at loss of the original helper control channel
+   and includes private broker initialization. Expect `PRIVATE YOU`. The
+   recovered session has program label `retained-pty`, `createdBy: null` in
+   inventory and a new screen model. Previously parsed text, terminal modes, unsaved
+   capture bytes, subscriptions, old grants, input receipts, guided reply
+   settings and leases are unavailable. Previously exported log files
+   remain on disk. Output around the failure may be lost or temporarily
+   blocked. An unfinished line can **still** be in the program. Inspect
+   the current application and request a safe redraw if appropriate.
+4. A confirmed attachment cancels the initial deadline, although the
+   discovery record retains its original `claimBy` timestamp. Detach with
+   Ctrl+] then d. Reconnect from the original runtime using `recover`
+   with the source UUID. For deliberate sharing, use the selected
+   registration's recovery runtime, **new** broker pin and **new**
+   session UUID. Issue fresh, scoped grants. Follow the [private input
+   rules](SECRETS.md#existing-shell-ssh-or-tui) to return to public mode.
+   Explicitly hand off with Ctrl+] then g.
 5. The recovery broker ends when its PTY exits. If nobody claims it, the
    helper requests closure at the deadline. Failed recovery initialization
    also requests closure of the original native handle and waits for its
    exit notification. A closure without native exit evidence leaves the
-   process outcome unknown. For an intentional close use
-   the correct recovery endpoint and exact new session ID. Do not treat a
-   lost connection as proof that a remote job has ended.
+   process outcome unknown. For an intentional close use the correct
+   recovery endpoint and exact new session ID. Verify the remote task
+   separately before operating on it again.
 
 ## Hard limits
 
@@ -84,8 +92,10 @@ A restart of the original broker gets a separate identity. Its
 [managed bindings](BINDINGS.md) do not authorize the recovery runtime.
 
 For work that must outlive a workstation reboot, use an approved
-**remote** persistent runner before starting the job. If the remote host
-already uses tmux, reconnect over normal, host-key-verified SSH and inspect
+**remote** persistent runner before starting the job. For [SIT work](SIT.md)
+over BMC SOL or a serial program, also verify the external transport and
+the device's current state after reattachment. If the remote host already
+uses tmux, reconnect over normal, host-key-verified SSH and inspect
 `tmux list-sessions`. Attach only to the verified existing session using
 `tmux attach-session -t NAME`. Check its PID, markers and logs before
 resuming. A new SSH connection is required. VTB cannot restore a TCP

@@ -2,7 +2,7 @@
 
 [English](INPUT.md) · **简体中文** · [桥接器指南](README.zh-CN.md)
 
-使用相互匹配的协议 3 版本。在 `hello.capabilities` 中检查 `renew`、`operation-status`、`acquire.conversationId` 和 `input.handoff`。旧 Broker 即使接受相同参数，也可能缺少相应保护。请求遭拒后，不要删掉对话 ID 或操作 ID 再重试。
+使用相互匹配的协议 3 版本。在 `hello.capabilities` 中检查 `renew`、`operation-status`、`acquire.conversationId` 和 `input.handoff`。使用可选字段前，按[特性发现](PROTOCOL.zh-CN.md#协议-3-特性发现)确认支持情况。重试时保留原对话 ID 与操作 ID。
 
 ## 谁可以输入
 
@@ -15,14 +15,7 @@
 
 ### 申请租约并观察
 
-支持 `acquire.includeSnapshot` 时，传 `includeSnapshot: true` 或使用 CLI `acquire --include-snapshot`，
-可在同一份租约回执里取回画面。非零 `history` 需要历史读取权限。先检查未提交的输入和当前提示。
-上一位写入者仍有按键在途时，收到 `SCREEN_REQUIRED` 后重读屏幕。
-
-文本匹配会拼接自动折行，保留真实换行。支持 `input.settleQuietMs` 时，
-可在 `observe.text` 旁设置 `settleQuietMs`（100–2000 毫秒），CLI 使用 `--until TEXT --settle-quiet-ms MS`。
-匹配后等待输出稳定。若先达到总时限或会话结束，仍保留 `matched` 且 `settled: false`。
-观察到文字只证明该文字出现过，选择命令回显中没有的标记。
+支持 `acquire.includeSnapshot` 时，可在 `acquire` 或 MCP `terminal_acquire` 中传 `includeSnapshot: true`，也可使用 CLI `acquire --include-snapshot`。回执同时包含完整文本 `snapshot`、租约和当前 `control`。该参数需要 `read` 权限，指定非零 `history` 时还需 `history` 权限。发送输入前检查当前提示和未完成的编辑，用 `snapshot.revision` 作为下次输入的 `expectRevision`。上一位写入者仍有按键在途时，收到 `SCREEN_REQUIRED` 后重读屏幕。需要应用程序的单元格布局时可另取结构化快照。
 
 ## 多个对话共用一个客户端
 
@@ -45,7 +38,13 @@ $held.lease | vt-bridge release $id --lease-stdin --conversation-id $chat
 
 ## 每个输入动作只提交一次
 
-调用 `input {session, lease, conversationId?, generation?, operationId?, expectRevision?, ...}` 时，`text`、`line` 和 `keys` 三选一。分别保存操作 UUID 和协议请求 ID。更改操作 UUID 的大小写不会创建新操作。旧客户端若省略操作 ID，仍会收到原有回执，但没有去重保障。提供 ID 时，回执会包含它。
+调用 `input {session, lease, conversationId?, generation?, operationId?, expectRevision?, ...}` 时，`text`、`line` 和 `keys` 三选一。分别保存操作 UUID 和协议请求 ID。更改操作 UUID 的大小写不会创建新操作。调用方省略操作 ID 时仍可收到提交回执，此时无去重保障。提供 ID 时，回执会包含它。
+
+- `line` 提交一行，正文禁止 CR 和 LF，末尾自动追加 Enter（`\r`）。
+- `text` 原样提交所传字符，需要结束符或控制字符时，由调用方明确提供。
+- `keys` 提交命名按键，例如 `enter`、`up`、`f1`、`ctrl-c`。方向键遵循终端当前的应用模式。
+
+交互式 SSH、SOL 等远程控制台程序以及其他 TUI，先读当前画面，再选用上述普通输入形式。若已获准中断高速重绘的前台程序，可用当前租约和代次发送 `keys: ["ctrl-c"]`（CLI `key UUID ctrl-c`）。没有稳定屏幕版本时，仅该次中断可省略版本保护，控制权检查仍然有效。
 
 每个会话在内存中最多保留 4,096 条带 ID 的操作记录，操作结束后保存五分钟，包括被拒绝或取消的请求。未完成的记录保留至结束。容量耗尽时新 ID 返回 `OPERATION_LIMIT`。同一主体和对话重复提交完全相同的请求时，会等待原提交或取回原结果。租约、代次、输入、版本条件和观察选项必须一致，否则返回 `OPERATION_CONFLICT`。再次观察时读取的是实时状态。操作记录不保存输入正文、租约值或屏幕。
 
@@ -63,9 +62,20 @@ $held.lease | vt-bridge release $id --lease-stdin --conversation-id $chat
 
 ### 等待文本
 
-普通 `wait` 搜索可见屏幕。使用 `afterRevision` 或输入的 `observe.text` 时，除版本更新外，匹配文本还需新出现或可见次数增加。提交时已接收、尚在排队等待屏幕解析的旧成功标记不会被当作新结果。带版本条件的写入遇到新排队的屏幕变化也会返回 `SCREEN_CHANGED`。重新读取后再决定是否提交新操作。
+输入时省略 `observe` 会返回提交回执。后续决策需要终端反馈时，可选择一种观察模式。每种模式均可设置 `timeoutMs`，范围 1–300,000 毫秒，默认 10,000。
 
-重绘或滚动后仍留在屏幕上的旧标记也不算新匹配。基线被淘汰时从当前画面开始检查。标记在两帧之间滚出屏幕，或被相同文字替换时，可能检测不到。为每次操作生成新标记，在程序内拼接它，避免输入命令的回显提前满足条件。另行确认退出状态或预期输出。
+| 输入 `observe`（MCP 或协议） | CLI 参数 | 成功观察的含义 |
+| --- | --- | --- |
+| `{}` 或 `{timeoutMs: N}` | `--observe` | `observed` 表示屏幕版本已推进。 |
+| `{text: "MARK", settleQuietMs: N}` | `--until MARK [--settle-quiet-ms N]` | `matched` 表示可见屏幕中新出现所需文本。 |
+| `{quietMs: N}` | `--quiet N` | `quiet` 表示画面变化后，积压输出已经解析完毕，且保持静默达指定时长。N 必须小于超时。 |
+| `{exit: true}` | `--until-exit` | `session-exited` 或 `session-lost` 表示 PTY 本身退出或丢失。 |
+
+CLI 使用 `--timeout MS` 限定观察时间。各种模式都可能因超时或会话状态到达终点而结束。文本模式支持 `input.settleQuietMs`，可指定匹配后等待积压输出解析完毕再静默 100–2000 毫秒。静默期结束后返回带 `reason: "matched"` 和 `settled: true` 的最新画面。匹配后若先到总时限或 PTY 退出，仍返回 `matched` 和 `settled: false`。
+
+普通 `wait` 搜索可见屏幕，遇到会话终点时 `reason` 为 `exited` 或 `lost`。文本匹配会拼接软折行并保留真实换行。使用 `afterRevision` 或输入的 `observe.text` 时，除版本更新外，匹配文本还需新出现或可见次数增加。提交时已接收、尚在排队等待屏幕解析的旧成功标记不会被当作新结果。带版本条件的写入遇到新排队的屏幕变化也会返回 `SCREEN_CHANGED`。重新读取后再决定是否提交新操作。
+
+重绘或滚动后仍留在屏幕上的旧标记也不算新匹配。基线被淘汰时从当前画面开始检查。标记在两帧之间滚出屏幕，或被相同文字替换时，可能检测不到。为每次操作生成新标记，在程序内拼接它，避免输入命令的回显提前满足条件。另行确认退出状态或预期输出。对非敏感的前台 Shell 命令，本机适配器还提供[命令采集](CLIENTS.zh-CN.md#采集前台命令)，包含命令级完成状态、退出结果及分流日志。PTY 退出回执仅确认会话进程的退出情况。
 
 会话在状态变化和提交时产生内部 `decision` 事件，包含 UTC 时间、动作、主体、会话、视图、代次、操作 ID、结果和原因码，不含输入、标签、租约或凭据。`npm run test:lease` 覆盖可重复的阻塞场景，并通过公开协议验证真实 PTY 中的计数器。
 
@@ -75,13 +85,17 @@ $held.lease | vt-bridge release $id --lease-stdin --conversation-id $chat
 
 变更参数会返回 `OPERATION_CONFLICT`，包括变更或删除之前提供的对话 ID。同一主体的另一对话无法使用相同操作 ID 再启动一个 PTY。创建权限和会话可见范围照常生效，凭据更换后也一样。客户端正常断开不会撤销已经提交的启动请求。
 
-以下示例用于在 0.4.0 上启动获准的 Windows 会话。沿用上文的对话 UUID `$chat`，另外保存创建操作 ID。Agent 需有 `create` 权限。未收到创建回复时先检查 `list`，不要为同一次操作重新生成 UUID。
+以下示例用于在 Windows 上启动获准的可见会话。沿用上文的对话 UUID `$chat`，另行保存创建操作 ID。Agent 需有 `create`、`read` 和 `open` 权限。有工作目录要求时应明确指定。未收到创建回复时先检查 `list`，同一次操作需沿用创建 ID 和有效参数，包含开窗选项及创建上下文。
 
 ```powershell
 $createOp = [guid]::NewGuid().ToString()
-$created = vt-bridge new --conversation-id $chat --operation-id $createOp --program powershell.exe -- -NoLogo -NoProfile | ConvertFrom-Json
+$created = vt-bridge new --conversation-id $chat --operation-id $createOp --attach --program powershell.exe -- -NoLogo -NoProfile | ConvertFrom-Json
 if ($LASTEXITCODE) { throw 'Check the original broker and list sessions before retrying' }
 $created.id
+$created.view
+$created.attachError
 ```
+
+PTY 启动成功后即使返回 `attachError`，会话仍然存在。检查该会话并处理视图故障。以原参数重试会取回原开窗结果，不能再次启动 PTY。需要新视图时，应对已有会话调用 `open`。
 
 Broker 最多保留 4,096 条创建记录，包括等待中和已成功的操作。成功记录会一直保留到会话被忘记或淘汰后五分钟。这五分钟内原样重试会返回 `SESSION_NOT_FOUND`。无法确定启动结果时，Broker 返回 `STATE_UNKNOWN`，并保留该结果五分钟。容量耗尽时拒绝新 ID，返回 `OPERATION_LIMIT`。明确的校验或启动错误可以修正，但已消耗的引用不会恢复。内存记录含标识符、带密钥的参数摘要，以及等待、结果和过期元数据。记录过期或 Broker 重启后，该 ID 不再保证去重。发起新操作前先查看会话清单。

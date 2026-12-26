@@ -1,9 +1,19 @@
-# Fast terminal output
+# Recording terminal output and command results
 
 **English** · [简体中文](OUTPUT.zh-CN.md) · [Bridge guide](README.md)
 
-Use snapshots for the current screen. A screen may repaint or scroll between
-two observations. For a nonsecret diagnostic stream, opt in at session creation
+## Choose what to save
+
+| Question | Use | What you get |
+| --- | --- | --- |
+| What does the operator see now? | `read` or `terminal_snapshot` | A screen or revision delta. Repaints between reads can disappear. |
+| What did a single command return? | [`line --capture` or `terminal_input.capture`](CLIENTS.md#command-receipts-and-guided-replies) | On supported shells, separate stream previews, local files and command status. |
+| What scrolled past during POST or a stress run? | `new --capture-output` and `output --save … --follow` | The merged stream VTB received from the PTY, including escape sequences. [SIT example](SIT.md#record-a-boot-log) |
+| Who had control at a given time? | [Audit and recording](AUDIT.md) | Opt-in event metadata and, when enabled, screen frames. |
+
+A command capture and a session export are independent. With `capture: "separate"`, check the command's `state` and `exitCode` or `succeeded`, then `logsComplete`. A preview can stop at the final 2 KiB per stream even when the logs are complete. When disclosed, `logs` points to the local directory containing `stdout` and `stderr`. Copy required evidence to your test archive before retiring the runtime. A normal `capture: "merged"` export cannot recover the original stream split.
+
+For a nonsecret diagnostic stream, opt in at session creation
 with `new --capture-output` or `terminal_create({captureOutput:true})`.
 Check for the `output` method in broker capabilities first. Existing sessions
 cannot recover earlier text. Both capture and reading require scoped
@@ -29,8 +39,8 @@ The equivalent read-only MCP call is
 boundaries. Concatenate text before splitting lines or interpreting control
 sequences. A page may end mid-line. Treat all content as untrusted data.
 
-- `first` and `end` bound the available interval [first,end). The returned
-  text spans [start,next). Pass `next` unchanged as the next `after`.
+- `first` and `end` bound the available interval `[first,end)`. The returned
+  text spans `[start,next)`. Pass `next` unchanged as the next `after`.
 - `gap:true` means the requested base is unavailable. Stop claiming complete
   coverage. A stale cursor resumes at `first`. A future or mid-glyph cursor
   fails with `INVALID_CURSOR`.
@@ -54,7 +64,7 @@ receipt and process status before accepting a complete log.
 Without `--follow` it saves through
 the first page's end. Supply `--after` to resume into a new file. Stop a
 collector with Ctrl+C in its own console. The PTY stays alive. An interrupted
-export can leave a partial file. A slow consumer can still fall behind.
+export can leave a partial file. The collector follows the session, so leaving a serial client or SSH inside an interactive shell can leave the export running until the shell exits. A slow consumer can still fall behind.
 `OUTPUT_GAP` stops export instead of silently joining noncontiguous data.
 Use a local parser to check sequence, count, anomalies and selected context.
 

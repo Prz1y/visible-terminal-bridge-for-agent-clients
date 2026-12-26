@@ -4,7 +4,9 @@
 
 A **session** holds a running shell or other program. A **view** shows its screen. A **lease** lets one agent write to it. The broker manages all three. Use a session ID to send input and a view ID to focus or detach one window.
 
-This development build requires protocol 3. Use matching broker, viewer and adapter versions. Check `info` for [negotiated features](PROTOCOL.md#protocol-3-feature-discovery). Use a separate runtime when trying the package.
+For server validation, see the [SIT guide to SSH, serial consoles and BMC SOL](SIT.md). A [software loopback](SIT.md#try-a-loopback-without-a-board) exercises a serial client without opening a device.
+
+This guide covers **0.5.0-dev.0 with Protocol 3**. Use matching broker, viewer and adapter versions. Check `info` for [negotiated features](PROTOCOL.md#protocol-3-feature-discovery). Use a separate runtime when trying the package.
 
 - After each acquisition, read the screen and inspect any unfinished input. An agent cannot close the human writer's view.
 - Save a fresh operation UUID before each creation or input. For a missing reply, check the [operation rules](INPUT.md) before trying again.
@@ -21,12 +23,27 @@ If you [built the development package](RELEASE.md#build-and-install-as-a-user), 
 $prefix = Join-Path $env:LOCALAPPDATA 'VTB\install\0.5.0-dev.0'
 npm.cmd install --prefix $prefix --no-audit --no-fund .\visible-terminal-bridge-0.5.0-dev.0.tgz
 $cli = Join-Path $prefix 'node_modules\visible-terminal-bridge\src\cli.js'
+$env:VTB_RUNTIME_DIR = Join-Path $env:LOCALAPPDATA ("VTB\trial-" + [guid]::NewGuid().ToString('N'))
 node $cli info
 ```
 
-Then run the second demo block starting at `$env:VTB_RUNTIME_DIR`. Keep the installed `$cli` path. `info` can report `offline` before the broker starts. An authorized local `new` starts it automatically. Delegated clients need an operator to start it first.
+Resume the Windows demo at `$session = node $cli new`. Keep the installed `$cli` path and this runtime. `info` can report `offline` before the broker starts. An authorized local `new` starts it automatically. Delegated clients need an operator to start it first.
 
 For a persistent operator terminal use `node $cli start --foreground`. Keep that terminal open. In another terminal select the same runtime directory. Check `runtimeId`, `brokerInstanceId` and `health.status` before sending anything. A different broker has different sessions and grants.
+
+## Unix quick start
+
+On Linux or macOS, open an interactive shell in the `dev` repository root. This example uses a private temporary runtime and your current terminal. The Windows Terminal commands `open` and `focus` are specific to Windows.
+
+```sh
+npm ci --prefix ./bridge
+VTB_RUNTIME_DIR=$(mktemp -d "${TMPDIR:-/tmp}/vtb-demo.XXXXXXXX") || exit 1
+export VTB_RUNTIME_DIR
+node bridge/src/cli.js new --name demo --no-attach --program /bin/sh
+node bridge/src/cli.js attach demo
+```
+
+Run `echo $$` inside the shell. Press `Ctrl+]` then `d` and run `node bridge/src/tui.js`. Select `demo` and press `Enter`. The PID printed by `echo $$` should be unchanged. To finish, type `exit` in the demo shell, dismiss the final screen with `q`, leave the manager with `Q` and run `node bridge/src/cli.js stop`.
 
 ## Session manager
 
@@ -44,14 +61,16 @@ Use **Up/Down** for a live, read-only preview. Selecting a session leaves its si
 | Goal | Command |
 | --- | --- |
 | List running and closing sessions | `node $cli list --status active` |
-| Start an independent shell | `node $cli new --program cmd.exe` |
+| Start a shell without a view | `node $cli new --no-attach --program cmd.exe` |
+| Create a shell and request a window | `node $cli new --attach --hold-on-exit onError --program cmd.exe` |
+| See the original target and task labels | `node $cli list --creation-context` |
 | Open a Windows Terminal view | `node $cli open $session.id` |
 | Open another window on the same session | `node $cli open $session.id --request-id second` |
 | Use the current terminal as a viewer | `node $cli attach $session.id` |
 | Watch without sending input or resizing | `node $cli attach $session.id --read-only` |
 | Close only the selected window or tab | `node $cli close-view $view.viewId` |
 
-Open a read-only tab in the demo window, request focus, then close just that tab.
+If the demo opened a Windows Terminal window, try opening a read-only tab in it, requesting focus and closing just that tab. Skip this block if you attached in the current terminal.
 
 ```powershell
 $tab = node $cli open $session.id --tab-of $view.viewId --read-only | ConvertFrom-Json
@@ -60,13 +79,15 @@ node $cli focus $tab.viewId
 node $cli close-view $tab.viewId
 ```
 
+When creating with `--attach`, check `id` first, then `view` or `attachError`. A window failure can leave the new shell running. Open its existing ID instead of starting a duplicate. [Auto-attach and exit policies](VIEWER.md#hold-on-exit)
+
 Matching `open` requests reuse the same view. Choose a different request ID for an extra view. The first eligible interactive view controls the shared terminal size. [View lifecycle](VIEWER.md)
 
 ## Takeover and handoff
 
 Press **Ctrl+]**, release it, then press one of the keys shown on the bottom row. For example, `c Copy` freezes the screen for selection. Use `t Take over` to take control or `g Hand off` to give it back. The title carries the session and view IDs.
 
-With the viewer and `history` permission, scroll up for [local history](VIEWER.md#wheel-history) without taking control. Scroll to the bottom or press **Esc** to return live. Press **Ctrl+]** then **c** to select text at the current position or page with **PgUp/PgDn**. Use this keyboard fallback on 0.3.0, where scrolling can trigger takeover.
+With `history` permission, scroll up for [local history](VIEWER.md#wheel-history) without taking control. Scroll to the bottom or press **Esc** to return live. Press **Ctrl+]** then **c** to select text at the current position or page with **PgUp/PgDn**. For serial clients that also use `Ctrl+]`, press the prefix twice to send one literal key.
 
 | Key | Action |
 | --- | --- |
@@ -88,15 +109,19 @@ Use the idle PowerShell demo after handing off with `Ctrl+] g`. Check that the p
 ```powershell
 $id = $session.id
 $chat = [guid]::NewGuid().ToString()
-$held = node $cli acquire $id --agent demo --conversation-id $chat | ConvertFrom-Json
-if ($LASTEXITCODE) { throw 'Check who has control' }
-$screen = node $cli read $id --conversation-id $chat | ConvertFrom-Json
-if ($LASTEXITCODE -or $screen.control.generation -ne $held.control.generation) { throw 'Control changed' }
-$op = [guid]::NewGuid().ToString()
-$held.lease | node $cli line $id --conversation-id $chat --lease-stdin --generation $held.control.generation --expect $screen.revision --operation-id $op --text "Write-Output ('VTB_'+'READY')" --until VTB_READY
+$held = node $cli acquire $id --agent demo --conversation-id $chat --include-snapshot | ConvertFrom-Json
+if ($LASTEXITCODE -or -not $held.snapshot) { throw 'Check the owner and session' }
+$held.snapshot.lines
 ```
 
-Look for `reason: matched` and `VTB_READY` in the returned screen. The command builds the marker in two pieces so the echoed command cannot satisfy the wait. Check actual output or an exit code before concluding that a job succeeded.
+Inspect the displayed lines before continuing. Stop if the host, program or partial input differs from what you expect. At the idle demo prompt, submit the next block.
+
+```powershell
+$op = [guid]::NewGuid().ToString()
+$held.lease | node $cli line $id --conversation-id $chat --lease-stdin --generation $held.control.generation --expect $held.snapshot.revision --operation-id $op --text "Write-Output ('VTB_'+'READY')" --until VTB_READY --settle-quiet-ms 250
+```
+
+Look for `reason: matched` and `VTB_READY` in the returned screen. The command builds the marker in two pieces so the echoed command cannot satisfy the wait. `settled` says whether the screen reached the requested quiet interval after the match. Check actual output or an exit code before concluding that a job succeeded.
 
 ```powershell
 node $cli operation-status $id --conversation-id $chat --operation-id $op
@@ -164,7 +189,7 @@ To close a running session over MCP, obtain explicit authorization and pass its 
 
 | Symptom | Check |
 | --- | --- |
-| No visible window | `new` creates a session. Use `open` on Windows or `attach` in a real terminal. Check `wt.exe` and avoid semicolons in launch paths. |
+| No visible window | Look for `attachError` or an existing session in `list`. Use `new --attach` on Windows for a new session, `open` for an existing one or `attach` in the current terminal. Check `wt.exe` and avoid semicolons in launch paths. |
 | View opens behind another window | Inspect `focused` and `reason`. Windows may refuse foreground focus. Select the tab yourself. |
 | Empty list or `FORBIDDEN` | Compare runtime, instance pin, grant and exact session ID. A grant starts with an empty scope unless the operator selects sessions. |
 | `CONVERSATION_REQUIRED` | Pass this chat’s original UUID. Never drop the binding to retry. |

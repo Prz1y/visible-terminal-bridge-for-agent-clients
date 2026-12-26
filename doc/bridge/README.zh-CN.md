@@ -4,7 +4,9 @@
 
 先分清三个概念。**会话**里跑着 Shell 或 SSH，**视图**是你看见的窗口，**租约**决定当前哪个 Agent 能输入。Broker 负责管理它们。运行命令用会话 ID，切换或关闭某个窗口用视图 ID。
 
-开发版使用协议 3。Broker、查看器和适配器应使用匹配版本。先通过 `info` 查看[已协商的能力](PROTOCOL.zh-CN.md#协议-3-特性发现)，试用时请单独选用运行目录。
+做服务器验证时，可以直接看 [SIT 现场的 SSH、串口和 BMC SOL 用法](SIT.zh-CN.md)。没有实物也可以用[软件回环](SIT.zh-CN.md#没有板卡也能试的回环练习)检查串口工具和日志导出。
+
+本指南适用于 **0.5.0-dev.0 开发版，协议 3**。Broker、查看器和适配器应使用匹配版本。先通过 `info` 查看[已协商的能力](PROTOCOL.zh-CN.md#协议-3-特性发现)，试用时请单独选用运行目录。
 
 - 每次取得租约后都要读屏，检查上一位操作人是否留下半条命令。Agent 不能关闭人类正在控制的窗口。
 - 每次创建会话或发送输入前分别保存新的操作 UUID。收不到回执时，先核对[对应的去重规则](INPUT.zh-CN.md)和实际结果。
@@ -21,12 +23,27 @@
 $prefix = Join-Path $env:LOCALAPPDATA 'VTB\install\0.5.0-dev.0'
 npm.cmd install --prefix $prefix --no-audit --no-fund .\visible-terminal-bridge-0.5.0-dev.0.tgz
 $cli = Join-Path $prefix 'node_modules\visible-terminal-bridge\src\cli.js'
+$env:VTB_RUNTIME_DIR = Join-Path $env:LOCALAPPDATA ("VTB\trial-" + [guid]::NewGuid().ToString('N'))
 node $cli info
 ```
 
-接着从首页第二个代码块的 `$env:VTB_RUNTIME_DIR` 那一行开始执行，保留刚刚设置的 `$cli`。首次运行 `info` 时看到 `offline` 是正常的。本地操作者使用 `new` 可以自动启动 Broker。使用委派凭据的客户端需要先等操作者启动 Broker。
+继续首页的 Windows 演示时，从 `$session = node $cli new` 开始，沿用刚才设置的 `$cli` 和运行目录。首次运行 `info` 时看到 `offline` 是正常的。本地操作者使用 `new` 可以自动启动 Broker。使用委派凭据的客户端需要先等操作者启动 Broker。
 
 如果客户端退出时会连带关闭后台进程，请在单独的 PowerShell 里运行 `node $cli start --foreground` 并保留该窗口。其他窗口使用相同的运行目录。操作前核对 `runtimeId`、`brokerInstanceId` 和 `health.status`，避免连到另一个实例。
+
+## 在 Linux 和 macOS 上试用
+
+在 `dev` 仓库根目录打开交互式 Shell。下面的命令使用独立的临时运行目录，在当前终端里进入会话。`open` 和 `focus` 用于管理 Windows Terminal 窗口。
+
+```sh
+npm ci --prefix ./bridge
+VTB_RUNTIME_DIR=$(mktemp -d "${TMPDIR:-/tmp}/vtb-demo.XXXXXXXX") || exit 1
+export VTB_RUNTIME_DIR
+node bridge/src/cli.js new --name demo --no-attach --program /bin/sh
+node bridge/src/cli.js attach demo
+```
+
+在演示 Shell 输入 `echo $$`。按 `Ctrl+]` 再按 `d` 离开视图，运行 `node bridge/src/tui.js`，选中 `demo` 后按 `Enter`。再次执行 `echo $$`，进程号应保持不变。结束演示时，在演示 Shell 中输入 `exit`，用 `q` 关闭最终画面，按 `Q` 离开管理器，最后执行 `node bridge/src/cli.js stop`。
 
 ## 会话管理器
 
@@ -44,14 +61,16 @@ node $cli info
 | 你想做什么 | 命令 |
 | --- | --- |
 | 查看运行中和正在关闭的会话 | `node $cli list --status active` |
-| 创建一个独立的 CMD 会话 | `node $cli new --program cmd.exe` |
+| 只创建一个 CMD 会话 | `node $cli new --no-attach --program cmd.exe` |
+| 创建会话并请求打开窗口 | `node $cli new --attach --hold-on-exit onError --program cmd.exe` |
+| 查看创建时填写的目标和任务标签 | `node $cli list --creation-context` |
 | 在 Windows Terminal 中打开已有会话 | `node $cli open $session.id` |
 | 给同一会话再开一个窗口 | `node $cli open $session.id --request-id second` |
 | 在当前终端里查看和操作 | `node $cli attach $session.id` |
 | 只旁观，不输入也不改变共享终端尺寸 | `node $cli attach $session.id --read-only` |
 | 只关选中的窗口或标签页 | `node $cli close-view $view.viewId` |
 
-下面的例子在演示窗口里加一个只读标签页，切换过去，再单独关掉它。
+如果演示已经成功打开独立的 Windows Terminal 窗口，下面的例子可以给它加一个只读标签页，切换过去，再单独关掉标签页。使用当前终端手动连接时，请跳过这段。
 
 ```powershell
 $tab = node $cli open $session.id --tab-of $view.viewId --read-only | ConvertFrom-Json
@@ -60,13 +79,15 @@ node $cli focus $tab.viewId
 node $cli close-view $tab.viewId
 ```
 
-相同的 `open` 请求会复用视图。需要额外窗口时，换一个请求 ID。第一个有尺寸调整权限的交互视图决定共享终端的行列数。[视图与尺寸规则](VIEWER.zh-CN.md)
+使用 `--attach` 时先检查会话 `id`，再看 `view` 或 `attachError`。即使开窗失败，Shell 也可能已经在运行。用原会话 ID 重新开窗，避免重复启动。[自动开窗与退出保留](VIEWER.zh-CN.md#退出后保留视图)
+
+匹配条件相同的 `open` 会复用已有视图。另开窗口时请换用新的请求 ID。第一个有权限的交互视图控制共享终端尺寸。[视图生命周期](VIEWER.zh-CN.md)
 
 ## 接管与交还
 
 **先按 `Ctrl+]`，松开后再按底栏列出的一个键。** `c Copy` 会冻结画面，方便选中文字。按 `t Take over` 接管，接管后按 `Ctrl+]` 再按 `g Hand off` 交还。窗口标题里保留了会话和视图的 ID。
 
-使用查看器且具备 `history` 权限时，向上滚动鼠标就能[回看历史](VIEWER.zh-CN.md#滚轮回看)，不会抢走控制权。向下滚到底或按 **Esc** 返回实时画面。按 **Ctrl+]** 再按 **c** 可在当前位置选中文字，或用 **PgUp/PgDn** 翻页。0.3.0 里的滚轮可能触发接管，建议使用这组备用快捷键。
+使用查看器且具备 `history` 权限时，向上滚动鼠标就能[回看历史](VIEWER.zh-CN.md#滚轮回看)，不会抢走控制权。向下滚到底或按 **Esc** 返回实时画面。按 **Ctrl+]** 再按 **c** 可在当前位置选中文字，或用 **PgUp/PgDn** 翻页。串口客户端也使用 `Ctrl+]` 时，连按两次这个组合键即可向它发送一次 `Ctrl+]`。
 
 | 按键 | 作用 |
 | --- | --- |
@@ -90,15 +111,19 @@ node $cli close-view $tab.viewId
 ```powershell
 $id = $session.id
 $chat = [guid]::NewGuid().ToString()
-$held = node $cli acquire $id --agent demo --conversation-id $chat | ConvertFrom-Json
-if ($LASTEXITCODE) { throw 'Check who has control' }
-$screen = node $cli read $id --conversation-id $chat | ConvertFrom-Json
-if ($LASTEXITCODE -or $screen.control.generation -ne $held.control.generation) { throw 'Control changed' }
-$op = [guid]::NewGuid().ToString()
-$held.lease | node $cli line $id --conversation-id $chat --lease-stdin --generation $held.control.generation --expect $screen.revision --operation-id $op --text "Write-Output ('VTB_'+'READY')" --until VTB_READY
+$held = node $cli acquire $id --agent demo --conversation-id $chat --include-snapshot | ConvertFrom-Json
+if ($LASTEXITCODE -or -not $held.snapshot) { throw 'Check the owner and session' }
+$held.snapshot.lines
 ```
 
-检查返回结果里是否有 `reason: matched`，屏幕里是否出现了 `VTB_READY`。命令把标记拆开拼接，避免把命令回显当成结果。实际任务是否成功，还要看命令输出或退出码。
+先看清上面打印的屏幕。主机、前台程序与预期不符，或当前行有未提交的输入时，请停在这里。确认演示 Shell 的提示符空闲，再提交下面一段。
+
+```powershell
+$op = [guid]::NewGuid().ToString()
+$held.lease | node $cli line $id --conversation-id $chat --lease-stdin --generation $held.control.generation --expect $held.snapshot.revision --operation-id $op --text "Write-Output ('VTB_'+'READY')" --until VTB_READY --settle-quiet-ms 250
+```
+
+检查返回结果里是否有 `reason: matched`，屏幕里是否出现了 `VTB_READY`。命令把标记拆开拼接，避免把命令回显当成结果。`settled` 说明匹配后画面是否达到了要求的静默时长。实际任务是否成功，还要看命令输出或退出码。
 
 ```powershell
 node $cli operation-status $id --conversation-id $chat --operation-id $op
@@ -166,7 +191,7 @@ node $cli output $logs.id --save $path --follow
 
 | 现象 | 检查方法 |
 | --- | --- |
-| 建了会话却没弹窗 | `new` 只建会话。Windows 用 `open` 弹窗，也可以在当前终端 `attach`。检查 `wt.exe` 是否可用，启动路径里避免分号。 |
+| 建了会话却没弹窗 | 先查 `attachError` 和 `list`。Windows 新建时用 `new --attach`，已有会话用 `open`，也可以在当前终端 `attach`。检查 `wt.exe` 是否可用，启动路径里避免分号。 |
 | 窗口没到前台 | 查看 `focused` 和 `reason`。Windows 可能拒绝置前，可以手动选中窗口或标签页。 |
 | 列表为空或返回 `FORBIDDEN` | 核对运行目录、实例 ID、授权范围和会话 UUID。没有指定会话范围时，新凭据默认看不到已有会话。 |
 | `CONVERSATION_REQUIRED` | 传入本对话原有的 UUID。不要省略绑定参数重试。 |

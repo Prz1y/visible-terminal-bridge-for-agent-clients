@@ -2,7 +2,13 @@
 
 [English](VIEWER.md) · **简体中文** · [桥接器指南](README.zh-CN.md)
 
-使用获准的凭据，在桥接器包目录执行以下命令，选择与会话相同的运行目录。使用匹配的协议 3 版本。查看器使用 Broker 提供的[结构化屏幕](SCREEN.zh-CN.md)、输入仲裁和披露策略。较早的候选版本可能缺少所需的网格、控制和视图元数据。
+**会话**负责运行程序，**视图**负责显示和操作。多一个人看同一屏，就加一个视图。想要在 SSH 测试时[另外看串口输出](SIT.zh-CN.md)，就再建一个会话。
+
+在源码 `bridge/` 或安装包根目录运行下面的示例，使用协议 3 的配套客户端、已获授权的凭据和目标会话的运行目录。以下假设已有名为 `demo` 的会话。重名时请用准确的会话 UUID。查看器呈现 Broker 的[结构化屏幕](SCREEN.zh-CN.md)。
+
+## 打开窗口或标签页
+
+每个终端选一条命令执行。第一条只旁观，无法输入或调整共享尺寸。第二条允许有权限的人接管。
 
 ```powershell
 node src/cli.js attach demo --read-only
@@ -13,8 +19,9 @@ node src/cli.js attach demo
 
 ```powershell
 $a = node src/cli.js open demo | ConvertFrom-Json
-if ($a.state -ne 'attached') { throw $a.reason }
+if ($LASTEXITCODE -or $a.state -ne 'attached') { throw 'Check the demo session and window' }
 $watch = node src/cli.js open demo --tab-of $a.viewId --read-only | ConvertFrom-Json
+if ($LASTEXITCODE -or $watch.state -ne 'attached') { throw 'Check the host window and tab' }
 node src/cli.js list
 node src/cli.js focus $watch.viewId
 node src/cli.js close-view $watch.viewId
@@ -24,10 +31,15 @@ Windows Broker 依次检查 `VTB_WT_PATH` 指定的 `wt.exe` 本地绝对路径�
 
 ## 创建时自动打开视图
 
+这条命令创建会话并申请窗口，异常退出时保留最终画面。若开窗失败，保留 `$task.id`，用 `node src/cli.js open $task.id` 重新打开已有会话。
+
 ```powershell
-$a = node src/cli.js new --name task --attach --hold-on-exit onError | ConvertFrom-Json
-$b = node src/cli.js new --name watch --attach --tab-of $a.view.viewId --read-only | ConvertFrom-Json
+$task = node src/cli.js new --name task --attach --hold-on-exit onError | ConvertFrom-Json
+if ($LASTEXITCODE) { throw 'Check the session list before retrying' }
+if ($task.attachError) { $task.attachError } else { $task.view }
 ```
+
+首个窗口打开后，用 `new --attach --tab-of $task.view.viewId` 可以给另一个程序新建标签页。如果是想旁观**同一个**程序，用 `open $task.id --tab-of $task.view.viewId --read-only`。
 
 设置 `VTB_AUTO_ATTACH=1`（或 `true`）可以默认启用 CLI `new` 和 MCP `terminal_create` 的创建时开窗。CLI 的 `--attach` 和 `--no-attach` 可以覆盖此默认值。MCP 的启动参数 `--auto-attach` 可直接启用，即使环境变量设为关闭。MCP 调用中的显式 `attach: true` 或 `attach: false` 优先。关闭值为 `0` 和 `false`。启用开窗时可在 `attachOptions` 中指定 `tabOf`、`readOnly` 和 `requestId`。
 
@@ -83,13 +95,15 @@ Broker 在所有已退出会话中至多自动保留 `VTB_RETAIN_VIEWS` 个窗�
 
 如果回看时程序退出或 PTY 丢失，保留的手动或自动窗口会退出冻结状态，显示最后可用的画面。PTY 丢失时无法确认退出码。
 
-需要选中文字时，先按 **Ctrl+]**，松开后按 **c**，就能在当前位置进入复制模式，暂停鼠标上报。选中文字后用宿主终端的复制命令。也可以从实时画面直接用这个快捷键。用 **PgUp/PgDn** 翻页，按 **Esc** 返回实时画面。使用 0.3.0 或宿主不支持滚轮回看时，请用这组快捷键。
+需要选中文字时，先按 **Ctrl+]**，松开后按 **c**，就能在当前位置进入复制模式，暂停鼠标上报。选中文字后用宿主终端的复制命令。也可以从实时画面直接用这个快捷键。用 **PgUp/PgDn** 翻页，按 **Esc** 返回实时画面。如果宿主不支持滚轮回看，请用这组快捷键。
 
 滚轮回看需要宿主支持 SGR 鼠标上报，并且程序使用普通屏幕。私密会话和备用屏幕不提供滚轮历史。横向滚动会被忽略。即使你已接管，滚轮报告也不会传给 TUI。
 
 在 Windows 上，Node 20 等旧版本进入原始输入模式后可能丢弃鼠标报告。查看器会在这类版本上调用一次 Windows PowerShell，只为自己的控制台输入句柄启用 VT 输入，不修改 Windows Terminal 设置。如果底栏显示 `Wheel unavailable`，键盘仍然可用，按 **Ctrl+]** 再按 **c**，用 **PgUp/PgDn** 翻页。
 
 ## 键盘和内容披露
+
+使用 [miniterm](SIT.zh-CN.md#串口控制台) 时，想保留连接就按 `Ctrl+] d` 离开视图。要用默认按键退出 miniterm，先接管，再连按两次 `Ctrl+]`。第一次进入 VTB 快捷键模式，第二次才把一个 `Ctrl+]` 发给串口程序。
 
 底栏的两组快捷键共用一个前缀。看到 `Ctrl+] c Copy  t Take over` 时，先按 **Ctrl+]**，松开后按 **c** 进入复制模式，或按 **t** 接管。接管后，`t Take over` 会换成 `g Hand off`。窄窗口优先保留控制者和接管或交还提示，名称末尾的 `~` 表示已缩短。`YOU` 表示你已接管，`HUMAN` 表示另一个窗口的人正在操作，`HUMAN OFFLINE` 表示该窗口已断开。只读视图提示查看历史。私密视图持续显示 `PRIVATE`。
 

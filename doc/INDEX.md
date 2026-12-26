@@ -2,26 +2,30 @@
 
 **English** · [简体中文](INDEX.zh-CN.md) · [Project home](../README.md) · [0.4.0 downloads](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/releases/tag/v0.4.0)
 
-Start with the [Windows demo](../README.md#try-it-on-windows-11). It creates a local PowerShell session so you can see a handoff before connecting to any server.
+This is the **0.5.0-dev.0** guide for Protocol 3. Using the installed **0.4.0** release? Follow the [Protocol 2 documentation](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/blob/v0.4.0/doc/INDEX.md) for that version.
 
-## Versions and upgrades
+## First session
 
-These guides cover the protocol 3 development branch. [Build from source](bridge/RELEASE.md#build-and-install-as-a-user) in a separate runtime. The stable 0.4.0 download above uses protocol 2 and requires its own matching clients.
-
-If several chats share an agent grant, see [per-chat UUIDs](bridge/INPUT.md#sharing-a-client-across-conversations), [optional enforcement](bridge/ACCESS.md#shared-agent-grants) and [creation retries](bridge/INPUT.md#once-per-terminal-creation).
-
-[Changes after RC.3](DEV-AFTER-RC3.md) · [Managed grants](bridge/BINDINGS.md) · [Windows PTY recovery](bridge/RECOVERY.md)
+- [Windows 11](../README.md#try-it-on-windows-11) · [Linux and macOS](bridge/README.md#unix-quick-start) · [Browse sessions with vtbtui](bridge/README.md#session-manager)
+- [SIT lab guide](bridge/SIT.md) · [SSH](bridge/SIT.md#ssh-to-a-test-host) · [Serial loopback without a board](bridge/SIT.md#try-a-loopback-without-a-board) · [BMC SOL](bridge/SIT.md#bmc-serial-over-lan)
 
 ## Choose your task
 
 | Goal | Guide |
 | --- | --- |
-| Use a terminal, switch control or capture a test log | [Bridge commands and shortcuts](bridge/README.md) |
+| Take control or watch without typing | [Window actions and shortcuts](bridge/README.md#takeover-and-handoff) · [Wheel history](bridge/VIEWER.md#wheel-history) |
+| Check a single command or follow a boot log | [Command receipts and guided replies](bridge/CLIENTS.md#command-receipts-and-guided-replies) · [Continuous terminal export](bridge/OUTPUT.md#drain-a-long-stream-locally) |
 | Connect Codex | [Installation and first handoff](codex/README.md) · [English skill](../codex/SKILL.md) · [Native terminal](../codex/references/native-terminal.md) |
 | Connect Google Antigravity | [MCP configuration](antigravity/README.md) · [English skill](../antigravity/visible-terminal-bridge/SKILL.md) · [Example rule](antigravity/visible-terminal-bridge.example.md) |
 | Connect another agent | [Choose an interface and generate a scoped configuration](AGENT-INTEGRATION.md) |
 | Understand the architecture | [Trace a command from the agent to the PTY](HOW-IT-WORKS.md) |
 | Build a client or frontend | [Operation map and acceptance checklist](ADAPTER-REFERENCE.md) · [Reference client](../bridge/examples/client.mjs) |
+
+## Versions and upgrades
+
+Build [from source](bridge/RELEASE.md#build-and-install-as-a-user) in a separate directory and keep matching clients, broker and viewer together. Start with [managed grants](bridge/BINDINGS.md) for long-lived clients. [Windows PTY recovery](bridge/RECOVERY.md) covers surviving helpers after a crash. [RC.3 to 0.3.0](DEV-AFTER-RC3.md) is an archived migration note.
+
+For several chats in one agent application, see [per-chat UUIDs](bridge/INPUT.md#sharing-a-client-across-conversations), [optional enforcement](bridge/ACCESS.md#shared-agent-grants) and [creation retries](bridge/INPUT.md#once-per-terminal-creation).
 
 ## Technical guides
 

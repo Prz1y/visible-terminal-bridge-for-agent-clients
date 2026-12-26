@@ -2,7 +2,9 @@
 
 [English](RELEASE.md) · **简体中文** · [桥接器指南](README.zh-CN.md)
 
-以下构建步骤适用于协议 3 的开发分支。需要正式版 0.4.0 时，请单独使用[协议 2 的发布包和文档](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/tree/v0.4.0)。
+下面从 `dev` 构建 **0.5.0-dev.0 开发版（协议 3）**。使用 **0.4.0 正式版（协议 2）** 时，请查看[发布包](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/releases/tag/v0.4.0)和[配套安装指南](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/blob/v0.4.0/doc/bridge/RELEASE.zh-CN.md)。
+
+第一次试用可以[直接运行源码](README.zh-CN.md#启动与安装)。想要一份带离线手册的独立安装时，再按下面的步骤打包。
 
 Broker、适配器和查看器应使用匹配版本。启用写入前用 `info` 核对[协议特性](PROTOCOL.zh-CN.md#协议-3-特性发现)、版本和实例。试用时选择新的安装目录和私有运行目录。
 
@@ -15,23 +17,29 @@ npm ci
 npm run package -- ../release-0.5.0-dev.0
 ```
 
-每次选择新的输出目录，其中会生成已整理的包目录和压缩包。npm 报告完整性信息、文件数和版本。压缩包含依赖锁定文件、许可证、运行源码、公开 JSON Schema、参考客户端和协议指南。源码中的手册位于 `doc/bridge/`，打包脚本将手册复制到安装包根目录。从源码构建时，保留与 `bridge/` 同级的 `doc/`。测试夹具、运行时工作文件和开发依赖不打入压缩包。发布需由操作员另行执行。
+每次选择新的输出目录，其中会生成已整理的包目录和压缩包。构建脚本会输出完整性信息、文件数和版本。压缩包含依赖锁定文件、许可证、运行源码、公开 JSON Schema、参考客户端和协议指南。源码中的手册位于 `doc/bridge/`，打包脚本将手册复制到安装包根目录。从源码构建时，保留与 `bridge/` 同级的 `doc/`。测试夹具、运行时工作文件和开发依赖不打入压缩包。发布需由操作员另行执行。
 
 以下 PowerShell 示例把压缩包安装到用户拥有的新目录。按实际情况替换路径和版本，每个版本单独安装。
 
 ```powershell
-$prefix = Join-Path $env:LOCALAPPDATA 'VTB/install/0.5.0-dev.0'
-npm install --prefix $prefix --no-audit --no-fund ../release-0.5.0-dev.0/visible-terminal-bridge-0.5.0-dev.0.tgz
-$vtb = Join-Path $prefix 'node_modules/.bin/vt-bridge.cmd'
-& $vtb --help
+$prefix = Join-Path $env:LOCALAPPDATA 'VTB\install\0.5.0-dev.0'
+npm.cmd install --prefix $prefix --no-audit --no-fund ..\release-0.5.0-dev.0\visible-terminal-bridge-0.5.0-dev.0.tgz
+if ($LASTEXITCODE) { throw 'Package installation failed' }
+$env:VTB_RUNTIME_DIR = Join-Path $env:LOCALAPPDATA ("VTB\trial-" + [guid]::NewGuid().ToString('N'))
+$vtb = Join-Path $prefix 'node_modules\.bin\vt-bridge.cmd'
+$tui = Join-Path $prefix 'node_modules\.bin\vtbtui.cmd'
+& $vtb info
+& $tui --help
 ```
 
-Unix 同样使用 `npm install --prefix`，指定用户拥有的绝对路径。可执行文件为 `<prefix>/node_modules/.bin/vt-bridge`。两个平台的公开 Node 入口都是 `<prefix>/node_modules/visible-terminal-bridge/src/cli.js`。将此路径填入 CLI 或 stdio MCP 客户端配置，无须修改系统 PATH。
+首次启动前，`info` 可能显示 Broker 离线。先核实包版本和新的运行目录，再在同一个 PowerShell 里运行 `& $vtb start` 和 `& $tui` 打开[会话管理器](README.zh-CN.md#会话管理器)。按 `Q` 退出管理器。确认试用实例空闲后，用 `& $vtb stop` 停止它。安装目录下的 `node_modules/visible-terminal-bridge/` 包含离线文档和[中英文 SIT 指南](SIT.zh-CN.md)。
+
+Unix 同样使用 `npm install --prefix`，指定用户拥有的绝对路径。命令行入口为 `<prefix>/node_modules/.bin/vt-bridge`，会话管理器为 `<prefix>/node_modules/.bin/vtbtui`。两个平台的公开 Node 入口都是 `<prefix>/node_modules/visible-terminal-bridge/src/cli.js`。将此路径填入 CLI 或 stdio MCP 客户端配置，无须修改系统 PATH。
 
 试用时选择新的私有运行目录。启用写入前通过 [Broker 发现](BROKER.zh-CN.md)核对路径、版本和实例。[为每个客户端单独授权](ACCESS.zh-CN.md)，按[交接流程](CLIENTS.zh-CN.md)操作。升级前保留所需证据，迁移活动工作需要操作员授权。旧 Broker 空闲后用匹配的旧 CLI 停止它。确认注册信息已移除，再启动新 Broker、重签普通授权、更新实例锁定和客户端设置。[托管授权](BINDINGS.zh-CN.md)可在原私有运行目录内重签。现有实例不会被在线替换。验收完成前保留旧安装目录。确认 `$prefix` 指向已停用的安装后，可执行以下卸载命令。
 
 ```powershell
-npm uninstall --prefix $prefix visible-terminal-bridge
+npm.cmd uninstall --prefix $prefix visible-terminal-bridge
 ```
 
 ## 独立参考客户端
@@ -58,6 +66,7 @@ node examples/client.mjs recording SESSION_UUID
 | Linux 和 macOS | 真实 Unix PTY、shell、套接字所有权及权限、信号退出、残留套接字恢复、连接与重连。逐台记录。 |
 | CLI 与 MCP | 一致的协议 Schema 导出、官方 stdio SDK、独立客户端、授权隔离、租约与操作时限、私密屏幕、只读事件与回放。 |
 | 远程 | 先运行可选 SSH 回环。双机验收还需验证端点和来源限制、中断传输、目标上仍存活的同一 PTY，以及人工交接后重新读取。 |
-| 安装 | 全新用户安装目录、命令入口和 Schema、真实 PTY 的带条件写入、活动会话阻止停机、正常关闭及仅卸载目标版本。 |
+| 安装 | 全新用户安装目录、两个命令入口、双语指南、Schema、真实 PTY 的带条件写入、活动会话阻止停机、正常关闭及仅卸载目标版本。 |
+| 硬件实验室 | [串口软件回环](SIT.zh-CN.md#没有板卡也能试的回环练习)用于检查终端客户端和日志链路。测试计划要求的物理 UART、BMC SOL 或跨机测试应分别留存证据。 |
 
-源码 CI 矩阵覆盖 Windows、Linux 和 macOS 的 Node 20、24、26。它运行原生套件、公开 CLI 和 MCP、独立参考客户端及包安装测试。三个系统都测试托管授权。Windows 任务另测按需启用的 PTY 恢复，包括无人认领时过期。Node 24 任务还运行可选的 OpenSSH 回环。桌面界面和真实远程目标需操作员另行核验。不能仅凭 CI 矩阵的配置判定某平台通过。记录准确提交、套件命令和实测结果，间歇性回归还应保留初次失败证据。
+源码 CI 矩阵覆盖 Windows、Linux 和 macOS 的 Node 20、24、26。它运行原生套件、公开 CLI 和 MCP、独立参考客户端及包安装测试。三个系统都测试托管授权。Windows 任务另测按需启用的 PTY 恢复，包括无人认领时过期。Node 24 任务还运行可选的 OpenSSH 回环。请查阅各项跳过记录。包括 macOS 在内，Bash 命令分流都要求 Bash 5 或更高版本。桌面界面和真实远程目标需操作员另行核验。不能仅凭 CI 矩阵的配置判定某平台通过。记录准确提交、套件命令和实测结果，间歇性回归还应保留初次失败证据。

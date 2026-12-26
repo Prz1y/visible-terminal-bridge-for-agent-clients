@@ -17,8 +17,8 @@ submitted requests.
 
 Use a stable, unique [conversation UUID](INPUT.md#sharing-a-client-across-conversations)
 for each chat sharing an application. Check `access.requireConversation`
-for the [shared agent policy](ACCESS.md#shared-agent-grants). In 0.4.0
-an operator may opt in with `--require-conversation`. Missing IDs on the
+for the [shared agent policy](ACCESS.md#shared-agent-grants). An operator
+can enable it with `--require-conversation`. Missing IDs on the
 covered agent calls return `CONVERSATION_REQUIRED`. Include the ID
 on creation when `create.conversationId` is available and across all lease, handoff read,
 write and receipt calls. Save the original lease before sending input.
@@ -39,13 +39,14 @@ PTYs. Neither option authorizes automatic input replay.
    independently. Only use local paths for local tools.
 2. Use `list --status active` and snapshot the exact UUID. Check machine
    identity, occupancy, prompt or TUI and control before sending input. An
-   attached read-only view is for observation. `attach` runs in the current
-   interactive terminal. `open` / `terminal_attach` requests a desktop view.
-3. Obtain a lease for the intended principal, read the screen again after
-   every acquisition and pass the current generation. Renew before expiry while
-   authorized. A successful submission confirms local input. Verify remote
-   exit codes separately. On human takeover stop writing. Wait for explicit
-   grant before obtaining a new lease. Leave unfinished input intact.
+   attached read-only view is for observation. Read `createdBy` to identify the
+   authenticated creator and `control` for the current controller. `attach` runs in
+   the current interactive terminal. `open` / `terminal_attach` requests a desktop view.
+3. Obtain a lease for the intended principal. Use `includeSnapshot` on acquisition
+   or read again under the new lease, then pass the current generation and inspected
+   revision with input. Renew before expiry while authorized. On human takeover
+   stop writing. Wait for explicit grant before obtaining a new lease. Leave
+   unfinished input intact.
 
 For session identification when creating a PTY, `new --target LABEL --remote-task LABEL`
 and MCP `terminal_create` with `creationContext: {target, remoteTask}` accept optional
@@ -53,21 +54,45 @@ public creation labels. Inspect them with `list --creation-context` or MCP
 `terminal_list` with `creationContext: true`. These are declarations at creation.
 Continue to verify the actual target and current task before sending input.
 
+On Windows, `new --attach` or MCP `terminal_create` with `attach: true` also
+opens a view. For a tab, specify `--tab-of VIEW_UUID` or
+`attachOptions: {tabOf: VIEW_UUID}` respectively. An `attachError` can accompany
+successful PTY creation. Check the returned session ID and view outcome before
+trying `open` or creating anything else. The default attachment policy is off.
+`VTB_AUTO_ATTACH=1`, or the MCP startup switch `--auto-attach`, enables a default
+that the individual request can override using `--no-attach` or `attach: false`.
+See [creation and attachment](VIEWER.md#create-and-open-together) for details.
+
+To continue work later or hand control to a human, release the lease without
+closing the PTY. Detach a view with `close-view VIEW_UUID` only when authorized.
+To end an authorized session as an agent, pipe the current lease to
+`close UUID --confirm --stdin` with the verified session UUID and its conversation
+ID when bound.
+`closeRequested: true` in the adapter reply records the caller's request. Inspect
+`pending`, `status` and `exit` to determine the session lifecycle outcome.
+
 Example in PowerShell for an authorized, idle local PowerShell session.
 Set `$id` to a verified session UUID. Generate `$chat` once for this chat and
 reuse it on later calls. Keep lease values in memory.
 
 ```powershell
 $chat = [guid]::NewGuid().ToString()
-$held = vt-bridge acquire $id --agent review --conversation-id $chat --ttl-ms 60000 | ConvertFrom-Json
+$held = vt-bridge acquire $id --agent review --conversation-id $chat --ttl-ms 60000 --include-snapshot | ConvertFrom-Json
 if ($LASTEXITCODE) { throw 'Could not acquire input' }
-$screen = vt-bridge read $id --conversation-id $chat --structured | ConvertFrom-Json
-if ($LASTEXITCODE -or $held.control.generation -ne $screen.control.generation) { throw 'Read control again' }
+$held.snapshot.lines
+```
+
+Inspect the returned prompt. When it is ready, submit a fresh marker and
+observe it through the same lease. Generate a new operation UUID for each write.
+
+```powershell
 $gen = $held.control.generation
 $op = [guid]::NewGuid().ToString()
-$held.lease | vt-bridge line $id --conversation-id $chat --lease-stdin --generation $gen --operation-id $op --expect $screen.revision --text "Write-Output ('VTB_'+'READY')" --until VTB_READY
+$tag = $op.Substring(0,8)
+$marker = 'VTB_' + $tag
+$op
+$held.lease | vt-bridge line $id --conversation-id $chat --lease-stdin --generation $gen --operation-id $op --expect $held.snapshot.revision --text "Write-Output ('VTB_'+'$tag')" --until $marker --settle-quiet-ms 200
 vt-bridge operation-status $id --conversation-id $chat --operation-id $op
-$held.lease | vt-bridge renew $id --conversation-id $chat --generation $gen --lease-stdin
 $held.lease | vt-bridge release $id --conversation-id $chat --lease-stdin
 ```
 
@@ -87,16 +112,24 @@ instance. `operation-status` looks up input receipts only.
 
 ## Command receipts and guided replies
 
-Use the local adapter with a matching Broker. Both options extend
-`terminal_input`. Inspect a new handoff screen before sending anything.
-Pass its exact session UUID, lease, generation, `expectRevision`, conversation
-binding and a new operation UUID. The adapter never acquires control for you.
-A passive preview cannot acknowledge a handoff.
+Command capture and guided replies extend MCP `terminal_input`. Command capture
+is also available as CLI `line --capture`. Both require a local adapter connected to a
+local broker, even when a shell within its PTY is logged into another host. Use
+an active, public session in the normal screen buffer and an approved input
+lease. Inspect a new handoff screen, then pass its exact session UUID, lease,
+generation, `expectRevision`, conversation binding and a fresh operation UUID.
+Only `observe.timeoutMs` may accompany these options, from 200 to 300,000 ms.
+Defaults are 15,000 ms for MCP assisted input and 10,000 ms for CLI capture.
+The adapter checks the screen and ownership before sending anything. A passive
+preview cannot acknowledge a handoff.
 
 ### Capture a foreground command
 
-For a nonsecret foreground line, add `capture`. The command still runs in the
-visible terminal. A wrapper separates output before the PTY combines it.
+For a nonsecret foreground line add `capture`. The command still runs in the
+visible terminal. A wrapper separates the output before it reaches the PTY.
+This feature requires `history` permission and reserves a new private operation
+directory. It works independently of the session's optional `captureOutput`
+ring.
 Use ordinary input for full-screen, interactive, self-redirecting or background
 programs. PowerShell accepts single cmdlets or native .exe/.com invocations
 with scalar arguments in FullLanguage mode. The host execution policy must
@@ -109,8 +142,8 @@ and may be retained in shell history. Keep secrets out of the command.
 
 | Mode | When to use it |
 | --- | --- |
-| `bash` | A local Bash 5+ prompt with `tee`. The receipt uses the shell's active `pipefail` policy and includes per-stage codes for pipelines. |
-| `ssh-bash` | A verified remote Bash 5+ prompt in a local PTY. Set `VTB_CAPTURE_SSH_HOST` on the adapter to a matching, authorized OpenSSH alias with batch SFTP access. Optionally set `VTB_SSH_CONFIG` to an absolute configuration path. |
+| `bash` | A local Bash 5+ prompt with `tee` and `mv`. The receipt uses the shell's active `pipefail` policy and includes per-stage codes for pipelines. |
+| `ssh-bash` | A verified remote Bash 5+ prompt in a local PTY, with `tee` and `mv`. Set `VTB_CAPTURE_SSH_HOST` on the adapter to the same host and account via an authorized OpenSSH alias with batch SFTP access and host key verification. Optionally set `VTB_SSH_CONFIG` to an absolute configuration path. |
 | `powershell` | One local PowerShell cmdlet or native invocation. Check `succeeded` for cmdlets and the native exit code for external programs. |
 | `cmd` | A single command in a child CMD with the current working directory and environment. Use ordinary input to change the parent shell. |
 
@@ -120,6 +153,7 @@ the acquisition response first. Replace `$id` with its UUID and use the same
 
 ```powershell
 $held = vt-bridge acquire $id --agent review --conversation-id $chat --include-snapshot | ConvertFrom-Json
+if ($LASTEXITCODE) { throw 'Could not acquire input' }
 $held.snapshot.lines
 ```
 
@@ -127,20 +161,22 @@ After checking the output, run a single capture and release the same lease.
 
 ```powershell
 $op = [guid]::NewGuid().ToString()
-$held.lease | vt-bridge --compact line $id --conversation-id $chat --lease-stdin --generation $held.control.generation --expect $held.snapshot.revision --operation-id $op --capture bash --text "printf 'ok'; printf 'note' >&2"
+$op
+$held.lease | vt-bridge --compact line $id --conversation-id $chat --lease-stdin --generation $held.control.generation --expect $held.snapshot.revision --operation-id $op --capture bash --timeout 30000 --text "printf 'ok'; printf 'note' >&2"
 $held.lease | vt-bridge release $id --conversation-id $chat --lease-stdin
 ```
 
-- `state: completed` confirms the command ended. Check `exitCode` or `succeeded`. Warnings can accompany exit code zero. `submitted` refers to input acceptance. `unknown` requires inspection. Never resubmit automatically.
-- `stdout` and `stderr` each carry at most the last 2 KiB of text. Check the two `truncated` flags and `logsComplete` separately. `logs` identifies the private local operation directory under the runtime. Capture requires `history` permission. Private sessions are excluded. Persisted files remain until the operator removes them.
-- The SSH option transfers log files by SFTP, with strict host verification, from a unique temporary directory on the same machine and account. It runs the test only in the original shell. An interrupted transfer may leave files to inspect at `cleanupPending`. The remote Broker relay is a separate transport.
-- Use `observe.timeoutMs` or CLI `--timeout` for the observation deadline. Inspect both the submission status and local evidence on loss of a receipt. A close response carries `closeRequested: true` as the caller's intent. A PTY exit code describes that session's termination. `lost` means the PTY outcome is unconfirmed.
+- `capture: "separate"` identifies the command capture receipt. `state: "completed"` confirms a command status was collected. Check `exitCode` or `succeeded`. Warnings can accompany exit code zero. A cmdlet may have `exitCode: null` with a boolean `succeeded`. `submitted: true` confirms input acceptance even when command `state` remains `"unknown"`.
+- `stdout` and `stderr` each carry a preview of at most the last 2 KiB. Check the two `truncated` flags independently of `logsComplete`. When present, `logs` identifies the local private operation directory where the `stdout`, `stderr` and `status.json` files are written. Missing files and failed transfers can set `logError` with `logsComplete: false`. Persisted files remain until the operator removes them.
+- The SSH option transfers log files by SFTP, with strict host verification, from a unique temporary directory on the same machine and account. It runs the test only in the original shell. An interrupted transfer may leave files to inspect at `cleanupPending`. The remote broker relay is a separate transport. `VTB_SSH_HOST` selects that relay and does not enable this local assisted workflow.
+- On timeout, a missing receipt or `state: "unknown"`, query the original `operationId` and inspect the actual work and local files before further input. The foreground command can continue after the observation deadline. `operation-status` reports PTY submission only. A repeated capture uses a reserved operation directory and can return `OPERATION_CONFLICT`. Keep the original evidence.
 
 When `settled: true` and `cursorLine` are present, inspect the cursor row before
-using the returned `revision` to guard the next input. Read again on an unexpected
-prompt. Ordinary input observations and PTY output pages report `capture: "merged"`.
+using the returned `revision` to guard the next input. Read again if the prompt is
+unexpected, the return lacks a settled screen or ownership has changed. Ordinary
+input observations and PTY output pages report `capture: "merged"`.
 
-Bash capture requires `tee` and `mv`. The adapter places a fixed `capture.bash`
+The adapter places a fixed `capture.bash`
 helper in the private operation directory, using SFTP for an SSH target.
 One line in the existing Bash session sources the helper with the requested
 command. Takeover or privacy suppresses pending previews and file references.
@@ -150,12 +186,16 @@ public, nonsecret foreground work only.
 ### Answer a fixed set of prompts
 
 In `vtbtui`, a local operator selects the running session, opens Details with
-**D** and toggles **G**. The default is off. For a known, nonsecret sequence
-use a checked initial `line` and an ordered `replies` array, for example
-`[{"prompt":"Continue?","answer":"yes"}]`. Use an exact prompt line without
-trailing spaces. A mismatch, lost lease or disabled setting stops further
-answers. Inspect `repliesSent`, `stopped` and the resulting screen. Choose
-either replies or capture on a line. Both accept only a timeout in `observe`.
+**D** and toggles **G**. The default is off. For a known, nonsecret sequence call MCP
+`terminal_input` with a checked initial `line` and an ordered `replies` array, for example `[{"prompt":"Continue?","answer":"yes"}]`.
+Choose either replies or capture on a line. The adapter accepts up to 16 planned
+pairs of prompt and answer, each at most 256 characters. It checks the exact
+logical cursor line with trailing spaces removed, a newly observed revision and
+the continued validity of the lease and operator's setting. A mismatch, sensitive
+prompt, lost lease, private transition or disabled setting stops further answers.
+`repliesSent` counts the replies whose input was submitted. Inspect `stopped` if
+present, and the returned screen. For an uncertain step the receipt can contain
+`state: "unknown"` and `pendingOperationId`. Query that ID before proceeding.
 
 For a deliberate interrupt on a rapidly redrawing screen, send `keys:["ctrl-c"]`
 to the verified session under the current lease and generation, omitting
@@ -167,8 +207,8 @@ apply.
 | CLI | MCP | Behavior |
 | --- | --- | --- |
 | `read ID --structured [--since REV]` | `terminal_snapshot` with `structured: true` | Grid, cursor and state. Replace the base when a full snapshot is returned. |
-| `events ID [--since REV] [--generation N] [--timeout MS]` | `terminal_events` | Current structured snapshot on first call or if state changed. Otherwise wait for one event. Default 10 s, maximum 300 s. |
-| `output ID [--after N] [--limit N]` | `terminal_output` | Page the 16 MiB ring of an opted-in session. Check `gap`, then use `next` as `after`. |
+| `events ID [--since REV] [--generation N] [--timeout MS]` | `terminal_events` (`since`, `generation`, `timeoutMs`) | `current` snapshot if no usable unchanged base exists, the generation changed or the session is no longer running. Otherwise waits for one `event` or `timeout`. Default 10 s, maximum 300 s. |
+| `output UUID [--after N] [--limit N]` | `terminal_output` (`after`, `limit`) | Page the 16 MiB ring of an opted-in session. Check `gap`, then use `next` as `after`. `limit: 0` (CLI `--limit 0`) reports bounds without output. |
 | `operation-status ID --operation-id UUID` | `terminal_operation_status` | Read your own submission state, including unknown results. |
 | `secret-status --stdin` | `terminal_secret_status` | Check only the authorized reference state and expiry. |
 | `logs ID [--after N] [--limit N]` | `terminal_logs` | Authorized audit metadata. Use page.next for the following after cursor. |
@@ -177,8 +217,9 @@ apply.
 Use a persistent protocol subscription for continuous viewing. A bounded
 agent observation uses one dedicated subscription. MCP removes the subscription
 before reusing the connection, and drops the connection on cancellation or
-ambiguous cleanup. A timeout leaves the session untouched. For missed state, a
-control-only event or a missing base, read a new permitted snapshot. Never
+ambiguous cleanup. A timeout leaves the session untouched. Preserve the latest generation from
+a control-only event even when the screen revision has not changed. For missed state
+or a missing base, read a fresh permitted snapshot. Never
 infer a private screen from earlier updates. Use the operator's approved
 private workflow. Only a local operator can register a value via
 `secret --stdin`. Bind it with `--for`, `--env-name`, `--operation-id` and
@@ -219,8 +260,11 @@ for machine replay. The viewer, PTY, grants and on-disk audit format are unchang
   control flags are false. Inherit only name, program and creation time
   from a matching delta base. For an event, merge its `info` before its
   snapshot. For audit pages apply `common` to each entry before its fields.
-- For rapid SOL-style logs use [paged output or continuous export](OUTPUT.md).
-  Only explicit export writes a local capture file.
+- For rapid SOL-style logs use the [PTY capture ring or continuous export](OUTPUT.md).
+  `output UUID --save NEW_FILE --follow` drains the merged stream to a new local
+  file. The console program handles serial communication over its own link. For a supported
+  noninteractive shell command, command capture separately writes both streams
+  to its private operation directory.
 
 To reproduce the size comparison run `npm run test:compact -- --measure`
 with Python and tiktoken available. Ordinary tests and runtime need neither.
@@ -240,7 +284,13 @@ Actual model billing depends on the host and tokenizer.
 }
 ```
 
-Configure `--allow-write` and `--agent <label>` only for an approved writer.
+For an approved writer, add `--allow-write` and optionally `--agent <label>`.
+The MCP startup switch `--default-cwd DIR` or environment `VTB_DEFAULT_CWD`
+sets a default creation directory in write mode. Use an existing absolute path
+for a local broker. With a remote broker relay, set the target path explicitly in
+`--default-cwd` or the creation tool's `cwd`. `terminal_create.cwd` always takes
+precedence. For local CLI creation, the default directory is the invoking
+process's working directory.
 The ten default tools and ten opt-in tools are listed in the
 [tool table](README.md#mcp-tool-reference). In addition to reads, writers can create, open,
 focus and detach views, acquire, renew, send, release, close and forget.

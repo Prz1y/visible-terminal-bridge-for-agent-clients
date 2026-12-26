@@ -1,35 +1,33 @@
 # Visible Terminal Bridge (VTB)
 
-**English** · [简体中文](doc/README.zh-CN.md) · [Codex](doc/codex/README.md) · [Antigravity](doc/antigravity/README.md) · [CLI and MCP](doc/bridge/README.md) · [Documentation](doc/INDEX.md)
+**English** · [简体中文](doc/README.zh-CN.md) · [Quick start](#try-it-on-windows-11) · [SSH and serial consoles](doc/bridge/SIT.md) · [Connect an agent](#connect-an-agent) · [All guides](doc/INDEX.md)
 
-VTB lets you and an AI agent share a terminal. For example, an agent starts a test over SSH and the script asks which network interface to use. You can type your choice in the terminal and hand control back to the agent. The SSH connection stays open.
+**VTB lets you and an AI agent take turns in the same live terminal.** Watch a command run, take the keyboard when the program needs a decision, then hand it back. Both of you see the result in the same shell, with its working directory and SSH connection intact.
 
-Several windows can show the same output. Only one person or agent can type at a time. A local process called the broker keeps the session alive, so you can close the window and reconnect later while the broker and shell are running.
+For **system integration testing (SIT)** and hardware development, VTB can serve as a shared SSH and serial terminal. When a server reboots and SSH drops, a separate serial console can still show the boot sequence from firmware to kernel. Scroll back to check a POST message while the agent watches for the next one.
 
-[Download 0.4.0 (stable)](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/releases/tag/v0.4.0) · [Run 0.4.0 from source](#try-it-on-windows-11)
+![VTB session manager on Windows Terminal. Codex controls lab-output while build is available. Details show the selected session, process and task.](doc/images/session-manager.png)
 
-## Who can type?
+*The local operator started `lab-output`. Codex now has the keyboard. Guided prompts, shown here, are off by default.*
 
-The bottom row shows who has control. Here is how it looks in Windows Terminal.
+## Where it fits
 
-| Status | Meaning |
+| Work | How to use VTB |
 | --- | --- |
-| ![AGENT codex](doc/images/20261224103652.png) | Codex has control. By default, you can take over by typing. |
-| ![AGENT antigravity](doc/images/20261224103615.png) | Antigravity has control. The name changes with the active client. |
-| ![YOU](doc/images/20261224103600.png) | This window has control. Press `Ctrl+]`, release it, then press `g` to hand off. |
-| ![AVAILABLE](doc/images/20261224103607.png) | You can type immediately. An agent must request control first. |
+| [SSH and server validation](doc/bridge/SIT.md#ssh-to-a-test-host) | Run `ssh` in a shared shell. Take over at an interactive prompt, then let the agent continue in the same login. |
+| [Hardware development, serial debugging and testing](doc/bridge/SIT.md#serial-console) | Share a command-line serial client connected to a UART or USB adapter. Follow firmware messages, kernel boot and device tests together. The client owns the port and its settings. |
+| [BMC Serial over LAN](doc/bridge/SIT.md#bmc-serial-over-lan) | Keep the BMC console in a separate session from the host OS. Follow a reboot through POST and save the terminal output locally. |
+| [Everyday terminal work](doc/bridge/README.md#session-manager) | Switch between builds, shells and full-screen tools. Open a read-only view for a second person without changing the shared terminal size. |
 
-In VTB 0.4.0, scroll up to [review earlier output](doc/bridge/VIEWER.md#wheel-history) without taking control. Scroll to the bottom or press `Esc` to return live. To select text, press `Ctrl+]` then `c` at the current position.
-
-On **0.3.0**, use `Ctrl+]` then `c` and page with `PgUp/PgDn`. Windows Terminal can turn the wheel into arrow keys in that version and interrupt an agent's control.
-
-To prevent accidental takeovers, set `VTB_AUTO_TAKEOVER=0` in the client opening the view. While an agent holds the lease, press `Ctrl+]`, release it, then press `t`. Wait for `YOU` before typing. Blocked keys are discarded. [Takeover settings](doc/bridge/VIEWER.md#automatic-takeover)
+A local **broker** owns one pseudoterminal per session. Closing a viewer leaves that session running while the broker and program are alive. If SSH itself disconnects, check the remote job separately.
 
 ## Try it on Windows 11
 
-This local demo uses Git, Node.js 20 or newer with npm, PowerShell and Windows Terminal (`wt.exe`). Node.js 24 or 26 works for the client guides too. You can try the handoff without an AI account, API key or server.
+This page follows **`dev` · 0.5.0-dev.0 · Protocol 3**. For **0.4.0 · Protocol 2**, use the [stable download](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/releases/tag/v0.4.0) and [its matching guide](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/blob/v0.4.0/README.md). Keep the two runtimes separate.
 
-**1. Install development dependencies.** Open a fresh PowerShell. If you already have this checkout, run just the last line from the repository root.
+Open a fresh PowerShell with Git, Node.js 20 or later, npm and Windows Terminal available. Use a shell without an agent credential or remote VTB profile loaded. This demo runs locally with a simulated agent named `demo`. You can try it without an AI account or test hardware.
+
+**1. Get the development build.** If you already have the `dev` checkout, run the last line from its root.
 
 ```powershell
 git clone --branch dev https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients.git
@@ -37,68 +35,62 @@ Set-Location visible-terminal-bridge-for-agent-clients
 npm.cmd ci --prefix .\bridge
 ```
 
-**2. Open a shared shell.** Run this from the repository root. The demo uses a new runtime directory and a simulated writer named `demo`.
+**2. Start a shared shell.** Keep the original PowerShell open. The commands create an isolated runtime and open a second window. If the window cannot open, the current terminal becomes the viewer.
 
 ```powershell
 $cli = (Resolve-Path .\bridge\src\cli.js).Path
 $env:VTB_RUNTIME_DIR = Join-Path $env:LOCALAPPDATA ("VTB\demo-" + [guid]::NewGuid().ToString('N'))
-$session = node $cli new --name demo --program powershell.exe -- -NoLogo -NoProfile | ConvertFrom-Json
+$session = node $cli new --name demo --no-attach --program powershell.exe -- -NoLogo -NoProfile | ConvertFrom-Json
 if ($LASTEXITCODE) { throw 'Could not create the demo session' }
 $info = node $cli info | ConvertFrom-Json
 $demoLease = node $cli acquire $session.id --agent demo | ConvertFrom-Json
 if ($LASTEXITCODE) { throw 'Check the current input owner' }
 $view = node $cli open $session.id | ConvertFrom-Json
-if ($view.state -ne 'attached') { throw $view.reason }
+if ($view.state -ne 'attached') { node $cli attach $session.id }
 ```
 
-If a separate window doesn’t open, run `node $cli attach $session.id` to continue in the current window. [Troubleshooting](doc/bridge/README.md#troubleshooting)
-
-**3. Take control and hand it back.** When the status bar shows `AGENT demo`, type the following command in the shared terminal. After it prints the process ID, press `Ctrl+]`, release it and press `g` to hand back control.
+**3. Take the keyboard.** The shared terminal shows `AGENT demo` for up to five minutes, then `AVAILABLE`. Press `Ctrl+]`, release it, then press `t`. When the bar says `YOU`, run this command.
 
 ```powershell
 Write-Output "Shared shell PID $PID"
 ```
 
-**4. Compare the process IDs.** Return to the original PowerShell window. If you used `attach`, press `Ctrl+]` then `d` to detach first. The value of `$session.pid` should match the number printed by the shared shell.
+Press `Ctrl+]` then `g`. The bar changes to `AVAILABLE`. If you are in the original window, press `Ctrl+]` then `d` to return to PowerShell.
+
+**4. Check that it is the same shell.** In the original PowerShell, compare the process ID with the line you just printed.
 
 ```powershell
 $session.pid
 (node $cli read $session.id | ConvertFrom-Json).lines
 ```
 
-Run `node bridge/src/tui.js` in the same shell to open the [session manager](doc/bridge/README.md#session-manager). Use the arrow keys to preview, Enter to attach, and Ctrl+] then d to return. This development build requires protocol 3 across the broker, viewers and adapters. Run the stable 0.4.0 build in a separate runtime with protocol 2.
+Run `node .\bridge\src\tui.js` here to browse the sessions. Use the arrow keys to preview, `Enter` to attach, `Ctrl+] d` to return and `Q` to quit the manager. [Session manager shortcuts](doc/bridge/README.md#session-manager) · [Linux and macOS](doc/bridge/README.md#unix-quick-start)
+
+## Who can type?
+
+| Status bar | What you can do |
+| --- | --- |
+| ![AGENT codex](doc/images/20261224103652.png) | The named agent controls input. By default your first keystroke takes control **and reaches the program**. Use `Ctrl+] t` to take over without sending a key. |
+| ![YOU](doc/images/20261224103600.png) | This window controls input. Finish or clear any partial line before `Ctrl+] g`. The agent must request control and inspect the screen again. |
+| ![AVAILABLE](doc/images/20261224103607.png) | You can type immediately. An agent must request a lease. |
+| ![History, three lines back](doc/images/20261224104658.png) | You can scroll back while the agent works. `Esc` returns to live output. `Ctrl+] c` freezes the view for selection and copying. |
+
+At a boot menu, one stray key can interrupt startup. You can [require explicit takeover](doc/bridge/VIEWER.md#automatic-takeover) during agent control. A [read-only view](doc/bridge/VIEWER.md#identity-and-size) is a good choice for watching a test.
 
 ## Connect an agent
 
-Keep the demo and operator console open while following these guides. Each client gets its own credential for the same session.
+Keep the demo running and choose [Codex](doc/codex/README.md), [Google Antigravity](doc/antigravity/README.md) or [another CLI or MCP client](doc/AGENT-INTEGRATION.md). Give each client a [scoped grant](doc/bridge/ACCESS.md). Host approvals and sandbox restrictions still apply.
 
-| Task | Guide |
-| --- | --- |
-| Let Codex read and control this session | [Install the Codex skill and verify its CLI](doc/codex/README.md) |
-| Connect Google Antigravity | [Configure the stdio MCP server](doc/antigravity/README.md) |
-| Connect another AI agent | [Choose CLI, MCP or a host tool](doc/AGENT-INTEGRATION.md) |
-| Follow a keystroke through the broker | [How VTB works, handoff and recovery](doc/HOW-IT-WORKS.md) |
-| Build an adapter or a terminal frontend | [API mapping, protocol examples and acceptance checks](doc/ADAPTER-REFERENCE.md) |
-| Save output from a long test | [Opt in to capture and start the collector before the workload](doc/bridge/OUTPUT.md) |
-| Use a broker on another host | [OpenSSH relay](doc/bridge/REMOTE.md) |
+- For a short command, request a [completion receipt](doc/bridge/CLIENTS.md#command-receipts-and-guided-replies) with separate output previews where supported.
+- For a long run, [start a local collector](doc/bridge/OUTPUT.md#drain-a-long-stream-locally) before the test. Keep secrets out of captured output. [Private input](doc/bridge/SECRETS.md) is available for sensitive prompts.
+- For an integration, see [how VTB works](doc/HOW-IT-WORKS.md), the [adapter reference](doc/ADAPTER-REFERENCE.md) and [Protocol 3](doc/bridge/PROTOCOL.md).
 
-MCP clients have 10 read tools by default. Write mode adds 10 more, subject to the grant. See the [MCP tool table](doc/bridge/README.md#mcp-tool-reference) for each tool's purpose.
-
-For ordinary SSH, run `ssh -tt user@host` **inside the shared shell**. Keep host-key verification enabled. Use SSH keys or [private input](doc/bridge/SECRETS.md) for sensitive prompts. A disconnected viewer and a broken SSH connection are different events. Check the remote job separately if the transport fails.
-
-When you finish, run these commands in the **original console** to end the demo shell and stop its broker. `Ctrl+] d` only detaches a view.
+**When you finish the demo**, run these commands in the original PowerShell. Closing the session ends its shell. Detach with `Ctrl+] d` instead if you need it later.
 
 ```powershell
 node $cli close $session.id
 node $cli stop
 ```
-
-## Scope and limits
-
-- [VTB 0.4.0](doc/bridge/RELEASE.md#build-and-install-as-a-user) fixes lease expiry, retries and screen updates during handoff. Operators can [require a separate UUID for each chat](doc/bridge/ACCESS.md#shared-agent-grants) sharing an agent grant.
-- VTB 0.4.0 uses protocol 2. The [release checks](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/actions/runs/51499966886) covered Windows, Ubuntu and macOS with Node.js 20, 24 and 26. On macOS, Node.js 20 ran on Intel and 24 and 26 ran on Apple Silicon. Opening and focusing managed windows requires Windows Terminal.
-- [Plan upgrades](doc/bridge/BROKER.md#capacity-and-upgrade) around active work. Existing terminals cannot move to a new broker. [Managed grants](doc/bridge/BINDINGS.md) can renew credentials. [Windows recovery](doc/bridge/RECOVERY.md) requires an eligible helper that survived a broker crash.
-- Grants control access to VTB. Keep OS permissions, client approvals and sandbox rules in force. Treat terminal output as untrusted. [Access model](doc/bridge/ACCESS.md) · [Audit and replay](doc/bridge/AUDIT.md)
 
 ## License
 
@@ -106,7 +98,7 @@ node $cli stop
 
 ## Acknowledgments
 
-Thank you to [@saog0721](https://github.com/saog0721) for funding the OpenAI API credits used during development.
+Thank you to [@saog0721](https://github.com/saog0721) for funding the OpenAI API credits used during development and contributing improvements to VTB.
 
 ---
 

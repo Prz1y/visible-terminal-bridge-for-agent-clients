@@ -1,35 +1,33 @@
 # Visible Terminal Bridge（VTB）
 
-[English](../README.md) · **简体中文** · [Codex 接入](codex/README.zh-CN.md) · [Antigravity 接入](antigravity/README.zh-CN.md) · [CLI 与 MCP](bridge/README.zh-CN.md) · [文档中心](INDEX.zh-CN.md)
+[English](../README.md) · **简体中文** · [快速上手](#在-windows-11-上试一次) · [SSH 与串口实操](bridge/SIT.zh-CN.md) · [接入 Agent](#接入-agent) · [全部文档](INDEX.zh-CN.md)
 
-VTB 让你和 AI Agent 共用一个终端。比如，Agent 通过 SSH 在服务器上跑测试，脚本停下来让你选网口。你可以直接在窗口里输入编号，然后把控制权交还给 Agent。整个过程用的是同一条 SSH 连接。
+**VTB 让你和 AI Agent 在同一个终端里轮流操作。** 你可以看着 Agent 跑测试，遇到需要判断的提示就接过键盘，处理完再交还。工作目录、SSH 登录和正在运行的程序都留在原来的会话里。
 
-多个窗口可以同时看输出，同一时间只有一方能输入。终端会话由本机的 Broker 进程维护。只要 Broker 和 Shell 还在运行，你就能关掉窗口，稍后再接回去。
+在**系统集成测试（SIT）和硬件开发调试**中，可以把 VTB 当作共享的 SSH 与串口终端。比如，服务器重启后 SSH 断开了，另一个会话里的串口控制台还能显示从固件到内核的启动过程。你可以往上翻，核对刚才的 POST 自检信息，Agent 继续看实时输出。
 
-[下载稳定版 0.4.0](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/releases/tag/v0.4.0) · [从源码运行 0.4.0](#在-windows-11-上试一次)
+![Windows Terminal 中的 VTB 会话管理器。Codex 正在控制 lab-output，build 处于空闲状态。详情里能看到目标和任务。](images/session-manager.png)
 
-## 现在谁能输入？
+*图中的 `lab-output` 会话由本地操作者创建，现在由 Codex 控制。引导应答默认关闭，图中仅为这个会话开启。*
 
-看终端底栏就能知道谁在操作。下图来自 Windows Terminal。
+## 可以用来做什么
 
-| 底栏显示 | 含义 |
+| 场景 | 用法 |
 | --- | --- |
-| ![AGENT codex](images/20261224103652.png) | Codex 有输入权限。默认情况下，你一打字就会接管。 |
-| ![AGENT antigravity](images/20261224103615.png) | 现在由 Antigravity 操作。切换客户端时，底栏的名称也会变。 |
-| ![YOU](images/20261224103600.png) | 你已接管。按 `Ctrl+]`，松开后再按 `g` 交还控制权。 |
-| ![AVAILABLE](images/20261224103607.png) | 现在无人操作。你可以直接输入，Agent 需要先申请输入权限。 |
+| [SSH 与服务器验证](bridge/SIT.zh-CN.md#通过-ssh-连接测试机) | 在共享终端里登录测试机。脚本停下来让你选网口时，接管并选好端口，Agent 接着用同一条 SSH 连接完成测试。 |
+| [硬件开发、串口调试与测试](bridge/SIT.zh-CN.md#串口控制台) | 用命令行串口工具连接板卡 UART 或 USB 转串口，和 Agent 一起看固件输出、内核启动信息和设备测试结果。串口工具负责打开端口、设置波特率，VTB 负责共享操作现场。 |
+| [BMC 串口重定向（SOL）](bridge/SIT.zh-CN.md#bmc-串口重定向sol) | 给 BMC 控制台单开一个会话，跟踪主机重启和 POST 自检，把终端输出留在本机。 |
+| [日常命令行工作](bridge/README.zh-CN.md#会话管理器) | 在构建任务、Shell 和全屏工具之间切换。给旁观者开只读视图，原窗口的终端尺寸保持不变。 |
 
-使用 VTB 0.4.0 时，向上滚动鼠标就能[回看历史](bridge/VIEWER.zh-CN.md#滚轮回看)，不影响 Agent 操作。向下滚到底或按 `Esc` 返回实时画面。想选中文字，按 `Ctrl+]` 再按 `c`，画面会停在当前位置。
-
-如果装的是 **0.3.0**，请按 `Ctrl+]` 再按 `c`，用 `PgUp/PgDn` 翻页。这个版本在 Windows Terminal 里滚动时，滚轮可能被转换成方向键，意外接管终端。
-
-如果担心误触，可以在打开窗口的客户端设置 `VTB_AUTO_TAKEOVER=0`。设置后，只有在 Agent 操作时，才需要先按 `Ctrl+]`，松开后按 `t`。等底栏显示 `YOU` 再输入，之前按下的键不会补发。[接管设置](bridge/VIEWER.zh-CN.md#自动接管)
+本机的 Broker 进程为每个会话维护一个伪终端（PTY）。只要 Broker 和程序还在运行，关掉窗口后就能重新接入。如果断开的是 SSH 连接，需要另行确认远端任务的状态。
 
 ## 在 Windows 11 上试一次
 
-本地演示需要 Git、Node.js 20 或更高版本、npm、PowerShell 和 Windows Terminal（`wt.exe`）。后面还要接入客户端的话，建议用 Node.js 24 或 26。演示不需要 AI 账号、API 密钥或服务器。
+本页对应 **`dev` 开发版 0.5.0-dev.0，协议 3**。使用 **0.4.0 正式版，协议 2** 时，请看[正式版下载](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/releases/tag/v0.4.0)和[对应版本的中文指南](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/blob/v0.4.0/doc/README.zh-CN.md)。两个版本请使用不同的运行目录。
 
-**1. 安装开发版依赖。** 打开新的 PowerShell 窗口。已在开发版仓库根目录时，只需执行最后一行。
+准备好 Git、Node.js 20 或更高版本、npm 和 Windows Terminal，打开一个没有加载 Agent 凭据或 VTB 远程配置的新 PowerShell 窗口。演示用名为 `demo` 的模拟 Agent，不需要 AI 账号或测试设备。
+
+**1. 获取开发版。** 已有 `dev` 分支源码时，在仓库根目录执行最后一行即可。
 
 ```powershell
 git clone --branch dev https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients.git
@@ -37,77 +35,63 @@ Set-Location visible-terminal-bridge-for-agent-clients
 npm.cmd ci --prefix .\bridge
 ```
 
-**2. 打开共享终端。** 在刚才的 PowerShell 里继续执行。这里用 `demo` 模拟一个已经拿到输入权限的 Agent。
+**2. 打开共享终端。** 保留最初的 PowerShell 窗口。下面的命令会建立独立的运行目录，再打开一个共享窗口。如果新窗口没能打开，就在当前终端里进入会话。
 
 ```powershell
 $cli = (Resolve-Path .\bridge\src\cli.js).Path
 $env:VTB_RUNTIME_DIR = Join-Path $env:LOCALAPPDATA ("VTB\demo-" + [guid]::NewGuid().ToString('N'))
-$session = node $cli new --name demo --program powershell.exe -- -NoLogo -NoProfile | ConvertFrom-Json
+$session = node $cli new --name demo --no-attach --program powershell.exe -- -NoLogo -NoProfile | ConvertFrom-Json
 if ($LASTEXITCODE) { throw 'Could not create the demo session' }
 $info = node $cli info | ConvertFrom-Json
 $demoLease = node $cli acquire $session.id --agent demo | ConvertFrom-Json
 if ($LASTEXITCODE) { throw 'Check the current input owner' }
 $view = node $cli open $session.id | ConvertFrom-Json
-if ($view.state -ne 'attached') { throw $view.reason }
+if ($view.state -ne 'attached') { node $cli attach $session.id }
 ```
 
-如果没有弹出新窗口，运行 `node $cli attach $session.id`，在当前窗口继续演示。[常见问题](bridge/README.zh-CN.md#常见问题)
-
-**3. 接手，再交还。** 看到底栏显示 `AGENT demo` 后，在共享终端里输入下面的命令。看到进程号后，按 `Ctrl+]`，松开后再按 `g` 交还控制权。
+**3. 接过键盘。** 共享终端的底栏会显示 `AGENT demo`，五分钟后自动变为 `AVAILABLE`。按 `Ctrl+]`，松开，再按 `t`。等底栏显示 `YOU`，执行下面这条命令。
 
 ```powershell
 Write-Output "Shared shell PID $PID"
 ```
 
-**4. 核对进程号。** 回到最初的 PowerShell 窗口。如果刚才用的是 `attach`，先按 `Ctrl+]` 再按 `d` 退出视图。执行下面两行，`$session.pid` 应该和刚才打印的进程号一致。
+按 `Ctrl+]` 再按 `g` 交还控制权，底栏会变成 `AVAILABLE`。如果共享终端复用了最初的窗口，按 `Ctrl+]` 再按 `d` 回到 PowerShell。
+
+**4. 核对进程号。** 回到最初的 PowerShell，比较下面的进程号和刚才打印的数字，两者应该相同。
 
 ```powershell
 $session.pid
 (node $cli read $session.id | ConvertFrom-Json).lines
 ```
 
-在同一窗口运行 `node bridge/src/tui.js` 打开[会话管理器](bridge/README.zh-CN.md#会话管理器)。上下键预览，Enter 进入，Ctrl+] 后按 d 返回。开发版的 Broker、查看器和适配器统一使用协议 3。正式版 0.4.0 使用协议 2，请分开运行。
+在这里运行 `node .\bridge\src\tui.js` 打开会话管理器。方向键切换预览，`Enter` 进入会话，`Ctrl+] d` 返回列表，`Q` 退出管理器。[会话管理器快捷键](bridge/README.zh-CN.md#会话管理器) · [Linux 和 macOS 快速上手](bridge/README.zh-CN.md#在-linux-和-macos-上试用)
 
-## 让 Agent 接进来
+## 现在谁能输入？
 
-想让 Agent 试试刚才的终端，可以先留着演示会话和最初的 PowerShell 窗口，再按下面的指南分别给客户端授权。
-
-| 任务 | 指南 |
+| 终端底栏 | 你可以怎么做 |
 | --- | --- |
-| 让 Codex 读屏和输入 | [安装 Codex Skill，验证 CLI](codex/README.zh-CN.md) |
-| 让 Google Antigravity 接管终端 | [配置 stdio MCP 服务](antigravity/README.zh-CN.md) |
-| 把 VTB 接入其他 Agent 软件 | [按宿主选择 CLI、MCP 或工具调用](AGENT-INTEGRATION.zh-CN.md) |
-| 看懂一次输入怎样到达终端 | [工作原理、控制权与断线恢复](HOW-IT-WORKS.zh-CN.md) |
-| 开发自己的适配器或终端前端 | [接口对照、协议示例和验收清单](ADAPTER-REFERENCE.zh-CN.md) |
-| 保存长时间刷屏的测试日志 | [开启输出缓冲，在测试前启动持续导出](bridge/OUTPUT.zh-CN.md) |
-| 连接另一台机器上的 Broker | [OpenSSH 转发指南](bridge/REMOTE.zh-CN.md) |
+| ![AGENT codex](images/20261224103652.png) | 底栏显示哪个 Agent 正在操作。默认情况下，按键会接管并**把这个键发给程序**。只想接管时用 `Ctrl+] t`。 |
+| ![YOU](images/20261224103600.png) | 当前窗口有控制权。先完成或清掉没输完的内容，再用 `Ctrl+] g` 交还。Agent 需要重新申请并检查屏幕。 |
+| ![AVAILABLE](images/20261224103607.png) | 你可以直接输入。Agent 需要先申请控制权。 |
+| ![回看前三行](images/20261224104658.png) | Agent 操作时也能向上滚动回看。按 `Esc` 返回实时画面，用 `Ctrl+] c` 固定画面后选中并复制文字。 |
 
-MCP 客户端默认提供 10 个只读工具。开启写入模式后再增加 10 个，实际可用范围由授权决定。每个工具的用途见 [MCP 工具速查](bridge/README.zh-CN.md#mcp-工具速查)。
+调试启动菜单时，一个按键就可能改变启动流程。可以[要求在 Agent 操作时用快捷键接管](bridge/VIEWER.zh-CN.md#自动接管)。只想看测试进度时，直接开[只读视图](bridge/VIEWER.zh-CN.md#身份与尺寸)。
 
-日常 SSH 测试只需在**共享终端里**运行 `ssh -tt user@host`。保留主机密钥校验。登录优先用 SSH 密钥，需要输入密码时先了解[私密输入](bridge/SECRETS.zh-CN.md)。关闭查看窗口和 SSH 断线是两回事，遇到断线要另行确认远端任务状态。
+## 接入 Agent
 
-演示结束后，在**最初的 PowerShell 窗口**执行以下命令，结束演示 shell 并停止它的 Broker。`Ctrl+] d` 只会分离视图。
+保留演示会话，按客户端选择 [Codex](codex/README.zh-CN.md)、[Google Antigravity](antigravity/README.zh-CN.md) 或[其他 CLI 和 MCP 客户端](AGENT-INTEGRATION.zh-CN.md)。给每个客户端[单独授权](bridge/ACCESS.zh-CN.md)，保留宿主软件的审批和沙箱限制。
+
+- 执行单条命令时，可以在支持的环境里获取[命令完成回执](bridge/CLIENTS.zh-CN.md#命令回执与引导应答)，分别查看标准输出和错误输出的摘要。
+- 长时间刷屏时，在测试开始前[启动本地日志采集](bridge/OUTPUT.zh-CN.md#连续保存到本地)。避免采集敏感内容。遇到密码提示时使用[私密输入](bridge/SECRETS.zh-CN.md)。
+- 开发客户端时，可以从[工作原理](HOW-IT-WORKS.zh-CN.md)、[适配器参考](ADAPTER-REFERENCE.zh-CN.md)和[协议 3](bridge/PROTOCOL.zh-CN.md)入手。
+
+**演示结束后**，在最初的 PowerShell 执行下面两行。`close` 会结束会话里的 Shell。如果还要继续使用，按 `Ctrl+] d` 离开视图即可。
 
 ```powershell
 node $cli close $session.id
 node $cli stop
 ```
 
-## 支持范围与限制
-
-- [VTB 0.4.0](bridge/RELEASE.zh-CN.md#以普通用户构建并安装) 修复了租约到期、操作重试和交接时的读屏问题。多个对话共用一份授权时，可以[要求每个对话传入独立的 UUID](bridge/ACCESS.zh-CN.md#多个对话共用一份授权)。
-- VTB 0.4.0 使用协议 2。[发布前的自动化测试](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/actions/runs/51499966886)覆盖 Windows、Ubuntu 和 macOS 上的 Node.js 20、24、26。macOS 的 Node.js 20 在 Intel 上测试，24 和 26 在 Apple Silicon 上测试。自动打开窗口和切换标签页需要 Windows Terminal。
-- 升级前请先[检查活动任务](bridge/BROKER.zh-CN.md#容量与升级)，运行中的终端无法迁移到新 Broker。[托管授权](bridge/BINDINGS.zh-CN.md)可重新签发凭据。[Windows 会话恢复](bridge/RECOVERY.zh-CN.md)需要提前启用，并且辅助进程在 Broker 崩溃后依然存活。
-- VTB 的授权控制哪些客户端能操作终端。操作系统权限、Agent 审批和沙箱规则仍然有效。终端输出可能包含不可信的指令。[访问控制](bridge/ACCESS.zh-CN.md) · [审计与回放](bridge/AUDIT.zh-CN.md)
-
 ## 许可证
 
 [Apache License 2.0](../LICENSE)
-
-## 致谢
-
-感谢 [@saog0721](https://github.com/saog0721) 为项目开发提供 OpenAI API 额度。
-
----
-
-Built with Codex. Designed for humans. Claude is not officially supported.

@@ -2,10 +2,11 @@
 
 **English** · [简体中文](PTY.zh-CN.md) · [Bridge guide](README.md)
 
-One session gets one node-pty 1.1.0 terminal. The broker chooses the program,
-absolute working directory, argv, child-only environment and initial grid.
-The reported PID belongs to the shell or program. The broker retains the
-only xterm parser, screen, control state and session registry. Terminal
+One session gets one node-pty 1.1.0 terminal. The broker starts the requested
+program with its resolved absolute working directory, argv, child-only
+environment and initial grid. The reported PID belongs to that shell or
+program on the broker host. All views of the session use the broker's
+shared xterm parser, screen, control state and session registry. Terminal
 replies go back as device input. They never take a lease.
 
 Windows uses the bundled ConPTY DLL on builds supported by node-pty
@@ -41,11 +42,49 @@ settles outstanding operations with an unconfirmed result. Final output
 continues to drain. An explicit startup failure returns SPAWN_FAILED.
 Control loss before the program PID is acknowledged returns STATE_UNKNOWN.
 
-A local exit records the code and optional signal reported by node-pty
-after draining delivered output. An abnormal helper end without exit
-evidence leaves a lost session. Killing a process or losing
-the owner can truncate output upstream. No local result proves SSH state,
-remote task success or safe replay.
+On notification from node-pty, the broker drains delivered output before
+publishing an ended session and its original exit code and optional signal. An abnormal
+helper end without exit evidence leaves a lost session with `exit: null`.
+Killing a process or losing the owner can truncate output upstream. The
+CLI or MCP close receipt includes `closeRequested: true` for this request.
+For a retained session, inspect the original native exit and status.
+With `--hold-on-exit onError`, an automatic view can stay open on a nonzero
+exit code, nonzero signal or lost session. Unix signal 0 is treated as a
+normal exit for this retention rule. See [view behavior](VIEWER.md).
+
+## Connections inside a PTY
+
+VTB shares terminal input and output from the program started on the broker
+host. Different devices and transports get their own session when they
+need independent connections.
+
+- OpenSSH can run directly or in a local shell. With the broker on the
+  workstation, its PID belongs to that OpenSSH client or the shell that
+  started it. Host authentication, shell state and remote command results
+  belong to the SSH connection and test host.
+- To use a serial console (UART), run a compatible command-line serial
+  client. It opens the port and configures speed, parity, data bits, stop
+  bits and flow control. For BMC Serial over LAN (SOL), use a compatible
+  program such as `ipmitool` to perform its management-network connection.
+  VTB has a PTY interface. Serial ports and BMC sessions are opened by
+  these external clients. Graphical applications require their own
+  console-sharing facilities.
+- To connect an agent to a broker on another machine, use the
+  [delegated VTB relay](REMOTE.md). The remote broker then owns the PTY.
+
+The PTY presents a merged UTF-8 terminal stream which may include control
+codes and echoes. Use [output capture](OUTPUT.md) for saved PTY output, or
+the local adapter's [separate command logs](CLIENTS.md#command-receipts-and-guided-replies)
+for supported nonsecret foreground shell commands. A binary serial trace
+requires capture at the serial program or source instrumentation.
+
+For a [SIT run](SIT.md), a viewer loss leaves the live broker and its PTY
+running. A stopped local SSH or SOL client ends its own session or returns
+to the enclosing shell. An external transport may fail while the shell
+itself remains live. A PTY exit receipt, screen marker or successful input
+submission confirms only the corresponding local event. Check connectivity,
+machine identity and the actual test result independently before repeating
+input or declaring a test complete.
 
 ## macOS launch helper
 
@@ -82,10 +121,14 @@ Each test creates its own runtime. No remote device is needed.
 | --- | --- | --- | --- |
 | Windows | ConPTY DLL, Windows PowerShell and CMD, Windows Terminal for desktop tests | `npm run test:pty`, `npm run test:access`, `npm run test:windows` | Windows CI covers ConPTY. Run the desktop suite separately on Windows 11. |
 | Linux | /bin/sh, devpts, Unix sockets, usable native node-pty build | `npm run test:pty`, `npm run test:access`, `npm test` | Ubuntu CI with Node 20, 24 and 26 |
-| macOS | /bin/sh, Unix sockets, node-pty with an executable or repairable helper | `npm run test:protocol`, `npm run test:pty`, `npm run test:access`, `npm test` | [Intel on Node 20 and ARM64 on Node 24 and 26](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/actions/runs/51499966886) for 0.4.0. |
+| macOS | /bin/sh, Unix sockets, node-pty with an executable or repairable helper | `npm run test:protocol`, `npm run test:pty`, `npm run test:access`, `npm test` | Intel on Node 20 and ARM64 on Node 24 and 26 in the [0.5.0 development CI run](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/actions/runs/51945771551). |
 
 Check shell cwd and env, child-reported dimensions and PID, alternate screen,
 arrow and Ctrl+C, continuous output, ordered tail, nonzero exit, isolated
 close, failed launches and rapid exits. Windows also checks helper cleanup
 and process handle counts. Access tests cover OS-specific IPC permissions.
-Record OS, Node and node-pty versions separately for each actual host.
+The [OpenSSH loopback fixture](REMOTE.md#reproduce) also exercises the encrypted
+relay, and supports SSH Bash command logging where Bash 5 and SFTP are
+available. Record OS, Node and node-pty versions separately for each host.
+Physical serial and BMC SOL acceptance requires the applicable device and
+external client.

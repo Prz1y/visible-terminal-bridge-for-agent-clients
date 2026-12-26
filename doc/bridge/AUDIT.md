@@ -4,9 +4,11 @@
 
 ## Operator configuration
 
-Both switches default to off. A local operator selects them in the **broker**
-environment at startup, independently of the clients. Existing brokers keep
-their original settings. Do not restart an occupied runtime to change logging.
+Both switches default to off and can be enabled independently. A local
+operator selects them in the **broker** environment at startup. Existing
+brokers keep their original settings. Enable both for a timeline that
+includes screen frames and input decisions. Change the startup settings
+when the runtime is idle and can be restarted safely.
 
 | Variable | Effect |
 | --- | --- |
@@ -14,6 +16,10 @@ their original settings. Do not restart an occupied runtime to change logging.
 | `VTB_RECORDING=1` | Record structured viewport checkpoints and deltas, control changes, privacy transitions and lifecycle. |
 | `VTB_AUDIT_BYTES` | Maximum segment size in bytes, default 4194304. |
 | `VTB_AUDIT_FILES` | Number of sealed and current segments to retain, default 4. |
+
+The segment size and file count must be positive integers. The default
+quota holds about 16 MiB of journal segments across all sessions in the
+runtime. For long tests, plan export before segments rotate.
 
 When several conversations share a credential, decision records for calls
 with a conversation UUID carry a `conversationTag`. The broker derives
@@ -39,7 +45,8 @@ under its [private runtime](ACCESS.md) with inherited Windows permissions
 or Unix mode 0600. No client supplies a pathname. Rotation occurs at the
 size limit or on the first new record after one hour. Old segments in this
 dedicated namespace, including those from earlier instances, count against
-the file quota. A clean stop flushes pending writes and leaves the journal.
+the file quota when new segments are created. A clean stop flushes pending
+writes and leaves the journal.
 The current instance indexes only its own retained, successfully appended
 records. Previous files are available to the local operator offline.
 
@@ -49,13 +56,17 @@ The session-scoped `logs` method requires `read` and `audit`. For content
 also grant `history` and `recording` explicitly. Use the observer or agent
 role. The effective grant still applies to each session and view.
 Private interaction denies recording queries while restricted. Metadata
-remains available to authorized readers. Forgotten sessions leave explicit
-session grants, so export before forgetting. The local operator can use
-the exact UUID for retained records in the same instance.
+remains available to authorized readers. Forgetting a session removes its
+UUID from explicit session grants, so export before forgetting. The local
+operator can use the exact UUID for retained records in the same instance.
 
 Request `logs({session, after: 0, limit: 50, recording: true})` for the
 recorded timeline, including enabled metadata. Omit `recording` for a
-metadata-only page. The response is
+metadata-only page. If only recording is enabled, the metadata-only stream
+returns an empty page even though a recording can include lifecycle and
+control records. Use CLI `logs SESSION_UUID` or MCP `terminal_logs` for
+metadata, and CLI `logs SESSION_UUID --recording` or MCP `terminal_replay`
+for a recording. The response is
 `{status, entries, next, more, gap}`. A disabled stream returns an empty
 page and the current status. Limit is 1–100. Pages also stop below the
 protocol frame limit. For additional pages, pass `next` as `after` and
@@ -66,8 +77,11 @@ dropped entries or a cursor ahead of this broker. It can include loss on
 another session. Inspect the sequence chain on the recorded timeline for
 session-specific discontinuities.
 
-Write each returned entry as one UTF-8 JSON line to a protected destination.
-Never share a whole runtime file with a delegated reader. It can contain
+Use the exact session UUID for exports. With `vt-bridge logs SESSION_UUID --recording --jsonl`,
+stdout contains one JSON object per line, and stderr contains the page
+receipt with `status`, `next`, `more` and `gap`. Keep that receipt separately
+and request subsequent pages with `--after`. Append entries in sequence
+order to a UTF-8 JSONL file under a protected destination. Never share a whole runtime file with a delegated reader. It can contain
 other sessions and content beyond their grants. Export carries exactly the
 view of the requested stream, including view-ID filtering. No RPC reads
 arbitrary files or diagnostic logs.
@@ -89,12 +103,15 @@ a UTC timestamp, runtime, instance, session, and control generation.
 * `control` tracks the owner, principal, view, disconnect and expiry state.
   `decision` carries the arbiter's action, outcome, reason and operation ID.
   Keep queued, sent, submitted, cancelled, rejected, duplicate and unknown
-  distinct. No entry asserts that a shell command succeeded.
+  distinct. These decisions describe VTB input arbitration and submission.
+  Use the separate command receipt or application evidence to judge the
+  executed command.
 * `privacy` marks pause and resume. An environment-secret session starts
   paused. An interactive private interval suppresses capture until the
   disclosure policy permits a clean full screen again. The program could
-  print a value later outside that interval. Use content recording only
-  with trusted programs and authorized data.
+  print a value later outside that interval. Previously recorded segments
+  and saved copies stay on disk until their ordinary retention or operator
+  cleanup. Use content recording only with trusted programs and authorized data.
 * `screen` carries the [structured viewport](SCREEN.md) and dimensions.
   Rendering can coalesce writes. Each session's first capture in a segment
   is full. Metadata excludes input, arguments, environment, operation
@@ -109,12 +126,20 @@ backend. The test checks the exported timeline against the JSONL on disk.
 
 ## Offline consumer
 
-From `bridge/`, use an ordered JSONL export for a single session and
-instance. For an operator-owned multi-session segment add
-`--session SESSION_UUID` to select one session.
+From the installed package root or the source `bridge/` directory, use an
+ordered UTF-8 JSONL export for a single session and instance. For an
+operator-owned multi-session segment add `--session SESSION_UUID` to
+select one session. Feed the file directly to the consumer to preserve
+its encoding.
+
+```sh
+node src/replay.js < recording.jsonl
+```
+
+From PowerShell, a native input redirection works as follows.
 
 ```powershell
-Get-Content -Encoding utf8 .\recording.jsonl | node src/replay.js
+cmd.exe /d /c "node src/replay.js < recording.jsonl"
 ```
 
 The consumer emits JSONL with `paused`, `gap` and a reconstructed full
@@ -124,6 +149,11 @@ out-of-order entries, malformed records and content during a known pause
 stop playback. It never connects to IPC, creates a PTY, executes input,
 forwards terminal commands or restores remote work.
 
-Run `node test/audit.js` for storage, privacy, grants and reconstruction,
-and `node test/audit-wire.js` in an authorized environment for a real
-synthetic PTY, the public protocol and a separate offline playback process.
+For a [SIT test record](SIT.md), keep the session UUID, instance, journal
+receipts and the relevant [output logs](OUTPUT.md). A recording may coalesce
+viewport changes. The separate command logs or source-side log file provide
+command output, and the actual test result provides the hardware evidence.
+
+From the source checkout's `bridge/` directory, `npm run test:audit` runs
+the storage, privacy, grants and reconstruction tests, including a
+synthetic workload in a real PTY and a separate offline playback process.

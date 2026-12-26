@@ -2,11 +2,13 @@
 
 **English** · [简体中文](VIEWER.zh-CN.md) · [Bridge guide](README.md)
 
-Run these commands from the bridge package with an approved credential and
-the same runtime as the session. Use matching protocol 3 builds.
-The viewer consumes the broker's [structured screen](SCREEN.md), input
-arbitration and disclosure policy. Older candidates lack required grid,
-control and view metadata.
+A **session** runs a program. A **view** lets you see or control it. Open a second view to watch an existing session. Create a second session to run a different program, such as [a serial console alongside SSH](SIT.md).
+
+Run the examples in `bridge/` or the installed package root with Protocol 3 clients and the same runtime as the target. The example assumes an existing session named `demo`. Use its exact UUID when multiple names match. The viewer displays the broker's [structured screen](SCREEN.md).
+
+## Open a window or tab
+
+Choose one of these commands per terminal. The first lets you observe without sending input or changing the shared size. The second lets you take over when authorized.
 
 ```powershell
 node src/cli.js attach demo --read-only
@@ -20,8 +22,9 @@ a dedicated Windows Terminal window or a tab there.
 
 ```powershell
 $a = node src/cli.js open demo | ConvertFrom-Json
-if ($a.state -ne 'attached') { throw $a.reason }
+if ($LASTEXITCODE -or $a.state -ne 'attached') { throw 'Check the demo session and window' }
 $watch = node src/cli.js open demo --tab-of $a.viewId --read-only | ConvertFrom-Json
+if ($LASTEXITCODE -or $watch.state -ne 'attached') { throw 'Check the host window and tab' }
 node src/cli.js list
 node src/cli.js focus $watch.viewId
 node src/cli.js close-view $watch.viewId
@@ -31,10 +34,15 @@ The Windows broker looks for an explicit absolute path to `wt.exe` in `VTB_WT_PA
 
 ## Create and open together
 
+This command creates a new session. It requests a window and keeps the final screen on an error. If the window fails, save `$task.id` and open that existing session with `node src/cli.js open $task.id`.
+
 ```powershell
-$a = node src/cli.js new --name task --attach --hold-on-exit onError | ConvertFrom-Json
-$b = node src/cli.js new --name watch --attach --tab-of $a.view.viewId --read-only | ConvertFrom-Json
+$task = node src/cli.js new --name task --attach --hold-on-exit onError | ConvertFrom-Json
+if ($LASTEXITCODE) { throw 'Check the session list before retrying' }
+if ($task.attachError) { $task.attachError } else { $task.view }
 ```
+
+To run another program in a tab, use `new --attach --tab-of $task.view.viewId` after the first window attaches. To watch the **same** program, use `open $task.id --tab-of $task.view.viewId --read-only`.
 
 Set `VTB_AUTO_ATTACH=1` (or `true`) for a default on CLI `new` and
 MCP `terminal_create`. The CLI flags `--attach` and `--no-attach`
@@ -181,8 +189,7 @@ Press **Ctrl+]**, release it, then press **c** to switch to copy mode at
 the current position. This turns off mouse reporting so you can select text
 with the host. The same shortcut works directly from the live screen.
 Use **PgUp/PgDn** to page through history and **Esc** to return live.
-The host handles copying to the clipboard. Use these keys on 0.3.0 or
-when the host does not support wheel browsing.
+The host handles copying to the clipboard. These shortcuts also work when the host lacks wheel browsing.
 
 Wheel browsing requires SGR mouse reports and the normal screen buffer.
 Private sessions and alternate screens do not expose scrollback. Horizontal
@@ -220,6 +227,8 @@ the available commands while it waits for that key.
 | Ctrl+] | Send a literal Ctrl+] to the program. |
 | `p` | Request private input with the `private-input` permission. Wait for confirmation before typing. |
 | `P` | Request safe disclosure or cancel an unconfirmed private request. |
+
+For [miniterm](SIT.md#serial-console), use `Ctrl+] d` to leave the client connected. To exit miniterm with its default shortcut, first take control, then press `Ctrl+]` twice. The first key starts a VTB shortcut and the second sends a single literal key to the client.
 
 Watching, copying and paging leave the agent lease intact. While frozen,
 ordinary typing stays local. In an interactive live view, actual keyboard

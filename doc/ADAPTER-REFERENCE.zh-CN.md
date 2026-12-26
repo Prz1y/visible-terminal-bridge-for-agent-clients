@@ -2,12 +2,12 @@
 
 [English](ADAPTER-REFERENCE.md) · **简体中文** · [接入指南](AGENT-INTEGRATION.zh-CN.md) · [工作原理](HOW-IT-WORKS.zh-CN.md) · [文档中心](INDEX.zh-CN.md)
 
-本文面向开发 Agent 框架、桌面应用或工具执行器的读者，适用于 **协议 3**。使用扩展行为前，请检查已连接 Broker 返回的 `capabilities.features`。先新建一个可以随时结束的测试终端，按[接入指南](AGENT-INTEGRATION.zh-CN.md#准备一个测试会话)分配独立凭据。具体字段以[公开协议](bridge/PROTOCOL.zh-CN.md)和[协议定义源码](../bridge/src/protocol.js)为准。
+本文面向开发 Agent 框架、桌面应用或工具执行器的读者，适用于 VTB 0.5.0-dev.0 和 **协议 3**。VTB 0.4.0 正式版使用协议 2，需要配套组件。使用可选行为前，直连或中继客户端请核对 `hello.capabilities`，CLI/MCP 客户端请核对已认证发现结果中的 `capabilities.features`。先新建一个可以随时结束的测试终端，按[接入指南](AGENT-INTEGRATION.zh-CN.md#准备一个测试会话)分配独立凭据。具体字段以[公开协议](bridge/PROTOCOL.zh-CN.md)和[协议定义源码](../bridge/src/protocol.js)为准。
 
 ## 选择调用接口
 
 - **CLI**。通过参数数组启动程序，把标准输出解析为 JSON，核对退出码，单独处理标准错误。通过标准输入传递租约。`attach` 需要真实交互终端。`logs --jsonl` 和 `relay` 使用流式格式。
-- **MCP**。使用给定的环境启动 `node /absolute/path/to/cli.js mcp --compact`。若 GUI 宿主默认继承 `System32` 或 IDE 安装目录，可传入 `--default-cwd DIR`（或设置 `VTB_DEFAULT_CWD`），`terminal_create` 显式传入的 `cwd` 始终优先。用 MCP SDK 完成初始化、`tools/list` 和 `tools/call`。VTB 把工具处理结果序列化到文本内容项里。解析前检查 `isError` 和内容类型，另行处理 SDK 参数校验错误和传输故障。 本地目录使用绝对路径。SSH 中继只接受命令行显式指定的默认目录，每次创建仍可单独指定目录。
+- **MCP**。使用给定的环境启动 `node /absolute/path/to/cli.js mcp --compact`。写入模式下，若 GUI 宿主默认继承 `System32` 或 IDE 安装目录，可传入 `--default-cwd DIR`（或设置 `VTB_DEFAULT_CWD`）。`terminal_create` 显式传入的 `cwd` 始终优先。用 MCP SDK 完成初始化、`tools/list` 和 `tools/call`。VTB 把工具处理结果序列化到文本内容项里。解析前检查 `isError` 和内容类型，另行处理 SDK 参数校验错误和传输故障。本机默认目录使用已存在的绝对路径。通过 SSH 中继连接 Broker 时，仅显式启动参数 `--default-cwd` 会传给目标端作为默认值，每次创建仍可指定 `cwd`。MCP 适配器复用最多八个已认证连接，每次调用独占一个连接，更高的并发需等待空闲连接。取消调用会终止对应连接及其待处理的读取。若写入结果未知，仍需调用方核实。
 - **Relay**。使用明确授权的委派身份启动 `node /absolute/path/to/cli.js relay`，逐行交换 VTB JSON 消息。自研客户端可以只用这个公开入口，无需导入 VTB 内部模块。
 - **本地 IPC**。如果需要自己管理原生传输，可以直接连接私有端点。客户端负责核对运行目录及凭据归属，协商协议 3，处理事件和重连。[直接连接示例](bridge/PROTOCOL.zh-CN.md#最小本地示例)
 
@@ -16,12 +16,12 @@
 | CLI | MCP | 协议 3 | 说明 |
 | --- | --- | --- | --- |
 | `info` / `list` | `terminal_info` / `terminal_list` | `info` / `list` | 检查实例与授权范围。 |
-| `new` | `terminal_create` | `create` | 新建 PTY，创建者获得该会话的访问权。 |
+| `new` | `terminal_create` | `create` | 新建 PTY，支持可选开窗、退出保留及公开创建标签。创建者获得该会话的访问范围。 |
 | `open` | `terminal_attach` | `open` | 打开或复用桌面视图，检查状态。 |
 | `focus` / `close-view` | `terminal_focus` / `terminal_close_view` | `focus` / `close-view` | 操作目标是 viewId。 |
 | `read` / `wait` | `terminal_snapshot` / `terminal_wait` | `snapshot` / `wait` | 读取完整画面、结构化网格、增量或等待指定文字。 |
 | `events` | `terminal_events` | `subscribe` / `unsubscribe` | 适配器调用有等待上限，协议订阅可以保持连接。 |
-| `acquire` / `renew` / `release` | `terminal_acquire` / `terminal_renew` / `terminal_release` | `acquire` / `renew` / `release` | 租约属于一个授权身份。`acquire` 支持可选的 `includeSnapshot`（`--include-snapshot`）和 `history`（`--history`）。 |
+| `acquire` / `renew` / `release` | `terminal_acquire` / `terminal_renew` / `terminal_release` | `acquire` / `renew` / `release` | 租约属于特定授权身份及绑定的对话，申请时可返回交接读屏快照。 |
 | `line` / `text` / `key` | `terminal_input` | `input` | 三选一。文本匹配后可等 `settleQuietMs`。本机适配器提供[命令回执和引导应答](bridge/CLIENTS.zh-CN.md#命令回执与引导应答)。 |
 | `operation-status` | `terminal_operation_status` | `operation-status` | 用提交时的身份查询输入 UUID。 |
 | `output` | `terminal_output` | `output` | 按字节位置读取捕获内容。写本地文件由 CLI 完成。 |
@@ -30,9 +30,23 @@
 | `logs --recording` | `terminal_replay` | `logs` | 用 recording=true 读取屏幕录制。 |
 | `close` / `forget` | `terminal_close` / `terminal_forget` | `close` / `forget` | 结束会话、移除已结束的记录是两个动作。 |
 
-**容易接错的一项**是 `terminal_attach`。它对应协议的 `open`。在当前终端里持续显示画面的原生前端才会在长连接上调用 `attach`，渲染初始画面，按需发送 `view-ready`，再处理 `frame`、`control`、`exit`、`lost` 和 `detach` 事件。`human-input`、`human-takeover`、`human-grant`、`human-private` 和 `resize` 属于人类视图操作，不能借这些接口替 Agent 输入。
+MCP `terminal_attach` 通过 `open` RPC 打开桌面视图。在当前终端里持续显示画面的原生前端才会在长连接上调用 `attach`，渲染初始画面，按需发送 `view-ready`，再处理 `frame`、`control`、`exit`、`lost` 和 `detach` 事件。`human-input`、`human-takeover`、`human-grant`、`human-private` 和 `resize` 属于人类视图操作，不能借这些接口替 Agent 输入。
 
-启动 Broker、管理授权、注册秘密值和停止 Broker 均由操作者负责，MCP 工具集中没有这些管理操作。详见[访问控制](bridge/ACCESS.zh-CN.md)和[会话生命周期](bridge/BROKER.zh-CN.md)。
+启动 Broker、管理授权、注册秘密值和停止 Broker 通过本地操作员命令实现。详见[访问控制](bridge/ACCESS.zh-CN.md)和[会话生命周期](bridge/BROKER.zh-CN.md)。
+
+### 可选参数与能力
+
+| CLI 用法 | MCP 工具参数 | 协议特性或使用条件 |
+| --- | --- | --- |
+| `new --attach [--tab-of VIEW_UUID] [--read-only]` | `terminal_create` 中的 `attach: true`、`attachOptions: {tabOf, readOnly}` | `create.autoAttach` 及受支持桌面宿主上的 `open` 权限。检查会话字段和 `view` 或 `attachError`。`--no-attach` 或 `attach: false` 可覆盖已配置的默认开窗行为。 |
+| `new --hold-on-exit onError` | `terminal_create` 中的 `holdOnExit: "onError"` | `create.holdOnExit`，另外两个值为 `never` 和 `always`。 |
+| `new --target LABEL --remote-task LABEL` / `list --creation-context` | `terminal_create` 中的 `creationContext: {target, remoteTask}` / `terminal_list` 中的 `creationContext: true` | `create.creationContext` 及 `list.creationContext`。仅记录明确提供的公开标签。用 `createdBy` 查创建者、`control` 查当前控制权。 |
+| `acquire --include-snapshot --history N` | `terminal_acquire` 中的 `includeSnapshot: true`、`history: N` | `acquire.includeSnapshot`，需要 `read`，N 非零时另需 `history`。 |
+| `line --until MARK --settle-quiet-ms N` | `terminal_input` 中的 `observe: {text: "MARK", settleQuietMs: N}` | `wait.fresh` 和 `input.settleQuietMs`，N 的范围为 100–2000 毫秒。 |
+| `line --capture MODE` | `terminal_input` 中的 `capture: MODE` | 本机适配器的工作流，使用受保护的输入及订阅。 |
+| 仅 MCP | `terminal_input` 中的 `replies: [{prompt, answer}]` | 本机适配器的工作流，由操作员在 `vtbtui` 的详情中启用。 |
+
+上述 MCP 字段区分大小写。`capture`、`replies` 和 `compact` 等适配器参数由 CLI/MCP 自身处理。直连和中继客户端使用 Schema 中定义的原始 RPC 字段。调用 VTB 前按宿主自身的约定传递参数。
 
 ## 权限对照表
 
@@ -42,9 +56,11 @@
 | --- | --- |
 | 旁观指定会话 | 观察者身份、`read` 和 `--session UUID` |
 | 向已有 Shell 输入 | Agent 身份加 `read`、`lease`、`input`。MCP 还要允许写入并带上 `--allow-write`。 |
-| 读屏幕历史或输出缓冲 | `read` 和 `history`。只有创建时开启了捕获的会话才有输出缓冲。 |
+| 读屏幕历史或 PTY 输出 | `read` 和 `history`。PTY 合流输出缓冲区需要创建时开启 `captureOutput`。 |
+| 采集前台命令 | Agent 的 `read`、`lease`、`input` 和 `history`。本机适配器将日志写入私有操作目录。 |
+| 应答固定提示 | Agent 的 `read`、`lease` 和 `input`，本地操作员还需在 TUI 中为该会话启用引导应答。 |
 | 创建 Shell | `create`。捕获输出另需 `history`，使用一次性环境引用另需 `secret-use`。两种启动方式互斥。 |
-| 管理桌面窗口 | `read`、`open`，按需加 `focus` 或 `close-view`。关闭其他身份的视图另需 `close-others`。 |
+| 管理桌面窗口 | 开窗需要 `read`、`open`，聚焦或分离使用对应视图的 `focus` 或 `close-view`。关闭其他身份的视图另需 `close-others`。 |
 | 读审计和录制 | `read` 和 `audit`。读取内容还需 `history` 和 `recording`。对应数据流须已开启。 |
 | 结束正在运行的会话 | `close`、准确的 UUID、当前租约、用户明确授权和确认参数。委派 CLI 通过管道把租约传给 `close UUID --confirm --stdin`。 |
 | 清除已结束会话的记录 | 先保存证据，再使用有 `forget` 权限的身份和准确的 UUID。 |
@@ -56,27 +72,36 @@
 在同一个操作者 PowerShell 窗口里，先按[本地 CLI 配置](AGENT-INTEGRATION.zh-CN.md#b-通过本地命令接入)准备 `agent` 写入身份。沿用配置步骤生成的 `$chat`。下面的示例只用于临时 PowerShell 演示会话。先确认提示符空闲、会话 UUID 和 PID 正确。
 
 ```powershell
-$hold = node @vtb acquire $id --conversation-id $chat --agent $client --ttl-ms 60000 | ConvertFrom-Json
+$hold = node @vtb acquire $id --conversation-id $chat --agent $client --ttl-ms 60000 --include-snapshot | ConvertFrom-Json
 if ($LASTEXITCODE) { throw 'Check the owner before continuing' }
+$hold.snapshot.lines
+```
+
+核对快照后，沿用该次申请取得的租约和屏幕版本。
+
+```powershell
 try {
-  $screen = node @vtb read $id --conversation-id $chat | ConvertFrom-Json
-  if ($LASTEXITCODE -or $screen.control.generation -ne $hold.control.generation) {
-    throw 'Control changed'
+  $screen = $hold.snapshot
+  if ($screen.pid -ne $target.pid -or $screen.control.generation -ne $hold.control.generation) {
+    throw 'Session identity or control changed'
   }
   $op = [guid]::NewGuid().ToString()
   $prefix = 'READY_' + $op.Substring(0,8) + '_'
   $marker = $prefix + $target.pid
   $line = "Write-Output ('$prefix' + `$PID)"
   $op
-  $hold.lease | node @vtb line $id --conversation-id $chat --lease-stdin --generation $hold.control.generation --expect $screen.revision --operation-id $op --text $line --until $marker
-  if ($LASTEXITCODE) { throw 'Inspect operation status and the current screen' }
+  $hold.lease | node @vtb line $id --conversation-id $chat --lease-stdin --generation $hold.control.generation --expect $screen.revision --operation-id $op --text $line --until $marker --settle-quiet-ms 200
+  if ($LASTEXITCODE) {
+    node @vtb operation-status $id --conversation-id $chat --operation-id $op
+    throw 'Inspect operation status and the current screen'
+  }
   node @vtb operation-status $id --conversation-id $chat --operation-id $op
 } finally {
   $hold.lease | node @vtb release $id --conversation-id $chat --lease-stdin
 }
 ```
 
-示例先打印操作 UUID，再提交输入。检查 `reason: matched`、以原进程号结尾的标记，以及操作状态 `state: submitted`。完整标记由目标 Shell 拼出，单纯回显命令不会匹配。换成实际业务程序时，应选择能证明该项结果的输出或退出信息。
+示例先打印操作 UUID，再提交输入。检查 `reason: matched`、以原进程号结尾的标记，以及操作状态 `state: submitted`。完整标记由目标 Shell 拼出，单纯回显命令不会匹配。后续操作若沿用本次观察的屏幕版本，还应检查 `settled`。换成实际业务程序时，应选择能证明该项结果的输出或退出信息。
 
 在函数调用型 Agent 中，模型负责提出意图，宿主代码负责下面的检查。目标、许可的动作和超时都由宿主限定，先走完必要的审批，再调用 VTB。
 
@@ -84,9 +109,9 @@ try {
 选定对话 UUID，在每次适用的调用中沿用
 发现端点 → 校验实例、身份、授权范围和会话
 先读屏 → 确认主机、提示符、控制者和尚未完成的工作
-申请租约 → 在可信进程的内存里保存租约和控制代次
+带 includeSnapshot 申请租约 → 在可信进程的内存里保存租约和控制代次
 尝试执行
-    再次读屏 → 确认控制代次和获准执行的上下文
+    检查附带的快照或重新读屏 → 确认控制代次和获准执行的上下文
     生成 operationId，发送前保存
     携带 generation 和 expectRevision 提交一次输入
     核对回执及观察结果
@@ -97,7 +122,31 @@ try {
 
 租约默认有效期为 5 分钟，可设置为 1,000 至 3,600,000 毫秒。已有租约期间拒绝重复申请，返回 `AGENT_CONTROL`。多个对话共用客户端时，使用[独立对话 UUID](bridge/INPUT.zh-CN.md#多个对话共用一个客户端)。续期需要租约和当前控制代次。客户端应设置有限的截止时间，并在观察超时之外留出传输时间。
 
-使用配套的 VTB 0.5.0-dev.0 组件时，为[共用凭据的 Agent 授权](bridge/ACCESS.zh-CN.md#多个对话共用一份授权)时可加 `--require-conversation`，默认关闭。客户端检查 `access.requireConversation`，从创建会话开始持续传入同一个对话 UUID。漏传时 Broker 返回 `CONVERSATION_REQUIRED`。多对话共用凭据时，客户端仍需正确区分各对话的 UUID。强隔离需要独立授权，并限制每个对话可读取的凭据。
+为[共用凭据的 Agent 授权](bridge/ACCESS.zh-CN.md#多个对话共用一份授权)时可加 `--require-conversation`，默认关闭。客户端检查 `access.requireConversation`，从创建会话开始持续传入同一个对话 UUID。漏传时 Broker 返回 `CONVERSATION_REQUIRED`。多对话共用凭据时，客户端仍需正确区分各对话的 UUID。独立控制各对话的访问和撤销需分别授权，并限制每个对话可读取的凭据。
+
+### 通过 MCP 获取命令完成状态
+
+在已获准且空闲的 Bash 提示符下，宿主可以用如下参数调用 `terminal_input`。将会话、对话、租约 UUID 和数值保护条件替换为当前对话及已检查的实时租约快照的对应值，调用前生成并保存新的 `operationId`。
+
+```json
+{
+  "session": "SESSION_UUID",
+  "conversationId": "CHAT_UUID",
+  "lease": "CURRENT_LEASE_UUID",
+  "generation": 4,
+  "expectRevision": 27,
+  "operationId": "NEW_OPERATION_UUID",
+  "line": "printf 'ok'; printf 'note' >&2",
+  "capture": "bash",
+  "observe": {"timeoutMs": 30000}
+}
+```
+
+命令采集要求本机 Broker、精确会话 UUID、当前租约、控制代次及屏幕版本保护。`capture: "ssh-bash"` 适用于该 Broker 的本机 PTY 内已登录的远端 Bash，需要匹配的批处理 SFTP 配置。各 Shell 的限制和可用模式详见[命令回执与引导应答](bridge/CLIENTS.zh-CN.md#命令回执与引导应答)。
+
+结果中的 `state: "completed"`、`exitCode` 或 `succeeded` 描述命令执行状态。`logsComplete` 单独描述两路输出采集的完整性，允许披露时 `logs` 指向本机操作目录。`stdout` 和 `stderr` 是有限长度的预览。预览截断或日志采集失败时，也可能取得退出状态。`operation-status` 返回的 `state` 表示底层输入提交状态。人工接管后应停止进一步写入，待返回的内容字段会被隐藏。如有可用的本机完整文件，应保留这些证据。SSH 采集的远端清理遇到问题时检查 `cleanupPending`。
+
+对已知的交互式提示，可在操作员通过 `vtbtui` 启用后，将采集参数改为 `replies` 并附有序的提示和应答方案。`repliesSent` 表示已提交的应答数，返回的 `stopped` 原因或 `pendingOperationId` 表示继续操作前需要进一步检查。
 
 ## 标识符和异常恢复
 
@@ -150,7 +199,8 @@ node "--env-file=$envFile" .\bridge\examples\client.mjs screen $id
 2. 确认身份一致，且当前缓存版本等于 `baseRevision`，再应用增量。先按 `scrollUp` 上移，随后替换指定行的文字和单元格。即使没有行变化，也要刷新光标、模式、状态和控制权。
 3. `terminal_events` 是有时间上限的一次等待，可能返回 `current`、`event` 或 `timeout`。单纯的控制权事件可能不带画面。长连接需要持续消费事件，并在原连接取消订阅。
 4. 事件序号断档、尺寸变化、切换缓冲区、基线丢失或重连时，接收新的全量画面，或省略 `since` 主动请求全量快照。收到私密状态变化事件后立即作废缓存，等允许披露后再读。
-5. 精简模式按[客户端格式说明](bridge/CLIENTS.zh-CN.md#缩短-agent-收到的响应)展开 `lineBlocks`、`historyBlocks` 和特殊样式。需要原始网格时，可在支持此选项的精简 MCP 工具中传 `compact: false`。
+5. 适配器的限时订阅同时传入 `since` 与最近一次 `generation`。`timeout` 响应包含当前版本。控制权事件可能只更新代次。输入观察及 wait 的完整画面可能省略 `incremental`，仅当明确返回 `incremental: true` 时应用增量。
+6. 精简模式按[客户端格式说明](bridge/CLIENTS.zh-CN.md#缩短-agent-收到的响应)展开 `lineBlocks`、`historyBlocks` 和特殊样式。需要原始网格时，可在支持此选项的精简 MCP 工具中传 `compact: false`。
 
 屏幕版本、输出字节位置和审计分页游标分别计数。读取输出缓冲时检查 `gap`，用返回的 `next` 更新 `after`。不要混用这三类数值。
 
@@ -166,7 +216,10 @@ node "--env-file=$envFile" .\bridge\examples\client.mjs screen $id
 | `HUMAN_CONTROL` / `AGENT_CONTROL` / `LEASE_REVOKED` | 查看持有者。等对方交还，再申请租约。 |
 | `SCREEN_REQUIRED` / `SCREEN_CHANGED` | 获取新的授权快照，重新判断输入是否仍然合适。 |
 | `PRIVATE_SESSION` / `PRIVATE_RESIDUE` | 作废缓存，等待私密模式确认结束。 |
-| `OUTPUT_DISABLED` / `OUTPUT_GAP` | 检查创建时是否开启捕获以及最早可读位置。明确报告丢失的部分。 |
+| `OUTPUT_DISABLED` / `OUTPUT_GAP` | 检查创建时是否开启 `captureOutput` 以及最早可读位置。明确报告丢失部分。 |
+| `CAPTURE_UNAVAILABLE` / `CAPTURE_TRANSFER_FAILED` | 核对本机 Broker、Shell 类型、所需工具和获准的 SFTP 目标。存在部分回执时检查 `logsComplete` 及 `cleanupPending`。 |
+| `GUIDED_DISABLED` / `PRIVATE_INPUT_REQUIRED` / `SESSION_NOT_READY` | 检查会话的操作员开关、当前公开提示、普通缓冲区和租约。遇到意外提示应先检查再继续输入，敏感提示使用人工私密视图。 |
+| `OPERATION_CONFLICT` | 检查原操作和本机采集文件，参数变化或重复辅助输入时先核实原结果，再决定后续操作。 |
 | `TAKEOVER_REQUIRED` / `INVALID_TAKEOVER` | Agent 持有租约时先按 `Ctrl+] t`。配置值只接受 `0` 或 `1`。 |
 | `RESTRICTED_PROFILE` | 遵守宿主限制。不要在适配器中修改权限配置。 |
 
@@ -176,6 +229,7 @@ node "--env-file=$envFile" .\bridge\examples\client.mjs screen $id
 - [ ] 验证两份独立授权、越权拒绝和只读旁观不改变控制权。
 - [ ] 确认同一个 PTY 的进程号和环境在交接、关闭视图和适配器重连后仍保留。
 - [ ] 验证默认接管和手动接管、旧租约拒绝、回执丢失、全量重同步，并用合成数据验证私密输入。
+- [ ] 若提供辅助输入，独立核对命令完成状态和日志完整性，验证预览被截断、采集回执丢失及人工接管后的行为。验证引导应答遇到未知提示时会停止。
 - [ ] 只关闭临时测试会话，确认其他会话继续运行。记录不支持的功能和未验证的平台。
 
 在源码的 `bridge/` 目录里，用 `npm run` 分别执行 `test:protocol`、`test:access`、`test:lease`、`test:screen`、`test:adapters`、`test:compact` 和 `test:reference`。桌面空闲时再运行 `npm run test:windows`，它会实际打开窗口和标签页。自动化测试之外，还要在目标 Agent 软件里验证实际调用。

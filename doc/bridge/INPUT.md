@@ -3,9 +3,9 @@
 **English** · [简体中文](INPUT.zh-CN.md) · [Bridge guide](README.md)
 
 Use matching protocol 3 builds. In `hello.capabilities`, look for `renew`,
-`operation-status`, `acquire.conversationId` and `input.handoff`. An older
-broker may lack a safeguard even if it accepts the same parameters.
-Never retry a rejected call without its conversation or operation ID.
+`operation-status`, `acquire.conversationId` and `input.handoff`. For optional
+fields check [feature discovery](PROTOCOL.md#protocol-3-feature-discovery) before
+using them. Keep conversation and operation IDs on retries.
 
 ## Who can write
 
@@ -51,16 +51,14 @@ The bridge never inserts a newline or clears application input on handoff.
 
 ### Read during acquisition
 
-When `acquire.includeSnapshot` is available, use `includeSnapshot: true` or CLI
-`acquire --include-snapshot`. Nonzero `history` also requires the history permission.
-Inspect the returned prompt and unfinished edits. If a preceding write was still
-in flight, read the screen again on `SCREEN_REQUIRED`.
-
-Text matching joins soft wraps and preserves hard line breaks. With
-`input.settleQuietMs`, add `settleQuietMs` (100–2000 ms) to `observe.text` or
-use `--until TEXT --settle-quiet-ms MS`. A deadline or PTY exit after a match
-retains `matched` with `settled: false`. A text match only establishes that
-the text appeared. Choose a marker absent from the echoed command.
+When `acquire.includeSnapshot` is available, pass `includeSnapshot: true` to
+`acquire` or `terminal_acquire`, or use CLI `acquire --include-snapshot`. The
+receipt includes a full text `snapshot`, with the lease and current `control`.
+It requires `read` permission, plus `history` for any nonzero `history` request.
+Inspect the prompt and unfinished edits before submitting input. Use
+`snapshot.revision` as the next input's `expectRevision`. If a preceding write
+was still in flight, read the screen again on `SCREEN_REQUIRED`. Request a
+separate structured snapshot when the application's cell layout matters.
 
 ## Sharing a client across conversations
 
@@ -108,8 +106,20 @@ and use `renew` for extensions. Bind the next acquisition to a conversation.
 Send `input {session, lease, conversationId?, generation?, operationId?, expectRevision?, ...}`
 with one of `text`, `line` or `keys`. Keep the business UUID separately from
 the wire request ID. Reformatting an operation UUID in upper or lower case
-does not create a new action. Legacy callers omitting it receive the original receipt
+does not create a new action. Callers omitting it receive a submission receipt
 without deduplication. A supplied ID appears in the receipt.
+
+- `line` sends a single line without embedded CR or LF, followed by Enter (`\r`).
+- `text` sends the supplied characters as-is. Include any required termination
+  or control characters explicitly.
+- `keys` sends named keys such as `enter`, `up`, `f1` or `ctrl-c`. Cursor keys
+  follow the terminal's current application mode.
+
+For interactive SSH, console-over-SSH or SOL-style programs and other TUIs,
+inspect the current screen and use the ordinary forms above. For an authorized
+interrupt of a rapidly redrawing screen, send `keys: ["ctrl-c"]` (CLI `key UUID
+ctrl-c`) with the current lease and generation. Omit the revision guard for that
+one interrupt if a stable revision is unavailable. Ownership checks still apply.
 
 The broker retains up to 4,096 explicit operations per session in memory for
 five minutes after settlement, including rejected and cancelled requests.
@@ -143,7 +153,26 @@ observation can continue across handoff without gaining further write access.
 
 ### Waiting for text
 
-Plain `wait` searches the visible screen. With `afterRevision` or an input's
+An input without `observe` returns a submission receipt. Choose one observation
+mode when the next decision needs terminal feedback. All modes accept an
+optional `timeoutMs` from 1 to 300,000 ms, default 10,000.
+
+| Input `observe` (MCP or wire) | CLI option | What a successful observation establishes |
+| --- | --- | --- |
+| `{}` or `{timeoutMs: N}` | `--observe` | `observed` when the screen revision advances. |
+| `{text: "MARK", settleQuietMs: N}` | `--until MARK [--settle-quiet-ms N]` | `matched` when the visible text newly appears. |
+| `{quietMs: N}` | `--quiet N` | `quiet` after a screen change, drained parser output and the requested quiet interval. N must be shorter than the timeout. |
+| `{exit: true}` | `--until-exit` | `session-exited` or `session-lost` when the PTY itself ends or is lost. |
+
+Use CLI `--timeout MS` with an observation. Any mode can finish on timeout or a
+session boundary. In text mode, `input.settleQuietMs` supports a 100–2000 ms
+post-match quiet period after pending output is parsed. The latest screen is
+returned with `reason: "matched"` and `settled: true` if the interval completes.
+When the deadline or PTY exit arrives first after matching, the receipt still
+reports `matched` with `settled: false`.
+
+Plain `wait` searches the visible screen. Its `reason` values at session boundaries
+are `exited` and `lost`. Text matching joins soft wraps and preserves hard line breaks. With `afterRevision` or an input's
 `observe.text`, a later revision alone is insufficient. A visible occurrence
 must appear or the count must increase. This ignores an old success marker
 already received but still waiting for screen parsing at submission. A
@@ -154,7 +183,10 @@ carried forward by a redraw or scroll. An evicted baseline starts the check
 at the current screen. A marker that scrolls away between frames, or is
 replaced with identical text, can be missed. Use a fresh marker for each
 action and build it in the program so the typed command cannot echo it.
-Validate the exit status or expected output separately.
+Validate the exit status or expected output separately. For nonsecret foreground
+shell commands, the local adapters also offer [command capture](CLIENTS.md#capture-a-foreground-command)
+with command-specific completion, status and separate logs. A PTY exit receipt
+only establishes the session process's termination.
 
 The session emits internal `decision` events at transitions and submissions
 with UTC time, action, principal, session, view, generation, operation ID,
@@ -179,14 +211,26 @@ different conversation of the same principal. Normal create permissions and sess
 still apply, including after credential replacement. An ordinary client
 disconnect does not undo a submitted launch.
 
-For an authorized Windows launch on 0.4.0, reuse the chat UUID `$chat` from above and save a separate creation ID. The agent needs `create` permission. To recover a missing reply, check `list` first. Do not rerun the UUID assignment for the same operation.
+For an authorized Windows launch with a visible view, reuse the chat UUID
+`$chat` from above and save a separate creation ID. The agent needs `create`,
+`read` and `open` permissions. Set the working directory explicitly when it
+matters. To recover a missing reply, check `list` first. Keep the same creation ID
+and effective arguments for that operation, including attachment options and
+creation context.
 
 ```powershell
 $createOp = [guid]::NewGuid().ToString()
-$created = vt-bridge new --conversation-id $chat --operation-id $createOp --program powershell.exe -- -NoLogo -NoProfile | ConvertFrom-Json
+$created = vt-bridge new --conversation-id $chat --operation-id $createOp --attach --program powershell.exe -- -NoLogo -NoProfile | ConvertFrom-Json
 if ($LASTEXITCODE) { throw 'Check the original broker and list sessions before retrying' }
 $created.id
+$created.view
+$created.attachError
 ```
+
+An `attachError` leaves a live PTY when startup succeeded. Inspect the session
+and resolve the separate view failure. An identical creation retry retrieves
+the original attachment outcome and cannot create a second PTY. To request a
+new view use `open` for the existing session.
 
 The broker retains up to 4,096 creation records, including pending and
 successful operations. Successful records last for the lifetime of the

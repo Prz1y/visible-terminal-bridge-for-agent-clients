@@ -6,24 +6,25 @@
 
 ## 为客户端登记一次
 
-在本地操作员终端选择目标私有运行目录，用 `info` 核实运行目录、Broker 实例和操作员角色。若 Broker 离线，照常使用本地 `start` 或 `start --foreground` 启动。CLI 与 Broker 要来自同一份安装。
+在本地操作员终端保持 `VTB_CREDENTIAL_FILE` 和 `VTB_SSH_HOST` 未设置，选择目标私有运行目录。用 `info` 核实运行目录、Broker 实例和操作员角色。若 Broker 离线，照常使用本地 `start` 或 `start --foreground` 启动。CLI 与 Broker 要来自同一份安装。
 
-下例在 PowerShell 中授权一个 Agent 读取一个会话。替换示例中的目录和 UUID，按该客户端实际获准的权限和范围填写。
+下例在 PowerShell 中授权一个 Agent 读取一个会话。替换示例中的目录，选择已核实的会话 UUID，并按该客户端实际获准的权限和范围填写。
 
 ```powershell
 $env:VTB_RUNTIME_DIR = 'D:\private\example-runtime'
-$session = 'c546974c-f031-4aa3-8df1-342fa3386f1c'
 vt-bridge info
+vt-bridge list --status active
+$session = Read-Host 'Verified session UUID'
 vt-bridge grant --managed --name local-reader --role agent --allow read --session $session
 ```
 
-返回值含 `bindingFile` 绝对路径和当前 `principalId`。各客户端要分别登记。即使显示名相同，重复执行也会建立一份独立授权。托管授权必须显式指定 `--allow`。按需重复 `--allow`、`--session` 和 `--view`。省略范围时默认为空。只有确实要开放所有会话或视图时才使用 `--all-sessions` 或 `--all-views`。新会话沿用旧名称不会继承旧 UUID 的权限。
+返回值含 `bindingFile` 绝对路径和当前 `principalId`。各客户端要分别登记。即使显示名相同，重复执行也会建立一份独立授权。托管授权必须显式指定 `--allow`。按需重复 `--allow`、`--session` 和 `--view`。省略范围时默认为空。只有确实要开放所有会话或视图时才使用 `--all-sessions` 或 `--all-views`。新会话沿用旧名称不会继承旧 UUID 的权限。Broker 重启时会话清单为空，上例的单会话策略仍只覆盖原 UUID。要让客户端访问未来的会话，需经操作员明确授权后扩大范围。
 
-在 0.4.0 中，为具备 `lease` 或 `create` 权限的共享 Agent 加上 [`--require-conversation`](ACCESS.zh-CN.md#多个对话共用一份授权)，可要求每个对话提交自己的 UUID。托管重签保留该要求。
+为具备 `lease` 或 `create` 权限的共享 Agent 加上 [`--require-conversation`](ACCESS.zh-CN.md#多个对话共用一份授权)，可要求每个对话提交自己的 UUID。托管重签保留该要求。
 
 ## 使用绑定
 
-在**对应客户端的配置**中设置以下变量。保留它现有的 `VTB_AUTO_TAKEOVER` 偏好和 MCP 写入模式。
+在**对应客户端的配置**中设置以下变量。保留它现有的 `VTB_AUTO_TAKEOVER`、`VTB_AUTO_ATTACH` 偏好和获准的 MCP 模式。绑定文件必须使用所选运行目录下的绝对路径。
 
 ```dotenv
 VTB_RUNTIME_DIR=D:\private\example-runtime
@@ -32,7 +33,7 @@ VTB_CREDENTIAL_FILE=D:\private\example-runtime\binding-<returned-uuid>.json
 
 把示例路径换成返回的 `bindingFile` 原值。从单实例配置迁移时，先决定是否允许跨实例重签。指定 `VTB_BROKER_INSTANCE_ID` 会强制锁定实例，其他实例返回 `STALE_INSTANCE`。若要自动续用，仅通过运行目录和绑定路径选择实例，去掉静态锁定。首次变更环境后重新加载一次常驻适配器。用 `info` 或 `terminal_info` 检查委派身份和范围。用 `revoke` 撤销被替代的单实例授权，并停用每次启动都重新签发的脚本。
 
-CLI 和 MCP 适配器新建连接时先解析绑定，再认证并锁定实例。MCP 在多次调用之间复用活动连接。Broker 在发布注册信息前签发新主体及凭据。连接中断时不会重放请求。先检查结果不明的操作，再决定是否输入。绑定不会恢复租约、私密引用、先前的屏幕读取或运行期间动态取得的会话访问范围。委派客户端不能启动离线的 Broker。托管绑定仅供本地客户端使用，SSH 中继会拒绝绑定文件。
+CLI 和 MCP 适配器新建连接时先解析绑定，再认证并锁定实例。MCP 在多次调用之间最多复用八路活动连接。Broker 在发布注册信息前签发新主体及凭据，适配器核对新连接与其余活动连接的身份是否一致。`vtbtui` 若报告 Broker 或身份变化，请重新打开。先检查结果不明的操作，再决定是否输入。每个新实例均需重新取得租约、秘密引用和屏幕读取，运行时动态取得的会话访问范围也要重新授权。离线的 Broker 由本地操作员启动。托管绑定供同一运行目录中的本地客户端使用，[SSH 中继](REMOTE.zh-CN.md)使用普通委派授权。
 
 ## 轮换与撤销
 

@@ -2,7 +2,9 @@
 
 **English** · [简体中文](RELEASE.zh-CN.md) · [Bridge guide](README.md)
 
-The steps below build the protocol 3 development branch. For stable VTB 0.4.0, use the [protocol 2 release and guides](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/tree/v0.4.0) separately.
+Use this guide to build **0.5.0-dev.0 (Protocol 3)** from `dev`. For **0.4.0 (Protocol 2)**, use the [release package](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/releases/tag/v0.4.0) and [its installation guide](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/blob/v0.4.0/doc/bridge/RELEASE.md).
+
+For a first look, you can [run directly from the source checkout](README.md#start-here). Building a tarball is useful when you want a separate installation with offline manuals.
 
 Use matching broker, adapter and viewer builds. Check
 [protocol features](PROTOCOL.md#protocol-3-feature-discovery), version and
@@ -21,7 +23,7 @@ npm run package -- ../release-0.5.0-dev.0
 ```
 
 Choose a new output directory on each run. It contains the prepared source
-package and the tarball. npm reports its integrity, file count and version.
+package and the tarball. The build prints its integrity, file count and version.
 The archive includes a dependency shrinkwrap, license, runtime source,
 public JSON Schema, reference client and protocol guides. In a checkout,
 the manuals live in `doc/bridge/`. The packaging script copies them to
@@ -34,14 +36,20 @@ To install the tarball in a fresh user-owned prefix, replace the paths and
 version in this PowerShell example. Use a dedicated directory per version.
 
 ```powershell
-$prefix = Join-Path $env:LOCALAPPDATA 'VTB/install/0.5.0-dev.0'
-npm install --prefix $prefix --no-audit --no-fund ../release-0.5.0-dev.0/visible-terminal-bridge-0.5.0-dev.0.tgz
-$vtb = Join-Path $prefix 'node_modules/.bin/vt-bridge.cmd'
-& $vtb --help
+$prefix = Join-Path $env:LOCALAPPDATA 'VTB\install\0.5.0-dev.0'
+npm.cmd install --prefix $prefix --no-audit --no-fund ..\release-0.5.0-dev.0\visible-terminal-bridge-0.5.0-dev.0.tgz
+if ($LASTEXITCODE) { throw 'Package installation failed' }
+$env:VTB_RUNTIME_DIR = Join-Path $env:LOCALAPPDATA ("VTB\trial-" + [guid]::NewGuid().ToString('N'))
+$vtb = Join-Path $prefix 'node_modules\.bin\vt-bridge.cmd'
+$tui = Join-Path $prefix 'node_modules\.bin\vtbtui.cmd'
+& $vtb info
+& $tui --help
 ```
 
+Before the first launch, `info` can report an offline broker. Verify the package version and the fresh runtime path. Run `& $vtb start`, then `& $tui` in the same PowerShell. The [session manager](README.md#session-manager) uses that runtime. Exit it with `Q` and stop the idle trial broker with `& $vtb stop`. The installed guide directory is `node_modules/visible-terminal-bridge/` under the prefix, including [SIT.md](SIT.md) and its Chinese translation.
+
 On Unix use the same `npm install --prefix` with an absolute user-owned
-directory. The executable is `<prefix>/node_modules/.bin/vt-bridge`.
+directory. The executable is `<prefix>/node_modules/.bin/vt-bridge` and the session manager is `<prefix>/node_modules/.bin/vtbtui`.
 The public Node entrypoint for both platforms is
 `<prefix>/node_modules/visible-terminal-bridge/src/cli.js`. Put that path in
 a CLI or stdio MCP client configuration. No system PATH edit is required.
@@ -58,7 +66,7 @@ Keep the previous prefix until acceptance. Before uninstalling, set `$prefix`
 to the retired installation.
 
 ```powershell
-npm uninstall --prefix $prefix visible-terminal-bridge
+npm.cmd uninstall --prefix $prefix visible-terminal-bridge
 ```
 
 ## Independent reference client
@@ -97,14 +105,15 @@ the current revision, submits one named key, queries its receipt, and releases.
 | Linux and macOS | Real Unix PTY, shell, socket ownership and permissions, signal exit, stale socket recovery, attach and reconnect. Record each host separately. |
 | CLI and MCP | Matching protocol schema export, the official stdio SDK, an independent client, grant isolation, timed leases and operations, private screens, read-only events and playback. |
 | Remote | First run the optional SSH loopback test. Two-machine acceptance also needs authorized endpoint and source restrictions, interrupted transport, the same surviving target PTY, and a fresh read after human handoff. |
-| Installation | Clean user prefix, bin and schema, live guarded PTY, active-session stop refusal, clean shutdown and scoped uninstall. |
+| Installation | Clean user prefix, both commands, paired guides, schema, guarded PTY, stop refusal during an active session, clean shutdown and scoped uninstall. |
+| Hardware lab | [Serial loopback](SIT.md#try-a-loopback-without-a-board) checks the terminal client and log path. Record a physical UART, BMC SOL or multi-host run separately when the test plan requires it. |
 
 In the source checkout the CI matrix uses Node 20, 24 and 26 on Windows,
 Linux and macOS. It runs the native suites, public CLI and MCP exercises,
 the stand-alone reference client and package install. Managed grant tests run
 on all three systems. The Windows jobs also check opted-in PTY recovery,
 including expiry of an unclaimed session. The Node 24 jobs also
-run the optional OpenSSH loopback. Desktop UI and a real remote target are
+run the optional OpenSSH loopback. Check individual skip messages. Bash capture requires Bash 5 or newer, including on macOS. Desktop UI and a real remote target are
 separate operator checks. A scheduled matrix alone does not constitute a
 platform result. Retain the exact commit, suite commands and observed
 outcomes, including the original failure if a regression is intermittent.

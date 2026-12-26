@@ -1,8 +1,19 @@
-# 采集高速终端输出
+# 保存终端输出和命令结果
 
 [English](OUTPUT.md) · **简体中文** · [桥接器指南](README.zh-CN.md)
 
-要看当前画面，用快照。两次读取之间屏幕可能重绘或滚动。若要连续保存不含敏感信息的诊断输出，先在 Broker 能力中确认有 `output` 方法，创建会话时指定 `new --capture-output` 或 `terminal_create({captureOutput:true})`。已有会话无法补回此前的文字。开启和读取采集都需要正常授权以及相应范围的 `history` 权限。
+## 选择保存方式
+
+| 想知道什么 | 用什么 | 能得到什么 |
+| --- | --- | --- |
+| 操作者现在看见什么 | `read` 或 `terminal_snapshot` | 当前屏幕或相对上次的变化。中途重绘的内容可能已经消失。 |
+| 一条命令返回了什么 | [`line --capture` 或 `terminal_input.capture`](CLIENTS.zh-CN.md#命令回执与引导应答) | 在支持的 Shell 中取得两路预览、本地日志和命令状态。 |
+| POST 或压力测试时滚过去了什么 | `new --capture-output` 和 `output --save … --follow` | VTB 收到的 PTY 合并输出，包含控制序列。[开机日志示例](SIT.zh-CN.md#保存开机日志) |
+| 当时谁在控制 | [审计和录制](AUDIT.zh-CN.md) | 启用后记录事件元数据，也可以选择录制屏幕。 |
+
+单条命令采集和会话输出导出可以独立使用。收到 `capture: "separate"` 时，先看命令的 `state` 和 `exitCode` 或 `succeeded`，再看 `logsComplete`。即使日志完整，预览也只返回每路末尾最多 2 KiB。允许返回的 `logs` 字段指向本地目录，其中有 `stdout` 和 `stderr`。停用运行目录前，请将所需证据归档。`capture: "merged"` 表示两路内容已经合流，无法事后拆回原来的两路。
+
+若要连续保存不含敏感信息的诊断输出，先在 Broker 能力中确认有 `output` 方法，创建会话时指定 `new --capture-output` 或 `terminal_create({captureOutput:true})`。已有会话无法补回此前的文字。开启和读取采集都需要正常授权以及相应范围的 `history` 权限。
 
 启用后，每个 PTY 从 Broker 收到的第一个字节起，最多在内存保留最近 16 MiB（16,777,216 字节）的 UTF-8 输出。此缓冲区独立于 1,000 行屏幕历史、解析器背压和协议帧大小。各读取方有独立偏移量。PTY 退出后，只要会话记录还在就能继续读取。忘记会话、记录被淘汰或 Broker 关闭时，缓冲区随之清除。
 
@@ -29,7 +40,7 @@ vt-bridge output SESSION_UUID --save /path/to/new-capture.vt --follow
 
 CLI 以独占新建方式打开本地文件，跟随同一 Broker，直到 PTY 退出或丢失，然后输出简短回执。PTY 丢失时，`--follow` 会保留已写入的前段，在 stdout 输出带 `status: "lost"` 的回执，在 stderr 报告 `SESSION_LOST` 并以非零状态退出。认定日志完整前要同时检查回执和进程退出状态。
 
-省略 `--follow` 时，只保存到第一页报告的 `end`。续传时指定 `--after` 并换用新文件。在采集器自己的控制台按 Ctrl+C 可停止导出，PTY 继续运行。中断时可能留下部分文件。读取过慢仍会落后。`OUTPUT_GAP` 会停止导出，防止拼接不连续的数据。可在本地解析序号、条数、异常和相关上下文。
+省略 `--follow` 时，只保存到第一页报告的 `end`。续传时指定 `--after` 并换用新文件。在采集器自己的控制台按 Ctrl+C 可停止导出，PTY 继续运行。中断时可能留下部分文件。若从交互式 Shell 启动串口工具或 SSH，退出客户端后 Shell 通常仍在运行，采集器会继续跟随这个会话。读取过慢仍会落后。`OUTPUT_GAP` 会停止导出，防止拼接不连续的数据。可在本地解析序号、条数、异常和相关上下文。
 
 缓冲区在屏幕解析之前接收 PTY 输出，其中可能有终端转义序列和程序回显。不要执行或直接渲染未经检查的采集内容。Windows ConPTY 和远程终端可能在 VTB 收到数据前改变字节或换行符。需要逐字节还原原始传输内容时，同时保留源端证据。
 

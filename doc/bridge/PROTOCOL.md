@@ -2,9 +2,9 @@
 
 **English** · [简体中文](PROTOCOL.zh-CN.md) · [Bridge guide](README.md)
 
-This build requires protocol 3. The broker, viewers, CLI, MCP server and SSH relay must agree on this version. VTB 0.4.0 uses protocol 2. Finish old sessions with their original clients or run the new build in a separate runtime.
+VTB 0.5.0-dev.0 uses protocol 3. The broker, viewers, CLI, MCP server and SSH relay must agree on this version. Stable VTB 0.4.0 uses protocol 2. Keep its sessions and clients together until they finish, or run the development build in a separate runtime.
 
-Every `list` entry includes `createdBy` with the authenticated `principalId`, `displayName` and `role` at creation. A handoff does not change the creator. Recovered sessions without a known creator return `null`. This field is independent of `details`.
+The 36 RPCs include `hello`. Each `list` entry includes `createdBy` with the authenticated `principalId`, `displayName` and `role` at creation. This historical identity stays the same across handoffs and is independent of `details`. Use the record's `control` for the current owner. Recovered sessions without a known creator return `null`.
 
 The `src/protocol.js` file
 defines the methods, results, errors and events. Run `node src/schema.js`
@@ -60,7 +60,7 @@ line is discarded. Other transports must preserve object boundaries and order.
   carry respectively `frame`, `control` and `info`. `detach` may carry a diagnostic `reason`.
   Screen revision tracks parsed output and resize, control generation tracks
   handoffs. Neither counts events. Reconnect with a fresh snapshot.
-- A reader can opt into `hello.params.lifecycleEvents: true` on that connection.
+- A caller with `read` permission can opt into `hello.params.lifecycleEvents: true` on that connection.
   Each `lifecycle` event uses the same envelope and sequence, plus ISO timestamp
   `at` and `transition`. Session events (`created`, `closing`, `close-failed`,
   `exited`, `lost`, `forgotten`) carry a null view ID. View events (`attached`,
@@ -86,23 +86,23 @@ session scope. A view grant never widens the session scope.
 | --- | --- |
 | ping, info, list | Authenticated. Ping and info include [health and retention limits](BROKER.md). Counts, sessions and views are filtered. List includes view owner IDs. |
 | grant, rotate, revoke | Operator `manage`. Issue or replace a private credential file, or remove authorization. Return public metadata only. |
-| snapshot, wait | `read` on the session. Text, [structured grid](SCREEN.md), cached delta or literal wait. Nonzero history also needs `history` and forces a full screen. Wait defaults to 10 s, up to 300 s. |
+| snapshot, wait | `read` on the session. Snapshot returns text or a [structured grid](SCREEN.md), with an optional cached delta. Nonzero snapshot history also needs `history` and forces a full screen. Wait uses literal text and defaults to 10 s, up to 300 s. |
 | output | `history` on the exact session. Opt-in PTY output by UTF-8 byte cursor. See [capture and gaps](OUTPUT.md). |
 | subscribe, unsubscribe | `read` on the session. Return an initial structured snapshot, then ordered [screen and control events](SCREEN.md) until cancellation, disconnect or forget. |
 | logs | `read` and `audit` on the session, plus `history` and `recording` for a content timeline. [Journal status, pagination, gaps and offline export](AUDIT.md). |
 | create | `create`. Each env reference additionally requires `secret-use` and matching recipient, variable and any bound creation UUID. Optional `captureOutput: true` needs `history` and excludes env references. `attach: true` also needs `open` and visibility of any target tab host before startup. |
 | secret, revoke-secret | Operator `secret`. Register through a trusted input channel, or invalidate a pending reference. |
 | secret-status | `read`, `secret-use` or `secret`. Status only, restricted to the recipient and local control role. |
-| acquire, renew, release | `lease` on the session. Delegated labels come from the grant. Renew requires the current lease and generation. Optional `ttlMs` applies on acquisition or renewal. Optional `acquire.includeSnapshot: true` also needs `read` (plus `history` when `history > 0`), captures a fresh snapshot atomically, and satisfies `SCREEN_REQUIRED` when no previous write is still in flight. |
-| input | `input` and current principal's lease. One of text, one line or named keys. Optional generation, operationId, revision guard and one observation mode. Quiet must be shorter than timeout. Text observation accepts optional `settleQuietMs` (100–2000 ms). |
+| acquire, renew, release | `lease` on the session. Delegated labels come from the grant. Renew requires the current lease and generation. Optional `ttlMs` applies on acquisition or renewal. Optional `acquire.includeSnapshot: true` also needs `read` (plus `history` when `history > 0`), drains pending parser output and returns the lease and fresh text snapshot together. For a grant with `input`, this satisfies the handoff read requirement if no preceding write was in flight. |
+| input | `input` and current principal's lease. One of `text`, `line` or `keys`. Optional generation, operation UUID, revision guard and one [observation mode](INPUT.md#waiting-for-text). Quiet must be shorter than timeout. Text observation accepts optional `settleQuietMs` (100–2000 ms). |
 | operation-status | `read` on the session. Query one input UUID for the authenticated principal and conversation. |
-| open | `open` permits a local operator window or tab. Pass `readOnly: true` for an observer. The default is interactive. A tab also needs visibility of the host view and its session. Every view descriptor reports its `readOnly` flag. Retained views report true. See [native viewers](VIEWER.md). |
-| focus, close-view | `focus` or `close-view` on a visible view. Closing another principal's view also needs `close-others`. Agents cannot detach a view holding human control, even one they opened. Closing a view preserves the PTY. |
+| open | `open` on the session permits a desktop window or tab on supported hosts. An authorized opener can request `readOnly: true`. The default is interactive. A tab also needs visibility of the host view and its session. Every view descriptor reports its `readOnly` flag. Retained views report true. See [native viewers](VIEWER.md). |
+| focus, close-view | `focus` or `close-view` on a visible view. Closing another principal's view also needs `close-others`. Agents cannot detach a connected view holding human control, even one they opened. Closing a view preserves the PTY. |
 | attach, view-ready, detach | `attach` on the session. Create a manual viewer, acknowledge rendering, release the connection's view. Omit viewerPid for an immediately ready manual view. Only the local operator can bind a pending desktop launch. A view restricted to read-only interaction may report `readOnly: true` in the attach receipt. |
 | human-input, human-takeover, human-grant | `human-input` on the bound view. Actual input takes control by default. With automatic takeover disabled, an active agent lease requires an explicit human takeover first. |
 | human-private | `private-input` on the bound human view. Enter or explicitly confirm the end of [private input](SECRETS.md). |
 | resize | `resize` on a bound interactive view. Only resize-authorized interactive viewers participate in primary election. |
-| close | `close` on the session. Agent close requires confirm and matching current lease on running PTYs. Local operator may explicitly close. |
+| close | `close` on the session. Agent close of a running PTY requires `confirm: true` and the matching current lease. The result reports `status`, `exit` and `pending` for PTY closure. The local operator may explicitly close. |
 | forget, stop | `forget` on an exited or lost session. `stop` is operator-only and requires an idle broker. |
 
 See [local authorization](ACCESS.md) for grant ceilings, credential lifecycle and OS boundaries.
@@ -131,9 +131,11 @@ absent. A creation `operationId` deduplicates both operations, and retains
 the original attachment receipt even if a subsequent view closes.
 
 `create.holdOnExit` optionally sets `never` (default), `onError` or
-`always`. For the applicable policy, the `open` request can also attach
-after a natural exit or loss. Read-only interaction is enforced regardless
-of the viewer's login role. This does not extend disclosure permissions.
+`always`. `onError` retains abnormal exits and lost PTYs. `always` also retains
+normal exits. Explicit session closure and exit during an active private-input interval are
+excluded from the hold policy. For the applicable policy, `open` can attach to the retained final
+screen. The broker enforces read-only interaction and existing disclosure limits
+regardless of the viewer's login role.
 See [retained views](VIEWER.md#hold-on-exit) for retention and private sessions.
 
 The open handshake, including any final screen drain, has a 20 s budget.
@@ -143,11 +145,13 @@ failure. Inspect the inventory and use the same creation UUID for a retry.
 
 ## Protocol 3 feature discovery
 
-`hello.capabilities` includes RPC names and dotted feature names.
-`info.capabilities.methods` remains the list of callable methods. Online CLI
-and MCP discovery also exposes the dotted names in `capabilities.features`.
-Use `requireCapabilities` for mandatory behavior. The SSH relay checks
-the capabilities of the connected broker as well as its own.
+`hello.capabilities` includes RPC names (excluding `hello`) and dotted feature
+names. Raw `info.capabilities.methods` lists those RPCs. Online CLI `info` and
+MCP `terminal_info` also copy the dotted names from `hello` into
+`capabilities.features`. The raw `info` schema omits `features`. Use
+`requireCapabilities` for mandatory behavior. The SSH relay checks the capabilities
+of the connected broker as well as its own. For platform support also inspect
+`info.capabilities.views`, `focus`, `ptyBackend` and `observe`.
 
 | Feature | Contract |
 | --- | --- |
@@ -164,19 +168,38 @@ the capabilities of the connected broker as well as its own.
 | `list.creationContext` | `list({creationContext:true})` includes the optional `creationContext` for public sessions in read scope. Existing list and session responses keep their previous fields. |
 | `logs.details` | `logs({details:true})` includes session-scoped conversation tags where available. |
 | `acquire.conversationId`, `grant.managed` | Explicit advertisement of conversation binding and managed grants introduced in 0.3.0. |
-| `acquire.includeSnapshot` | `acquire({includeSnapshot:true, history?})` returns a fresh `snapshot` atomically (requiring `read` and, for nonzero `history`, `history`) and marks the lease as having observed the screen unless a prior write is still in flight. |
-| `input.settleQuietMs` | Text observation on `input` accepts `settleQuietMs` (100–2000 ms) to wait for brief post-match quiet before returning the latest snapshot with `reason: "matched"`. `settled: true` means the quiet period elapsed. A deadline or PTY exit after a match yields `settled: false`. |
+| `acquire.includeSnapshot` | `acquire({includeSnapshot:true, history?})` returns a fresh `snapshot` atomically (requiring `read` and, for nonzero `history`, `history`) and marks the writable lease as having observed the screen if no previous write was in flight. |
+| `input.settleQuietMs` | Text observation on `input` accepts `settleQuietMs` (100–2000 ms) to wait for brief post-match quiet after pending output has been parsed, then return the latest snapshot with `reason: "matched"`. `settled: true` means the quiet period elapsed. A deadline or PTY exit after a match yields `settled: false`. |
 
 Creation context carries historical declarations supplied by the creator.
-Each label is a nonempty public string of up to 128 UTF-16 code units without
-control or formatting characters. It is independent of program arguments.
+Each label is a public string of up to 128 UTF-16 code units with at least one
+non-whitespace character. Control, format and Unicode line/paragraph separator
+characters are forbidden. Labels are independent of program arguments.
 Verify machine identity and remote work from actual terminal evidence.
 The labels are omitted for private sessions and from screen and audit responses.
+The standard session fields `sshConnection` and `remoteTask` remain `"unknown"`.
 
 CLI and MCP request optional details when the broker advertises them.
 The adapters refuse unsupported acquisition, input, guarded waits, creation
 with an operation ID, attachment or exit policy, and agent view closure. Never resubmit writes to probe
 another version.
+
+### Adapter extensions
+
+CLI and MCP use the above RPCs and extend their public presentation and workflow.
+The wire schema applies to direct IPC and stdio relay messages.
+
+- `line --capture` and MCP `terminal_input.capture` run one guarded foreground
+  command through the local broker. MCP `terminal_input.replies` follows a
+  locally enabled prompt plan. Both are workflows composed of existing `input`,
+  `operation-status` and subscription calls. They have no separate RPC or dotted
+  capability. See [command receipts and guided replies](CLIENTS.md#command-receipts-and-guided-replies).
+- Adapter close results add `closeRequested: true` for the caller's intent.
+  Observed ordinary input and output pages add `capture: "merged"`. A separate
+  command capture has its own result shape, including command status and log
+  completeness. Query `operation-status` for the underlying input submission.
+- `--compact` and per-tool `compact: false` affect adapter presentation and delta
+  negotiation. Direct IPC and relay callers consume the original schema.
 
 ## Changes in 0.3.0
 
@@ -192,10 +215,12 @@ another version.
 ## Optional live deltas
 
 Check `info.capabilities.observe` for `delta` before sending `preferDelta: true`.
-The base is `since` for snapshot/subscribe, `afterRevision` for wait, and the
-guarded `expectRevision` for observed input. Only the presentation changes.
-This flag does not affect input identity, lease checks or observation timing.
-Without an eligible cached base, expect the original full result.
+Snapshot and subscribe already accept `since` for ordinary row deltas. With
+`preferDelta`, the broker can also use scrolling patches and prefer a smaller
+full text result when appropriate. For wait and observed input, this flag enables
+patches based on `afterRevision` and the guarded `expectRevision` respectively.
+The flag affects presentation while preserving input identity, lease checks and
+observation timing. Without an eligible cached base, expect a full result.
 
 For an incremental result check the instance, exact session and baseRevision.
 Shift the prior rows up by `scrollUp` (default zero), then replace every
@@ -230,9 +255,12 @@ Use machine codes. Messages are diagnostic and never an authorization signal.
 | SPAWN_FAILED, PTY_WRITE_FAILED, PTY_RESIZE_FAILED, PTY_CLOSE_FAILED | Native start failed or the named operation could not be confirmed. Inspect the session before further action. |
 | BROKER_UNAVAILABLE, DISCONNECTED, REQUEST_TIMEOUT, STATE_UNKNOWN | Local connection unavailable, failed send, client deadline or lost/invalid reply. Check actual state before further action. |
 
-An observation `reason: "timeout"` is a successful reply. A submission receipt
-only confirms submission. Client timeout or disconnect after sending leaves the
-outcome unknown. Never infer remote completion or automatically repeat input.
+An observation `reason: "timeout"` is a normal result from a successful RPC.
+The observation deadline can elapse even after submission succeeded. A transport
+`REQUEST_TIMEOUT` or disconnect after sending can leave submission itself
+unconfirmed. Query the original operation UUID on the same instance and inspect
+the session before further input. For command completion, inspect the program's
+own evidence or a supported [adapter capture receipt](CLIENTS.md#capture-a-foreground-command).
 
 `info.capabilities.ptyBackend` is `conpty`, `unix` or null when unsupported.
 A lost PTY has `status: "lost"`, null exit, a `lost` event with the same
