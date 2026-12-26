@@ -3,7 +3,7 @@ import { Duplex } from 'node:stream';
 import path from 'node:path';
 import { BridgeError, requireValue } from './errors.js';
 import { BridgeClient, JsonPeer, checkPermissionProfile } from './ipc.js';
-import { capabilities, contract, envelope, maxPending, negotiate, protocol, requestId, validateRequest } from './protocol.js';
+import { capabilities, contract, envelope, maxPending, negotiate, protocol, requestId, validateRequest, viewRequestTimeoutMs } from './protocol.js';
 
 // SSH authenticates the host and the caller. Only the remote forced command
 // selects a broker grant. A transport hello deliberately carries no VTB token.
@@ -143,7 +143,7 @@ export function serveRelay(input, output, connectLocal) {
         requireValue(client, 'AUTHENTICATION_FAILED', 'Complete SSH relay negotiation first.');
         const params = validateRequest(message, client.hello.brokerInstanceId);
         const timeout = params.observe?.timeoutMs ?? params.timeoutMs ?? 15000;
-        result = await client.request(method, params, Math.min(300000, timeout) + 4000);
+        result = await client.request(method, params, viewRequestTimeoutMs(method, params) ?? Math.min(300000, timeout) + 4000);
       }
       peer.send({ id, result });
     } catch (error) {

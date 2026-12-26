@@ -34,7 +34,7 @@ function control(owner, generation, viewId = null, state = {}) {
   };
 }
 
-async function fixture(role, source = initial, permissions = rolePermissions[role], { ready, beforeAttach } = {}) {
+async function fixture(role, source = initial, permissions = rolePermissions[role], { ready, beforeAttach, readOnly } = {}) {
   const viewId = randomUUID();
   const tty = new xterm.Terminal({ cols: 110, rows: 9, allowProposedApi: true });
   const calls = [];
@@ -61,7 +61,7 @@ async function fixture(role, source = initial, permissions = rolePermissions[rol
       if (method === 'attach') {
         const first = frame(source);
         beforeAttach?.(setControl, value => event('frame', { frame: frame(value) }));
-        return { frame: first, viewId, autoTakeover: params.autoTakeover };
+        return { frame: first, viewId, autoTakeover: params.autoTakeover, readOnly };
       }
       if (method === 'view-ready') return ready ?? { state: 'attached' };
       if (method === 'snapshot') return client.snapshot();
@@ -190,7 +190,7 @@ assert.equal(noHistory.tty.modes.mouseTrackingMode, 'none');
 await noHistory.close();
 console.log('PASS direct wheel history, local scrolling, latest live frame, private boundaries and copy fallback');
 
-// A manual viewer stays open on exit. Its final frame can arrive either
+// A held or manual viewer stays open on exit. Its final frame can arrive either
 // side of the end event, even while a history request is outstanding.
 for (const event of ['exit', 'lost']) {
   const reader = await fixture('observer');
@@ -200,19 +200,69 @@ for (const event of ['exit', 'lost']) {
   assert.match(await reader.text(), /History/);
   const final = { ...initial, revision: initial.revision + 1, grid: initial.grid.slice().reverse() };
   if (event === 'exit') reader.render(final);
-  reader.event(event, { info: { exit: event === 'exit' ? { exitCode: 17 } : null } });
+  reader.event(event, { info: { exit: event === 'exit' ? { exitCode: 17 } : null,
+    ...(event === 'exit' ? { exitedAt: '2026-12-25T16:12:20.000Z' } : { lostAt: '2026-12-25T16:12:20.000Z' }) } });
   if (event === 'lost') {
     reader.render(final);
     pending.resolve({ grid: initial.grid, history: ['STALE_ROW'] });
   }
   const visible = await reader.text();
   assert.match(visible, /^中文/);
-  assert.match(visible, event === 'exit' ? /Exited \(17\)/ : /PTY lost/);
+  assert.match(visible, event === 'exit' ? /Exited \(17\) \d\d:\d\d:\d\d/ : /PTY lost\. Outcome unknown\. \d\d:\d\d:\d\d/);
   assert.doesNotMatch(visible, /STALE_ROW/);
-  assert.equal(reader.tty.modes.mouseTrackingMode, 'none');
+  assert.equal(reader.tty.modes.mouseTrackingMode, 'vt200');
   await reader.close();
 }
 console.log('PASS final output on exit or loss supersedes frozen and pending history');
+
+// A final view supports the same local history and copy controls. No
+// keyboard, paste, mouse or resize interaction is sent to the ended PTY.
+for (const dismiss of ['\r', 'xq', 'q\x1d', '\x1dd']) {
+  const ended = await fixture('human');
+  const { history } = ended.client.snapshot();
+  ended.event('exit', { info: { exit: { exitCode: 0 }, exitedAt: '2026-12-25T08:09:10.000Z' } });
+  const bar = (await ended.text()).split('\n').at(-1);
+  assert.match(bar, /Exited \(0\) \d\d:\d\d:\d\d/);
+  assert.match(bar, /Ctrl\+\] c Copy/);
+  assert.match(bar, /Enter\/q Close/);
+  assert.equal(ended.tty.modes.mouseTrackingMode, 'vt200');
+  ended.send('x\x03\x1b[A\x1b[200~q\r\x1b[201~\x1dt\x1dg\x1dp');
+  ended.output.emit('resize');
+  assert.equal(ended.typed(), '');
+  ended.send(up);
+  assert.match(await ended.text(), /History \| 3 lines back/);
+  assert.equal((await ended.text()).split('\n')[0], history.at(-3));
+  ended.send(down);
+  assert.doesNotMatch(await ended.text(), /lines back/);
+  ended.send('\x1b[5~');
+  assert.match(await ended.text(), /Copy \|/);
+  assert.match(await ended.text(), /Esc Final/);
+  ended.send('\x1b');
+  await delay(60);
+  assert.doesNotMatch(await ended.text(), /lines back/);
+  ended.send('\x1dc');
+  assert.match(await ended.text(), /Copy \| 0 lines back/);
+  assert.equal(ended.tty.modes.mouseTrackingMode, 'none');
+  ended.send('q\r');
+  ended.send('\x1b[5~');
+  assert.match(await ended.text(), /Copy \| 8 lines back/);
+  ended.send('\x1dl');
+  assert.doesNotMatch(await ended.text(), /lines back/);
+  assert.equal(ended.tty.modes.mouseTrackingMode, 'vt200');
+  assert.ok(ended.calls.every(call => ['attach', 'view-ready', 'snapshot'].includes(call.method)));
+  ended.send(dismiss);
+  await tick();
+  assert.equal(ended.input.isRaw, false);
+  assert.equal(ended.client.listenerCount('event'), 0);
+  ended.tty.dispose();
+}
+const readOnlyControl = await fixture('control', initial, rolePermissions.control, { readOnly: true });
+readOnlyControl.send('x\x1dg\x1dt\x1dp\x03');
+readOnlyControl.output.emit('resize');
+assert.deepEqual(readOnlyControl.calls.map(call => call.method), ['attach', 'view-ready']);
+assert.match(await readOnlyControl.text(), /READ ONLY/);
+await readOnlyControl.close();
+console.log('PASS final-view read-only keyboard, history, wheel, copy and explicit dismissal across input chunking');
 
 const pendingReady = deferred();
 const opening = await fixture('human', initial, rolePermissions.human, { ready: pendingReady.promise });
@@ -641,3 +691,5 @@ try {
   fastExit.dispose();
 }
 console.log('PASS a session exit overtaking initial frame preparation is reflected in the attached frame');
+
+await import('./auto-view.js');

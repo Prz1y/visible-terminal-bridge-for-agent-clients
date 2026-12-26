@@ -25,7 +25,7 @@ await isolated(async ({ cli, info, registration, peer, hello }) => {
   await c.denied('INVALID_PARAMS', 'hello', { ...hello, requireCapabilities: Array(65).fill('list') });
   await c.denied('AUTHENTICATION_FAILED', 'ping');
   const params = { ...hello, minProtocol: 1, maxProtocol: 3, requireCapabilities:
-    ['snapshot', 'list', 'list.details', 'logs.details', 'input.handoff', 'create.once', 'wait.fresh'] };
+    ['snapshot', 'list', 'list.details', 'logs.details', 'input.handoff', 'create.once', 'wait.fresh', 'create.autoAttach', 'create.holdOnExit'] };
   const guard = { brokerInstanceId: registration.brokerInstanceId };
   await c.denied('STALE_INSTANCE', 'hello', params, { brokerInstanceId: randomUUID() });
   conforms('request.hello', { id: 8, method: 'hello', params, ...guard });
@@ -75,6 +75,12 @@ await isolated(async ({ cli, info, registration, peer, hello }) => {
   await c.denied('INVALID_PARAMS', 'acquire', { session: name, agent: 'test' });
   await c.denied('INVALID_PARAMS', 'close', { session: name });
   await c.denied('INVALID_PARAMS', 'create', { program: 'bad', extra: true });
+  const create = ajv.getSchema('vtb#/$defs/request.create');
+  for (const params of [{ attachOptions: {} }, { attach: false, attachOptions: {} }, { holdOnExit: 'bad' }]) {
+    assert.equal(create({ id: 17, method: 'create', params }), false);
+    await c.denied('INVALID_PARAMS', 'create', params);
+  }
+  conforms('request.create', { id: 17, method: 'create', params: { attach: true, attachOptions: { readOnly: true }, holdOnExit: 'always' } });
   await c.denied('INVALID_PARAMS', 'input', { session, lease: randomUUID(), line: '', text: '' });
   await c.denied('INVALID_REQUEST', 'list', {}, { extra: true });
   await c.denied('STALE_INSTANCE', 'list', {}, { brokerInstanceId: randomUUID() });

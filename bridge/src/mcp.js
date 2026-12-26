@@ -4,8 +4,8 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import * as z from 'zod/v4';
 import { implementation } from './ipc.js';
-import { invoke } from './adapter.js';
-import { contract, inputFields, uuid } from './protocol.js';
+import { autoAttachEnv, invoke } from './adapter.js';
+import { contract, createFields, inputFields, uuid } from './protocol.js';
 
 // Keep the UUID validator and JSON Schema format. Repeating its full regex
 // in every tool definition is expensive for clients that preload tools.
@@ -16,6 +16,10 @@ function conciseSchema(field) {
     const inner = field.unwrap();
     if (inner === uuid) return shortId.optional();
     if (inner instanceof z.ZodRecord && inner.valueType === uuid) return z.record(inner.keyType, shortId).optional();
+    if (inner instanceof z.ZodObject) {
+      const shape = Object.fromEntries(Object.entries(inner.shape).map(([key, value]) => [key, conciseSchema(value)]));
+      return z.strictObject(shape).optional();
+    }
   }
   return field;
 }
@@ -23,8 +27,9 @@ function conciseSchema(field) {
 export async function runMcp(args = []) {
   const { values } = parseArgs({ args, options: {
     'allow-write': { type: 'boolean', default: false }, agent: { type: 'string' },
-    compact: { type: 'boolean', default: false },
+    compact: { type: 'boolean', default: false }, 'auto-attach': { type: 'boolean' },
   } });
+  const defaultAttach = values['auto-attach'] ?? autoAttachEnv();
   const agent = values.agent || `mcp-${randomUUID().slice(0, 8)}`;
   const role = values['allow-write'] ? 'agent' : 'observer';
   const server = new McpServer(implementation);
@@ -107,14 +112,22 @@ export async function runMcp(args = []) {
   // An operator must explicitly configure a write-capable MCP integration.
   // Client permissions and per-session human priority still apply.
   if (values['allow-write']) {
+    const { attachOptions, ...createShape } = createFields;
+    const { autoTakeover: _omitAutoTakeover, ...attachShape } = attachOptions.unwrap().shape;
     register('terminal_create', {
-      description: 'Create a PTY. Keep the chat conversationId and save an operationId UUID for retries. captureOutput retains 16 MiB of nonsecret logs. Use local secret --stdin references in envRefs, never values.',
-      inputSchema: contract.create.params.shape,
-    }, params => call('create', { ...params, cwd: params.cwd || (process.env.VTB_SSH_HOST ? undefined : process.cwd()) }, { autoStart: true }));
+      description: 'Create a PTY. attach requests a visible window (attachOptions requires attachment). Check view or attachError separately. holdOnExit: never, onError or always. Keep the chat conversationId and save an operationId UUID for retries. captureOutput retains 16 MiB of nonsecret logs. Use local secret --stdin references in envRefs, never values.',
+      inputSchema: { ...createShape, attachOptions: z.strictObject(attachShape).optional() },
+    }, (params, extra) => {
+      const { attach: requested, ...rest } = params;
+      const attach = requested ?? defaultAttach;
+      return call('create', { ...rest, ...(attach && { attach: true }),
+        cwd: params.cwd || (process.env.VTB_SSH_HOST ? undefined : process.cwd()) },
+      { autoStart: true, signal: extra.signal });
+    });
     register('terminal_attach', {
       description: 'Open a Windows Terminal view. Check state=attached. Reuses the current launch unless given a distinct requestId.',
       inputSchema: named('open'),
-    }, params => call('open', params, { timeoutMs: 16000 }));
+    }, (params, extra) => call('open', params, { signal: extra.signal }));
     register('terminal_focus', {
       description: 'Request foreground focus for one attached view. Check focused and reason for OS refusal or unsupported selection.',
       inputSchema: contract.focus.params.shape,

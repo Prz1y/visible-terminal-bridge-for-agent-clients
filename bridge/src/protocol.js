@@ -4,6 +4,15 @@ import { requireValue } from './errors.js';
 export const protocol = 3;
 export const maxFrameBytes = 8 * 1024 * 1024; // Includes the LF on JSON-lines.
 export const maxPending = 64;
+// Budget the complete open handshake, including host startup and identity.
+// The local request has time to report a handshake failure; the relay client
+// has time to receive that local receipt.
+export const viewAttachTimeoutMs = 20000;
+export function viewRequestTimeoutMs(method, params, relayed = false) {
+  const budget = method === 'open' ? viewAttachTimeoutMs + 4000 :
+    method === 'create' && params?.attach ? viewAttachTimeoutMs + 16000 : undefined;
+  return budget === undefined ? undefined : budget + (relayed ? 4000 : 0);
+}
 export const requestId = z.int().positive();
 const string = z.string();
 const label = string.min(1);
@@ -51,6 +60,7 @@ const target = object({ session: uuid });
 const conversationId = uuid.optional();
 const viewTarget = object({ viewId: uuid });
 const autoTakeover = z.literal(false).optional();
+const holdOnExit = z.enum(['never', 'onError', 'always']);
 const status = z.enum(['active', 'exited', 'lost', 'all']);
 
 export const envelope = object({
@@ -84,6 +94,19 @@ const view = object({
   viewerPid: count.nullable(), windowId: label.optional(), windowHandle: count.optional(),
   windowPid: count.optional(), reason: label.optional(),
 });
+const openViewResult = view.extend({ autoTakeover });
+const attachOptions = object({
+  tabOf: uuid.optional(), readOnly: flag.optional(), requestId: label.max(128).optional(), autoTakeover,
+});
+const attachError = object({ code: label, message: label });
+const createParams = object({
+  name: label.optional(), program: label.optional(), args: strings.optional(), cwd: label.optional(),
+  ...size.partial().shape, envRefs: z.record(string, uuid).optional(), wsl: flag.optional(), operationId: uuid.optional(),
+  captureOutput: flag.optional(), conversationId, holdOnExit: holdOnExit.optional(),
+});
+// Stdio tools expose the same fields and apply their configured attach default
+// before issuing the strict RPC below.
+export const createFields = { ...createParams.shape, attach: flag.optional(), attachOptions: attachOptions.optional() };
 const color = z.union([count.max(255), string.regex(/^#[0-9a-f]{6}$/)]);
 const row = object({
   wrapped: flag, runs: z.array(object({
@@ -170,7 +193,7 @@ export const event = z.discriminatedUnion('event', [
   eventBase.extend({ event: z.literal('screen'), viewId: z.null(), subscriptionId: uuid, info: sessionInfo,
     kind: z.enum(['change', 'control', 'closing', 'close-failed', 'exited', 'lost', 'privacy', 'forgotten']),
     snapshot: richSnapshot.optional() }),
-  eventBase.extend({ event: z.literal('detach') }),
+  eventBase.extend({ event: z.literal('detach'), reason: label.optional() }),
   eventBase.extend({ event: z.literal('lifecycle'), viewId: uuid.nullable(), at: timestamp,
     transition }),
 ]);
@@ -200,11 +223,13 @@ export const contract = {
     state: z.enum(['available', 'revoked', 'expired', 'consumed', 'unknown']), expiresAt: timestamp.nullable(),
   })),
   'revoke-secret': method(object({ ref: uuid }), object({ revoked: z.literal(true) })),
-  create: method(object({
-    name: label.optional(), program: label.optional(), args: strings.optional(), cwd: label.optional(),
-    ...size.partial().shape, envRefs: z.record(string, uuid).optional(), wsl: flag.optional(), operationId: uuid.optional(),
-    captureOutput: flag.optional(), conversationId,
-  }), sessionInfo),
+  create: method(z.union([
+    createParams.extend({ attach: z.literal(true), attachOptions: attachOptions.optional() }),
+    createParams.extend({ attach: z.literal(false).optional() }),
+  ]), z.union([
+    sessionInfo, sessionInfo.extend({ view: openViewResult.extend({ state: z.literal('attached') }) }),
+    sessionInfo.extend({ attachError }),
+  ])),
   output: method(target.extend({ after: count.optional(), limit: z.union([z.literal(0), count.min(4).max(262144)]).optional() }),
     target.extend({ capacityBytes: count, first: count, start: count, next: count, end: count,
       gap: flag, more: flag, text: string, status: sessionInfo.shape.status, exit: sessionInfo.shape.exit })),
@@ -226,11 +251,11 @@ export const contract = {
     reason: label.nullable(), revision: count.nullable(), generation: count.nullable(),
   })),
   open: method(target.extend({ tabOf: uuid.optional(), requestId: label.max(128).optional(), readOnly: flag.optional(),
-    autoTakeover }), view.extend({ autoTakeover })),
+    autoTakeover }), openViewResult),
   focus: method(viewTarget, object({ viewId: uuid, focused: flag, reason: label })),
   'close-view': method(viewTarget, view),
   attach: method(target.extend({ viewId: uuid.optional(), viewerPid: z.int().positive().optional(), autoTakeover, ...size.shape }),
-    object({ frame, primary: flag, viewId: uuid, autoTakeover })),
+    object({ frame, primary: flag, viewId: uuid, autoTakeover, readOnly: z.literal(true).optional() })),
   'view-ready': method(viewTarget, view),
   'human-input': method(viewTarget.extend({ text: label, private: flag.optional() }), object({ control })),
   'human-private': method(viewTarget.extend({ active: flag }), control),
@@ -247,7 +272,7 @@ export const methodNames = Object.keys(contract).filter(name => name !== 'hello'
 // Dotted names describe behavior or optional fields, never new RPC methods.
 export const capabilities = [...methodNames, 'list.details', 'logs.details', 'grant.managed',
   'acquire.conversationId', 'input.handoff', 'create.once', 'wait.fresh', 'close-view.human',
-  'grant.requireConversation', 'create.conversationId'];
+  'grant.requireConversation', 'create.conversationId', 'create.autoAttach', 'create.holdOnExit'];
 
 export function validateRequest(message, brokerInstanceId) {
   requireValue(envelope.safeParse(message).success, 'INVALID_REQUEST', 'Invalid request envelope.');

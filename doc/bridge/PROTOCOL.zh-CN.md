@@ -18,7 +18,7 @@
 - `runtimeId` 标识一个位置，`brokerInstanceId` 是每次启动新生成的 UUID。Broker 通过 `broker.json`、`hello`、`ping` 和 `info` 公布两种 ID 和 PID（info 的 PID 在 `health` 下）。建议在**每个**请求的顶层提供可选的 `brokerInstanceId`，包括 hello。Broker 在分派前核对，不匹配返回 `STALE_INSTANCE`。省略保护字段时以当前连接的 Broker 为目标。始终对照发现结果与 hello。官方客户端将连接锁定到发现的实例，并检查传入事件。
 - 会话 UUID 在会话记录中为 `id`，在方法参数和回执中为 `session`，在视图及事件中为 `sessionId`。视图 UUID 为 `viewId`。显示名只便于查找。适配器通过 list 解析支持名称的参数，再发送精确 ID。forget 和 MCP close 始终要求 ID。
 - `open.requestId` 是打开操作的业务标识，作用域包括会话、窗口或标签页类型、只读模式、有效接管策略及目标窗口。它会合并正在打开或已连接的相同视图，默认值为 `default`。Agent 每次独立创建或输入都要生成新的 `operationId` UUID。创建去重和输入回执的保留规则见[输入与创建](INPUT.zh-CN.md)。传输请求 ID 无法给输入去重。
-- 查看器事件使用 `{event, runtimeId, brokerInstanceId, sessionId, viewId, sequence, ...}`。每条连接从序号 1 开始，按发送顺序递增。按视图和会话关联事件，包括连接期间到达的事件。`frame`、`control` 和 `exit` 分别携带 `frame`、`control` 及 `info`。`detach` 不带载荷。屏幕版本跟踪已解析输出和尺寸变化，控制代次跟踪交接，二者都不用于计数事件。重连后重新读取快照。
+- 查看器事件使用 `{event, runtimeId, brokerInstanceId, sessionId, viewId, sequence, ...}`。每条连接从序号 1 开始，按发送顺序递增。按视图和会话关联事件，包括连接期间到达的事件。`frame`、`control` 和 `exit` 分别携带 `frame`、`control` 及 `info`。`detach` 可携带诊断字段 `reason`。屏幕版本跟踪已解析输出和尺寸变化，控制代次跟踪交接，二者都不用于计数事件。重连后重新读取快照。
 - 读取方可以在此连接上设置 `hello.params.lifecycleEvents: true`。每个 `lifecycle` 事件使用相同的信封和序号，另有 ISO 时间戳 `at` 及 `transition`。会话事件（`created`、`closing`、`close-failed`、`exited`、`lost`、`forgotten`）的视图 ID 为 null。视图事件（`attached`、`detached`、`view-failed`）要求会话和视图都可见。事件不含屏幕、输入、凭据或租约，仅实时发送。Broker 崩溃时可能没有最终事件。重连时检查健康状态和实例，用 `list` 重建当前清单。
 
 ## 方法与授权
@@ -33,15 +33,15 @@
 | output | 精确会话的 `history`。按 UTF-8 字节游标读取已启用的 PTY 输出。参见[采集与缺口](OUTPUT.zh-CN.md)。 |
 | subscribe, unsubscribe | 会话的 `read`。先返回结构化快照，再按顺序发送[屏幕和控制事件](SCREEN.zh-CN.md)，直到取消、断开或忘记会话。 |
 | logs | 会话的 `read` 和 `audit`，查看内容时间线还需 `history` 和 `recording`。参见[日志状态、分页、缺口和离线导出](AUDIT.zh-CN.md)。 |
-| create | `create`。每个环境变量引用另需 `secret-use`，接收方、变量和绑定的创建 UUID 必须匹配。可选的 `captureOutput: true` 需要 `history`，与环境变量引用互斥。 |
+| create | `create`。每个环境变量引用另需 `secret-use`，接收方、变量和绑定的创建 UUID 必须匹配。可选的 `captureOutput: true` 需要 `history`，与环境变量引用互斥。创建前 `attach: true` 另需 `open` 权限及目标标签页宿主的可见权限。 |
 | secret, revoke-secret | 操作员 `secret`。通过可信输入通道登记，或使待用引用失效。 |
 | secret-status | `read`、`secret-use` 或 `secret`。只返回状态，限接收方和本地 control 角色。 |
 | acquire, renew, release | 会话的 `lease`。委派显示名来自授权。续租需要当前租约和代次。申请和续租均可指定 `ttlMs`。 |
 | input | `input` 和当前主体的有效租约。文本、单行命令或命名按键三选一。可指定代次、operationId、屏幕版本保护和一种观察模式。静默期必须短于超时。 |
 | operation-status | 会话的 `read`。按认证主体及对话查询一个输入 UUID 的回执。 |
-| open | `open` 允许启动本地操作员窗口或标签页。旁观传 `readOnly: true`，默认为交互。打开标签页还需能看到宿主视图和所属会话。每个视图描述都含 `readOnly` 标记。见[原生查看器](VIEWER.zh-CN.md)。 |
+| open | `open` 允许启动本地操作员窗口或标签页。旁观传 `readOnly: true`，默认为交互。打开标签页还需能看到宿主视图和所属会话。每个视图描述都含 `readOnly` 标记，保留的视图返回 true。见[原生查看器](VIEWER.zh-CN.md)。 |
 | focus, close-view | 可见视图上的 `focus` 或 `close-view`。关闭其他主体的视图还要 `close-others`。即使视图由 Agent 打开，Agent 也不能分离持有人工控制权的视图。关闭视图保留 PTY。 |
-| attach, view-ready, detach | 会话的 `attach`。建立手动查看器、确认渲染、释放本连接的视图。省略 viewerPid 时手动视图立即就绪。只有本地操作员可绑定待连接的桌面视图。 |
+| attach, view-ready, detach | 会话的 `attach`。建立手动查看器、确认渲染、释放本连接的视图。省略 viewerPid 时手动视图立即就绪。只有本地操作员可绑定待连接的桌面视图。只读视图的 attach 回执可含 `readOnly: true`。 |
 | human-input, human-takeover, human-grant | 绑定视图的 `human-input`。默认实际输入即接管。禁用自动接管且 Agent 租约有效时，需要人先显式接管。 |
 | human-private | 绑定人工视图的 `private-input`。进入或明确确认结束[私密输入](SECRETS.zh-CN.md)。 |
 | resize | 已绑定交互视图的 `resize`。只有获准调整尺寸的交互查看器才参与主视图选举。 |
@@ -54,6 +54,14 @@
 
 交互式 `open` 或手动 `attach` 时，省略 `autoTakeover` 即使用配置的默认值。发送 `autoTakeover: false` 时，Agent 持有租约期间必须显式人工接管。open 或 attach 回复中的 `autoTakeover: false` 可确认该限制。启动的查看器继承待连接视图的策略。协议层不要发送 `true`。环境选项见[查看器指南](VIEWER.zh-CN.md#自动接管)。
 
+### 创建时开窗及退出策略
+
+`create.attach: true` 请求在 PTY 启动后打开一个可见视图。可选的 `attachOptions` 接收已有 open 参数 `tabOf`、`requestId`、`readOnly` 和 `autoTakeover: false`。创建前 Broker 检查打开权限和宿主范围。PTY 创建成功后，返回会话记录及已连接的 `view`（状态 `attached`），或者 `attachError: {code,message}`。开窗失败不会撤销已创建的 PTY。未请求开窗时无这两个字段。创建 `operationId` 同时对两项操作去重，即使后续关闭视图，仍返回原开窗回执。
+
+`create.holdOnExit` 可设为 `never`（默认）、`onError` 或 `always`。符合策略时，`open` 也可以在自然退出或丢失后连接最终画面。Broker 独立于查看器登录角色强制执行只读交互权限，内容披露权限不会扩大。保留上限及私密会话行为见[退出后保留视图](VIEWER.zh-CN.md#退出后保留视图)。
+
+包括最终画面刷新在内的开窗握手预算为 20 秒。第一方客户端对 open 使用 24 秒，对含开窗的 create 使用 36 秒，中继传输额外留 4 秒。客户端超时不能证明 PTY 启动失败。先查看清单，需重试时沿用同一创建 UUID。
+
 ## 协议 3 特性发现
 
 `hello.capabilities` 包含 RPC 名和用点分隔的特性名。`info.capabilities.methods` 仍只列可调用的方法。在线 CLI 和 MCP 的发现结果在 `capabilities.features` 中列出特性名。用 `requireCapabilities` 声明必需行为。SSH 中继会同时检查自身和已连接 Broker 的能力。
@@ -64,13 +72,15 @@
 | `close-view.human` | Broker 拒绝 Agent 分离当前人工写入者的视图。 |
 | `wait.fresh` | 观察输入及带基线的等待使用[新文本匹配](INPUT.zh-CN.md#等待文本)。 |
 | `create.once` | 提供操作 UUID 时进行[创建去重](INPUT.zh-CN.md#每次创建只启动一个终端)。 |
+| `create.autoAttach` | 上述创建时开窗字段和部分成功回执。 |
+| `create.holdOnExit` | 上述可选的自然退出保留策略。 |
 | `create.conversationId` | `create` 接收对话 UUID，检查操作重试时也比较该字段。 |
 | `grant.requireConversation` | 操作员可为[共享 Agent 授权](ACCESS.zh-CN.md#多个对话共用一份授权)指定 `requireConversation: true`。此类授权在 `access` 中携带该字段，客户端也需支持。 |
 | `list.details` | `list({details:true})` 增加 `captureOutput` 和 `recoveryMs`。宽限期为零表示原所有者丢失时没有恢复保护。 |
 | `logs.details` | `logs({details:true})` 在有记录时包含会话范围的对话标签。 |
 | `acquire.conversationId`、`grant.managed` | 显式公布 0.3.0 已加入的对话绑定和托管授权。 |
 
-CLI 和 MCP 在协商支持后请求详情。适配器会拒绝不受支持的租约申请、输入、带保护的等待、带操作 ID 的创建及 Agent 关闭视图。不要用重发写入来探测其他版本。
+CLI 和 MCP 在协商支持后请求详情。适配器会拒绝不受支持的租约申请、输入、带保护的等待、带操作 ID、开窗或退出策略的创建及 Agent 关闭视图。不要用重发写入来探测其他版本。
 
 ## 0.3.0 的变化
 
@@ -103,6 +113,7 @@ CLI 和 MCP 在协商支持后请求详情。适配器会拒绝不受支持的�
 | INVALID_SECRET_SCOPE, INVALID_SECRET_REF, SECRET_LIMIT | 授权无效、引用不可用或登记容量已满。 |
 | SESSION_EXITED, SESSION_ACTIVE, SESSIONS_RUNNING, CONFIRM_REQUIRED | 不满足生命周期或确认条件。 |
 | SESSION_CLOSING, SESSION_LOST | 正在关闭，或 PTY 所有者丢失且未确认进程退出。 |
+| HELD_VIEW_LIMIT, ATTACH_TIMEOUT | 达到保留视图上限或开窗握手时限，分别核对视图和会话状态。 |
 | SESSION_LIMIT, VIEW_LIMIT | 查看活动会话或该会话的活动视图。不会淘汰活动资源。 |
 | SUBSCRIPTION_LIMIT, ALREADY_SUBSCRIBED, SUBSCRIPTION_NOT_FOUND | 一个连接最多观察八个不同会话 ID。只取消该连接自己的活动订阅。 |
 | BROKER_RUNNING, BROKER_STOPPING, BROKER_START_FAILED, INVALID_LIMIT | 运行目录已被占用、正在关闭、启动失败或操作员容量设置无效。 |

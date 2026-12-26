@@ -57,7 +57,7 @@ line is discarded. Other transports must preserve object boundaries and order.
 - Viewer events use `{event, runtimeId, brokerInstanceId, sessionId, viewId, sequence, ...}`.
   Sequence starts at 1 and increases per connection in send order. Correlate by
   view and session, including events during attach. `frame`, `control` and `exit`
-  carry respectively `frame`, `control` and `info`. `detach` has no payload.
+  carry respectively `frame`, `control` and `info`. `detach` may carry a diagnostic `reason`.
   Screen revision tracks parsed output and resize, control generation tracks
   handoffs. Neither counts events. Reconnect with a fresh snapshot.
 - A reader can opt into `hello.params.lifecycleEvents: true` on that connection.
@@ -90,15 +90,15 @@ session scope. A view grant never widens the session scope.
 | output | `history` on the exact session. Opt-in PTY output by UTF-8 byte cursor. See [capture and gaps](OUTPUT.md). |
 | subscribe, unsubscribe | `read` on the session. Return an initial structured snapshot, then ordered [screen and control events](SCREEN.md) until cancellation, disconnect or forget. |
 | logs | `read` and `audit` on the session, plus `history` and `recording` for a content timeline. [Journal status, pagination, gaps and offline export](AUDIT.md). |
-| create | `create`. Each env reference additionally requires `secret-use` and matching recipient, variable and any bound creation UUID. Optional `captureOutput: true` needs `history` and excludes env references. |
+| create | `create`. Each env reference additionally requires `secret-use` and matching recipient, variable and any bound creation UUID. Optional `captureOutput: true` needs `history` and excludes env references. `attach: true` also needs `open` and visibility of any target tab host before startup. |
 | secret, revoke-secret | Operator `secret`. Register through a trusted input channel, or invalidate a pending reference. |
 | secret-status | `read`, `secret-use` or `secret`. Status only, restricted to the recipient and local control role. |
 | acquire, renew, release | `lease` on the session. Delegated labels come from the grant. Renew requires the current lease and generation. Optional `ttlMs` applies on acquisition or renewal. |
 | input | `input` and current principal's lease. One of text, one line or named keys. Optional generation, operationId, revision guard and one observation mode. Quiet must be shorter than timeout. |
 | operation-status | `read` on the session. Query one input UUID for the authenticated principal and conversation. |
-| open | `open` permits a local operator window or tab. Pass `readOnly: true` for an observer. The default is interactive. A tab also needs visibility of the host view and its session. Every view descriptor reports its `readOnly` flag. See [native viewers](VIEWER.md). |
+| open | `open` permits a local operator window or tab. Pass `readOnly: true` for an observer. The default is interactive. A tab also needs visibility of the host view and its session. Every view descriptor reports its `readOnly` flag. Retained views report true. See [native viewers](VIEWER.md). |
 | focus, close-view | `focus` or `close-view` on a visible view. Closing another principal's view also needs `close-others`. Agents cannot detach a view holding human control, even one they opened. Closing a view preserves the PTY. |
-| attach, view-ready, detach | `attach` on the session. Create a manual viewer, acknowledge rendering, release the connection's view. Omit viewerPid for an immediately ready manual view. Only the local operator can bind a pending desktop launch. |
+| attach, view-ready, detach | `attach` on the session. Create a manual viewer, acknowledge rendering, release the connection's view. Omit viewerPid for an immediately ready manual view. Only the local operator can bind a pending desktop launch. A view restricted to read-only interaction may report `readOnly: true` in the attach receipt. |
 | human-input, human-takeover, human-grant | `human-input` on the bound view. Actual input takes control by default. With automatic takeover disabled, an active agent lease requires an explicit human takeover first. |
 | human-private | `private-input` on the bound human view. Enter or explicitly confirm the end of [private input](SECRETS.md). |
 | resize | `resize` on a bound interactive view. Only resize-authorized interactive viewers participate in primary election. |
@@ -118,6 +118,29 @@ takeover while an agent has the lease. The restriction is confirmed by
 inherits its pending view's policy. Do not send `true` as a wire value.
 The [viewer guide](VIEWER.md#automatic-takeover) covers the environment option.
 
+### Create attachment and exit policy
+
+`create.attach: true` requests one visible view after the PTY starts.
+Its optional `attachOptions` accepts the existing open options
+`tabOf`, `requestId`, `readOnly` and `autoTakeover: false`. The broker
+checks open permission and host scope before creating anything.
+After successful PTY creation it returns the session record, plus either
+`view` (state `attached`) or `attachError: {code,message}`. A failed
+view launch does not undo creation. Without attachment, those fields are
+absent. A creation `operationId` deduplicates both operations, and retains
+the original attachment receipt even if a subsequent view closes.
+
+`create.holdOnExit` optionally sets `never` (default), `onError` or
+`always`. For the applicable policy, the `open` request can also attach
+after a natural exit or loss. Read-only interaction is enforced regardless
+of the viewer's login role. This does not extend disclosure permissions.
+See [retained views](VIEWER.md#hold-on-exit) for retention and private sessions.
+
+The open handshake, including any final screen drain, has a 20 s budget.
+First-party clients allow 24 s for open and 36 s for create with attachment,
+with a further 4 s for relay transport. Client timeouts do not prove PTY
+failure. Inspect the inventory and use the same creation UUID for a retry.
+
 ## Protocol 3 feature discovery
 
 `hello.capabilities` includes RPC names and dotted feature names.
@@ -132,6 +155,8 @@ the capabilities of the connected broker as well as its own.
 | `close-view.human` | The broker refuses agent detachment of the human writer's view. |
 | `wait.fresh` | [Fresh text matching](INPUT.md#waiting-for-text) on observed input and waits with a baseline. |
 | `create.once` | [Creation deduplication](INPUT.md#once-per-terminal-creation) for a supplied operation UUID. |
+| `create.autoAttach` | The create options and partial-success attachment receipt above. |
+| `create.holdOnExit` | The opt-in natural-exit policy above. |
 | `create.conversationId` | `create` accepts a chat UUID and compares it when checking an operation retry. |
 | `grant.requireConversation` | The operator may issue [shared agent grants](ACCESS.md#shared-agent-grants) with `requireConversation: true`. These grants carry this field in `access` and require matching clients. |
 | `list.details` | `list({details:true})` adds `captureOutput` and `recoveryMs`. A zero grace period means the PTY has no pending owner-loss protection. |
@@ -140,7 +165,7 @@ the capabilities of the connected broker as well as its own.
 
 CLI and MCP request optional details when the broker advertises them.
 The adapters refuse unsupported acquisition, input, guarded waits, creation
-with an operation ID and agent view closure. Never resubmit writes to probe
+with an operation ID, attachment or exit policy, and agent view closure. Never resubmit writes to probe
 another version.
 
 ## Changes in 0.3.0
@@ -188,6 +213,7 @@ Use machine codes. Messages are diagnostic and never an authorization signal.
 | INVALID_SECRET_SCOPE, INVALID_SECRET_REF, SECRET_LIMIT | Invalid grant, unavailable reference or registration capacity reached. |
 | SESSION_EXITED, SESSION_ACTIVE, SESSIONS_RUNNING, CONFIRM_REQUIRED | Lifecycle or confirmation condition failed. |
 | SESSION_CLOSING, SESSION_LOST | Closure in progress or PTY owner lost without confirmed process exit. |
+| HELD_VIEW_LIMIT, ATTACH_TIMEOUT | The retained view capacity or complete attachment deadline was reached. Inspect the view and session separately. |
 | SESSION_LIMIT, VIEW_LIMIT | Inspect active sessions or the session's live views. No active resources are evicted. |
 | SUBSCRIPTION_LIMIT, ALREADY_SUBSCRIBED, SUBSCRIPTION_NOT_FOUND | A connection may observe up to eight distinct session IDs. Cancel only its own active subscriptions. |
 | BROKER_RUNNING, BROKER_STOPPING, BROKER_START_FAILED, INVALID_LIMIT | Runtime claimed, shutdown in progress, failed startup or invalid operator capacity settings. |

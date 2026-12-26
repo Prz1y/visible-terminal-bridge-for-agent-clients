@@ -20,10 +20,37 @@ node src/cli.js focus $watch.viewId
 node src/cli.js close-view $watch.viewId
 ```
 
+## 创建时自动打开视图
+
+```powershell
+$a = node src/cli.js new --name task --attach --hold-on-exit onError | ConvertFrom-Json
+$b = node src/cli.js new --name watch --attach --tab-of $a.view.viewId --read-only | ConvertFrom-Json
+```
+
+设置 `VTB_AUTO_ATTACH=1`（或 `true`）可以默认启用 CLI `new` 和 MCP `terminal_create` 的创建时开窗。CLI 的 `--attach` 和 `--no-attach` 可以覆盖此默认值。MCP 的启动参数 `--auto-attach` 可直接启用，即使环境变量设为关闭。MCP 调用中的显式 `attach: true` 或 `attach: false` 优先。关闭值为 `0` 和 `false`。启用开窗时可在 `attachOptions` 中指定 `tabOf`、`readOnly` 和 `requestId`。
+
+创建成功始终返回 PTY。请求开窗时，`view` 记录已完成的连接，`attachError` 记录开窗失败原因。平台不支持或开窗失败时，PTY 可能仍在运行。核对精确的会话 ID 后可通过 `open` 再次打开。使用同一个创建 `operationId` 重试会复用原创建和开窗回执，请通过 `list` 查询当前视图状态。创建和打开视图不会申请输入控制权。
+
+## 退出后保留视图
+
+可选的 `create.holdOnExit`（CLI `--hold-on-exit`）。
+
+| 值 | 自然结束时 Broker 启动的窗口 |
+| --- | --- |
+| `never`（默认） | 分离。 |
+| `onError` | 非零退出码、收到退出信号或 PTY 丢失时保留最终画面。 |
+| `always` | 所有自然退出和丢失均保留最终画面。 |
+
+符合保留策略时，进程若在窗口连接前退出，查看器会以只读模式打开最终画面。已有手动视图自然退出时同样保留最终画面。任何保留视图均为只读，显式关闭会话时分离其视图。交互私密输入仍处于激活状态时，退出会分离查看器，终端内容仍受限制。对私密环境变量引用会话，已有披露权限的本地操作员可查看最终画面，私密会话仍无法回看历史或进入复制模式。
+
+Broker 在所有已退出会话中至多自动保留 `VTB_RETAIN_VIEWS` 个窗口（默认 16）。达到上限时，最早符合淘汰条件的保留窗口会分离。正在为新标签页提供宿主的视图受保护。每个会话仍独立受 `VTB_MAX_VIEWS` 限制，手动视图不占自动保留队列。可从分离原因中查看 `HELD_VIEW_LIMIT`。最终画面仍受会话保留上限制约。
+
+退出后，底栏显示退出码或 PTY 丢失状态及本地时间。用滚轮或 **PgUp/PgDn** 回看获准历史，按 **Ctrl+] c** 进入复制模式，**Esc** 返回最终画面。在最终画面按 **Enter**、**q** 或 **Ctrl+] d** 关闭视图，复制模式下忽略 Enter 和 q。其他按键、鼠标、粘贴及调整窗口尺寸不再操作 PTY。
+
 ## 身份与尺寸
 
 - 手动旁观时，在 `hello` 请求 `role: "observer"`，再用精确会话 ID 调用 `attach`。Broker 取凭据授权和 observer 权限的交集。查看器需要 `read` 和 `attach`，本地历史还需要 `history`。没有 `human-input` 的查看器不能成为主视图、调整尺寸、接管或交还控制权。
-- 桌面旁观使用 `open({session, readOnly: true})`。宿主使用 observer 连接绑定此次启动。待连接的视图会拒绝不匹配的模式。默认使用交互模式。复用条件包括模式、接管策略、会话、窗口或标签页类型、目标窗口和请求 ID。
+- 桌面旁观使用 `open({session, readOnly: true})`。通常使用 observer 连接绑定此次启动。私密环境变量引用会话可以将已有披露权限的本地操作员绑定到只读视图，Broker 独立于登录角色强制执行只读交互限制。待连接视图会拒绝不匹配的认证模式。运行中的会话默认使用交互模式。复用条件包括模式、接管策略、会话、窗口或标签页类型、目标窗口和请求 ID。
 - 将标题中的短会话 ID 和完整视图 ID 与 `list` 对照。Broker 用唯一启动标题绑定 Windows Terminal 窗口句柄、进程 ID 及 UI Automation 标签页 ID。即使 Windows 无法提供全部三个标识，视图仍可能正常渲染。
 - 首个连接且有 `resize` 权限的交互查看器控制 PTY 尺寸，预留一行显示状态。接替者沿用自己的最后尺寸。其他终端显示同一网格的左上区域，按单元格边界裁剪或补空白。被裁掉或原本隐藏的光标保持隐藏。即使只有一个旁观视图，也不能设置共享尺寸。
 - `opening` 持续到渲染握手完成。`attached` 表示查看器已确认渲染。建立连接期间无法输入或接管，Ctrl+] d 仍可分离，此时调整的尺寸会在确认后应用。`failed` 或 `disconnected` 时检查 `reason`。连接丢失时结果未知，核对 Broker 实例和会话 ID，若会话仍在运行就重新连接。不会重放输入。进程确认退出和丢失 PTY 所有权是两种不同的结果。
@@ -52,7 +79,7 @@ node src/cli.js close-view $watch.viewId
 
 在终端内向上滚动就能看历史。具备 `history` 权限时，第一次向上滚会在当前窗口冻结画面，最多读取 1,000 行历史。每滚一格移动 3 行，其他窗口和程序继续运行。底栏显示 `History` 以及相对冻结画面回看的行数。向下滚到底或按 **Esc**，即可看到最新输出。回看期间普通按键不会发给程序。
 
-如果回看时程序退出或 PTY 丢失，手动连接的窗口会退出冻结状态，显示最后可用的画面。PTY 丢失时无法确认退出码。
+如果回看时程序退出或 PTY 丢失，保留的手动或自动窗口会退出冻结状态，显示最后可用的画面。PTY 丢失时无法确认退出码。
 
 需要选中文字时，先按 **Ctrl+]**，松开后按 **c**，就能在当前位置进入复制模式，暂停鼠标上报。选中文字后用宿主终端的复制命令。也可以从实时画面直接用这个快捷键。用 **PgUp/PgDn** 翻页，按 **Esc** 返回实时画面。使用 0.3.0 或宿主不支持滚轮回看时，请用这组快捷键。
 
