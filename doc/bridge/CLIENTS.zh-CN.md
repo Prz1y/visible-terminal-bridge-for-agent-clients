@@ -16,6 +16,8 @@
 2. 用 `list --status active` 查看会话，再按精确 UUID 取快照。输入前核对机器身份、占用情况、提示符或 TUI 以及控制权。只读视图只供观察。`attach` 在当前交互终端运行，`open` 或 `terminal_attach` 请求桌面视图。
 3. 以目标主体申请租约，每次取得后重新读取画面，提交时带上当前代次。在仍获准的前提下于到期前续租。提交成功仅确认本地输入，远程退出码需另查。人接管后立即停止写入，等对方明确交还后再申请新租约。保留未完成的输入。
 
+创建 PTY 时可通过 `new --target LABEL --remote-task LABEL`，或在 MCP `terminal_create` 中设置 `creationContext: {target, remoteTask}`，附带可选的公开标签。用 `list --creation-context` 或带 `creationContext: true` 的 MCP `terminal_list` 查看。标签代表创建时的声明，实际目标和当前任务仍须在输入前核实。
+
 以下 PowerShell 示例用于已获准且空闲的本地 PowerShell 会话。将 `$id` 设为已核实的会话 UUID。每个对话只生成一次 `$chat`，以后调用继续使用。租约值保存在内存中。
 
 ```powershell

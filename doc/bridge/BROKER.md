@@ -97,6 +97,9 @@ a reply leaves the action's outcome unknown. Never resend automatically.
 program. Both `sshConnection` and `remoteTask` remain `unknown`. Neither a
 live shell, a closed local SSH process nor a broker restart can establish a
 remote result. Check remote evidence separately before taking further action.
+Optional `creationContext` labels supplied by the creator are available through
+opted-in `list` requests for public sessions. They describe declarations at
+creation and may become stale during the PTY's lifetime.
 
 ## Separate recovery options
 

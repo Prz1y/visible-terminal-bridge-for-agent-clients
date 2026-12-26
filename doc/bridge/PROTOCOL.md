@@ -158,12 +158,20 @@ the capabilities of the connected broker as well as its own.
 | `create.autoAttach` | The create options and partial-success attachment receipt above. |
 | `create.holdOnExit` | The opt-in natural-exit policy above. |
 | `create.conversationId` | `create` accepts a chat UUID and compares it when checking an operation retry. |
+| `create.creationContext` | `create` accepts optional `creationContext: {target?, remoteTask?}` labels supplied explicitly at launch. They are included in the creation fingerprint. |
 | `grant.requireConversation` | The operator may issue [shared agent grants](ACCESS.md#shared-agent-grants) with `requireConversation: true`. These grants carry this field in `access` and require matching clients. |
 | `list.details` | `list({details:true})` adds `captureOutput` and `recoveryMs`. A zero grace period means the PTY has no pending owner-loss protection. |
+| `list.creationContext` | `list({creationContext:true})` includes the optional `creationContext` for public sessions in read scope. Existing list and session responses keep their previous fields. |
 | `logs.details` | `logs({details:true})` includes session-scoped conversation tags where available. |
 | `acquire.conversationId`, `grant.managed` | Explicit advertisement of conversation binding and managed grants introduced in 0.3.0. |
 | `acquire.includeSnapshot` | `acquire({includeSnapshot:true, history?})` returns a fresh `snapshot` atomically (requiring `read` and, for nonzero `history`, `history`) and marks the lease as having observed the screen unless a prior write is still in flight. |
 | `input.settleQuietMs` | Text observation on `input` accepts `settleQuietMs` (100–2000 ms) to wait for brief post-match quiet before returning the latest snapshot with `reason: "matched"`. `settled: true` means the quiet period elapsed. A deadline or PTY exit after a match yields `settled: false`. |
+
+Creation context carries historical declarations supplied by the creator.
+Each label is a nonempty public string of up to 128 UTF-16 code units without
+control or formatting characters. It is independent of program arguments.
+Verify machine identity and remote work from actual terminal evidence.
+The labels are omitted for private sessions and from screen and audit responses.
 
 CLI and MCP request optional details when the broker advertises them.
 The adapters refuse unsupported acquisition, input, guarded waits, creation

@@ -53,13 +53,17 @@ await isolated(async ({ cli, info, env }) => {
     assert.equal(item.captureOutput, false);
     assert.equal(item.recoveryMs, 0);
     const creationId = randomUUID();
+    const creationContext = { target: 'fixture target', remoteTask: 'fixture task' };
     const created = await tool('create', { name: 'retry', operationId: creationId, program: process.execPath,
-      args: ['test/tui-fixture.js'], captureOutput: true });
+      args: ['test/tui-fixture.js'], captureOutput: true, creationContext });
     const repeated = await cli('new', '--name', 'retry', '--operation-id', creationId, '--capture-output',
+      '--target', creationContext.target, '--remote-task', creationContext.remoteTask,
       '--program', process.execPath, '--', 'test/tui-fixture.js');
     assert.equal(repeated.id, created.id);
     assert.equal(repeated.pid, created.pid);
     assert.equal((await tool('list')).find(i => i.id === repeated.id).captureOutput, true);
+    assert.ok(!('creationContext' in (await tool('list')).find(i => i.id === repeated.id)));
+    assert.deepEqual((await tool('list', { creationContext: true })).find(i => i.id === repeated.id).creationContext, creationContext);
     await cli('close', repeated.id);
     await cli('forget', repeated.id);
     const defaultId = randomUUID();

@@ -107,6 +107,8 @@ export async function invokeOnClient(client, method, params = {}, { exact = fals
     if (method === 'create' && params.operationId) need('create.once');
     if (method === 'create' && params.conversationId) need('create.conversationId');
     if (method === 'create' && (params.attach !== undefined || params.attachOptions !== undefined)) need('create.autoAttach');
+    if (method === 'create' && params.creationContext !== undefined) need('create.creationContext');
+    if (method === 'list' && params.creationContext) need('list.creationContext');
     if (method === 'create' && params.holdOnExit !== undefined) need('create.holdOnExit');
     if (method === 'grant' && params.requireConversation) need('grant.requireConversation');
     if (method === 'close-view' && client.hello.access.role === 'agent') need('close-view.human');

@@ -50,6 +50,8 @@ Windows 会报告 PowerShell 验证失败的阶段。准备运行目录时，冷
 
 `createdAt` 和结束时间均为 UTC。记录只描述本地启动的程序。`sshConnection` 和 `remoteTask` 都保持 `unknown`。shell 存活、本地 SSH 退出或 Broker 重启，都无法确认远程结果。继续操作前另查远程证据。
 
+创建者可显式提供 `creationContext` 标签，在公开会话的 list 请求中按需查看。标签记录创建当时的声明，在 PTY 存续期间可能已经过时。
+
 ## 两种恢复选项
 
 新 Broker 不会通过重放历史恢复 PTY。崩溃前启用了 [Windows 恢复](RECOVERY.zh-CN.md)时，存活的 ConPTY 辅助进程可以在自己的私有运行目录中提供原先仍在运行的子进程。仅本地操作员可以认领，其他主机不会获得此控制权。

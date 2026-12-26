@@ -57,6 +57,10 @@ const timeoutMs = z.int().min(1).max(300000).optional();
 const size = object({ cols: z.int().min(2).max(1000), rows: z.int().min(1).max(500) });
 const target = object({ session: uuid });
 const historyLines = count.max(1000);
+// Optional public labels supplied at creation. They never describe the
+// identity or current work of a shell, an SSH connection, or a remote host.
+const creationLabel = label.max(128).regex(/\S/u).regex(/^[^\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+$/u);
+const creationContext = object({ target: creationLabel.optional(), remoteTask: creationLabel.optional() });
 // Per call because a single MCP adapter may serve several conversations.
 const conversationId = uuid.optional();
 const viewTarget = object({ viewId: uuid });
@@ -103,7 +107,7 @@ const attachError = object({ code: label, message: label });
 const createParams = object({
   name: label.optional(), program: label.optional(), args: strings.optional(), cwd: label.optional(),
   ...size.partial().shape, envRefs: z.record(string, uuid).optional(), wsl: flag.optional(), operationId: uuid.optional(),
-  captureOutput: flag.optional(), conversationId, holdOnExit: holdOnExit.optional(),
+  captureOutput: flag.optional(), conversationId, holdOnExit: holdOnExit.optional(), creationContext: creationContext.optional(),
 });
 // Stdio tools expose the same fields and apply their configured attach default
 // before issuing the strict RPC below.
@@ -216,10 +220,10 @@ export const contract = {
   revoke: method(principal, principal.extend({ revoked: z.literal(true) })),
   ping: method(empty, object({ running: z.literal(true), pid: count, sessions: count, ...instance, health })),
   info: method(empty, info),
-  list: method(object({ status: status.optional(), details: z.literal(true).optional() }),
+  list: method(object({ status: status.optional(), details: z.literal(true).optional(), creationContext: z.literal(true).optional() }),
     z.array(sessionInfo.extend({ viewerCount: count, views: z.array(view),
       createdBy: object({ principalId: uuid, displayName, role }).nullable(),
-      captureOutput: flag.optional(), recoveryMs: count.optional() }))),
+      captureOutput: flag.optional(), recoveryMs: count.optional(), creationContext: creationContext.optional() }))),
   secret: method(object({ value: label.max(8192), principalId: uuid.optional(),
     purpose: z.literal('create-env').optional(), name: label.optional(), operationId: uuid.optional(),
     ttlMs: z.int().min(1000).max(300000).optional() }), object({ ref: uuid, expiresAt: timestamp })),
@@ -280,7 +284,7 @@ export const methodNames = Object.keys(contract).filter(name => name !== 'hello'
 export const capabilities = [...methodNames, 'list.details', 'logs.details', 'grant.managed',
   'acquire.conversationId', 'acquire.includeSnapshot', 'input.handoff', 'input.settleQuietMs',
   'create.once', 'wait.fresh', 'close-view.human', 'grant.requireConversation', 'create.conversationId',
-  'create.autoAttach', 'create.holdOnExit'];
+  'create.autoAttach', 'create.holdOnExit', 'create.creationContext', 'list.creationContext'];
 
 export function validateRequest(message, brokerInstanceId) {
   requireValue(envelope.safeParse(message).success, 'INVALID_REQUEST', 'Invalid request envelope.');

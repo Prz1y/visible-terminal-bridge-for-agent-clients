@@ -102,7 +102,7 @@ export async function runMcp(args = []) {
     inputSchema: {}, annotations: readOnly,
   }, (params, extra) => call('info', params, extra));
   register('terminal_list', {
-    description: 'List sessions, owners, views, capture and recovery settings. Prefer active. Defaults to all.',
+    description: 'List sessions, owners, views, capture and recovery settings. Prefer active. Defaults to all. Optional creationContext returns public labels declared at creation.',
     inputSchema: contract.list.params.omit({ details: true }).shape, annotations: readOnly,
   }, (params, extra) => call('list', params, extra));
   register('terminal_snapshot', {
@@ -145,7 +145,7 @@ export async function runMcp(args = []) {
     const { attachOptions, ...createShape } = createFields;
     const { autoTakeover: _omitAutoTakeover, ...attachShape } = attachOptions.unwrap().shape;
     register('terminal_create', {
-      description: 'Create a PTY. attach requests a visible window (attachOptions requires attachment). Check view or attachError separately. holdOnExit: never, onError or always. Keep the chat conversationId and save an operationId UUID for retries. captureOutput retains 16 MiB of nonsecret logs. Use local secret --stdin references in envRefs, never values.',
+      description: 'Create a PTY. Save an operationId with conversationId. Use attach:true for a window and check view or attachError. creationContext labels are public. captureOutput buffers 16 MiB. envRefs takes local secret references only.',
       inputSchema: { ...createShape, attachOptions: z.strictObject(attachShape).optional() },
     }, (params, extra) => {
       const { attach: requested, ...rest } = params;

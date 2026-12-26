@@ -51,13 +51,16 @@ await isolated(async ({ cli, info, registration, peer, hello }) => {
   const name = 'wire-终端';
   const monitor = await peer();
   await monitor.call('hello', { ...hello, lifecycleEvents: true });
-  const { id: session, pid } = await cli('new', '--name', name, '--program', process.execPath, '--', 'test/tui-fixture.js');
+  const creationContext = { target: '实验室-A', remoteTask: 'hardware validation' };
+  const { id: session, pid } = await cli('new', '--name', name, '--program', process.execPath,
+    '--target', creationContext.target, '--remote-task', creationContext.remoteTask, '--', 'test/tui-fixture.js');
   process.kill(pid, 0);
   assert.ok((await cli('wait', name, '--text', 'BRIDGE_TUI_READY')).matched);
   const list = await c.request('list');
   conforms('success.list', list);
   assert.equal(list.result[0].id, session);
   assert.ok(!('captureOutput' in list.result[0]) && !('recoveryMs' in list.result[0]));
+  assert.ok(!('creationContext' in list.result[0]), 'legacy list must retain its response shape');
   const details = await c.request('list', { details: true });
   conforms('success.list', details);
   assert.equal(details.result[0].captureOutput, false);
@@ -66,10 +69,21 @@ await isolated(async ({ cli, info, registration, peer, hello }) => {
     principalId: hello.principalId, displayName: 'Local operator', role: 'control',
   });
   assert.deepEqual(details.result[0].createdBy, list.result[0].createdBy);
+  const withContext = await c.request('list', { creationContext: true });
+  conforms('success.list', withContext);
+  assert.deepEqual(withContext.result[0].creationContext, creationContext);
+  assert.deepEqual((await cli('--compact', 'list', '--creation-context'))[0].creationContext, creationContext);
   const screen = await c.request('snapshot', { session });
   conforms('success.snapshot', screen);
   assert.equal(screen.result.pid, pid);
   assert.ok(screen.result.lines.join('').includes('BRIDGE_TUI_READY'));
+  assert.ok(!('creationContext' in screen.result));
+  assert.equal(screen.result.sshConnection, 'unknown');
+  assert.equal(screen.result.remoteTask, 'unknown');
+  for (const label of ['', ' ', '\x1b[38:2:20:30:40mred', 'host\u202elabel', 'a\nother']) {
+    await c.denied('INVALID_PARAMS', 'create', { creationContext: { target: label } });
+  }
+  await c.denied('INVALID_PARAMS', 'list', { creationContext: false });
   await c.denied('INVALID_PARAMS', 'list', null);
   await c.denied('INVALID_PARAMS', 'list', { status: 'bad' });
   await c.denied('INVALID_PARAMS', 'snapshot', { session, history: '0' });
@@ -232,6 +246,8 @@ await isolated(async ({ peer, hello, file }) => {
   assert.equal((await a.call('create', { ...request, operationId: request.operationId.toUpperCase() })).id, first.id);
   assert.equal((await admin.call('list', { status: 'active' })).length, 1);
   await a.denied('OPERATION_CONFLICT', 'create', { ...request, cols: 99 });
+  await a.denied('OPERATION_CONFLICT', 'create', { ...request, creationContext: { remoteTask: 'changed' } });
+  assert.ok(!('creationContext' in (await admin.call('list', { creationContext: true }))[0]));
   await a.denied('SESSION_LIMIT', 'create', { ...request, operationId: randomUUID() });
   await admin.call('close', { session: first.id });
 

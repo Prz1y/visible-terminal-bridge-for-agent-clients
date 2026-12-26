@@ -13,7 +13,9 @@ const HELP = `Visible Terminal Bridge
   relay                                  Serve an authorized SSH stdio connection
   new [--name NAME] [--cwd DIR] [--program FILE] [--capture-output | --env-ref NAME=REF ...] [--wsl]
       [--attach [--tab-of VIEW_ID] [--read-only] [--request-id ID] | --no-attach]
-      [--hold-on-exit never|onError|always] [-- ARG ...]
+      [--hold-on-exit never|onError|always]
+      [--target LABEL] [--remote-task LABEL] [-- ARG ...]
+                                         Optional public labels declared at creation
   grant --name NAME --role ROLE [--managed] [--require-conversation] [--allow PERMISSION]... [--session ID | --all-sessions] [--view ID | --all-views]
                                          --require-conversation enforces per-chat UUIDs on shared agent grants.
                                          --managed requires --allow and renews the grant on broker startup.
@@ -24,7 +26,7 @@ const HELP = `Visible Terminal Bridge
                                          Delegation requires a name or operation ID
   secret-status --stdin                  Read one reference from a pipe
   revoke-secret --stdin                  Revoke one reference supplied by pipe
-  list [--status active|exited|lost|all] List sessions and views (default all)
+  list [--status active|exited|lost|all] [--creation-context] List sessions and views (default all)
   open SESSION [--tab-of VIEW_ID] [--request-id ID] [--read-only]
   focus VIEW_ID                          Request and check foreground focus
   close-view VIEW_ID                     Detach only this viewer
@@ -221,6 +223,7 @@ async function main() {
         'env-ref': { ...STRING, multiple: true }, wsl: BOOLEAN, 'env-refs-stdin': BOOLEAN, 'operation-id': STRING,
         'capture-output': BOOLEAN, attach: BOOLEAN, 'no-attach': BOOLEAN,
         'tab-of': STRING, 'read-only': BOOLEAN, 'request-id': STRING, 'hold-on-exit': STRING,
+        target: STRING, 'remote-task': STRING,
       });
       requireValue(!(values.attach && values['no-attach']), 'INVALID_ARGUMENTS', 'Do not combine --attach and --no-attach.');
       requireValue(values['hold-on-exit'] === undefined || ['never', 'onError', 'always'].includes(values['hold-on-exit']),
@@ -245,17 +248,19 @@ async function main() {
           'INVALID_ENV', 'Specify each --env-ref NAME=REF once.');
         envRefs[key] = ref;
       }
+      const creationContext = values.target !== undefined || values['remote-task'] !== undefined
+        ? { target: values.target, remoteTask: values['remote-task'] } : undefined;
       await call('create', { name: values.name, conversationId, cwd: values.cwd || (process.env.VTB_SSH_HOST ? undefined : process.cwd()),
         envRefs: Object.keys(envRefs).length ? envRefs : undefined, wsl: values.wsl,
         operationId: values['operation-id'], program: values.program, args: positionals, captureOutput: values['capture-output'],
-        holdOnExit: values['hold-on-exit'], cols: integer(values.cols, 'cols'), rows: integer(values.rows, 'rows'),
+        creationContext, holdOnExit: values['hold-on-exit'], cols: integer(values.cols, 'cols'), rows: integer(values.rows, 'rows'),
         ...(attach && { attach: true }), ...(hasOptions && { attachOptions }) },
       { autoStart: true });
       return;
     }
     case 'list': {
-      const { values } = argumentsFor(args, { status: STRING });
-      await call('list', { status: values.status });
+      const { values } = argumentsFor(args, { status: STRING, 'creation-context': BOOLEAN });
+      await call('list', { status: values.status, creationContext: values['creation-context'] || undefined });
       return;
     }
     case 'open': {

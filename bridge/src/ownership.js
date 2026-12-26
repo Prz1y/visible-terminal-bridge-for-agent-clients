@@ -6,6 +6,7 @@ import { lstatSync } from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
 import { BridgeError, requireValue } from './errors.js';
+import { clearGuided } from './guided.js';
 import { uuid, protocol } from './protocol.js';
 import {
   bridgeInfo, endpoint, operatorPath, processGone, publishPrivate, readJSON, readRegistration,
@@ -119,6 +120,11 @@ async function cleanCredentials(record) {
   }
 }
 
+function cleanLocalSettings(brokerInstanceId) {
+  try { clearGuided(brokerInstanceId); }
+  catch (error) { console.error('Guided settings cleanup failed:', error.code || error.name); }
+}
+
 export async function claimRuntime() {
   const old = await claim();
   try {
@@ -131,6 +137,7 @@ export async function claimRuntime() {
     if (old) await cleanCredentials(old);
     requireValue(!await verifyPath(operatorPath, 'file', true), 'INVALID_REGISTRATION', invalid);
     if (record) await fs.unlink(registrationPath);
+    if (previous) cleanLocalSettings(previous.brokerInstanceId);
     if (old) publishPrivate(marker, owned);
     return previous?.brokerInstanceId ?? null;
   } catch (error) {
@@ -157,5 +164,6 @@ export async function releaseRuntime() {
   requireValue((await readJSON(marker)).brokerInstanceId === identity.brokerInstanceId, 'INVALID_REGISTRATION', invalid);
   await cleanCredentials(owned);
   if (record) await fs.unlink(registrationPath);
+  cleanLocalSettings(identity.brokerInstanceId);
   await release();
 }
