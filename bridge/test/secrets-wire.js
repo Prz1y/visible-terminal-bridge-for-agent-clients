@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import fs from 'node:fs/promises';
 import { setTimeout as delay } from 'node:timers/promises';
-import { cliPath, cwd, exec, isolated } from './wire.js';
+import { cliPath, cwd, exec, isolated, waitForExpiry } from './wire.js';
 
 const marker = () => randomBytes(16).toString('hex');
 const digest = text => createHash('sha256').update(text).digest('hex');
@@ -117,8 +117,9 @@ await isolated(async ({ peer, hello, info, file, env }) => {
   await admin.call('revoke-secret', { ref: revoked.ref });
   assert.equal((await admin.call('secret-status', { ref: revoked.ref })).state, 'revoked');
   await agent.denied('INVALID_SECRET_REF', 'create', { ...request, envRefs: { SCOPED: revoked.ref } });
-  const expiry = await admin.call('secret', { ...binding, ttlMs: 1000 });
-  await delay(Math.max(0, Date.parse(expiry.expiresAt) - Date.now() + 1));
+  const ttlMs = 1000;
+  const expiry = await admin.call('secret', { ...binding, ttlMs });
+  await waitForExpiry(expiry, ttlMs);
   await agent.denied('INVALID_SECRET_REF', 'create', { ...request, envRefs: { SCOPED: expiry.ref } });
   assert.equal((await admin.call('secret-status', { ref: expiry.ref })).state, 'expired');
   console.log('PASS purpose, operation, variable, revocation, expiry and failed spawn consumption');

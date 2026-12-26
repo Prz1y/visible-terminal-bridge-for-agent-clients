@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import { randomBytes, randomUUID } from 'node:crypto';
-import { setTimeout as delay } from 'node:timers/promises';
 import test from 'node:test';
 import { childEnvironment, registerSecret, revokeRecipient, revokeSecret, secretStatus, userEnvironment } from '../src/secrets.js';
 import { TerminalSession } from '../src/session.js';
 import { attachViewer, detachViewer, endViews } from '../src/views.js';
 import { contract } from '../src/protocol.js';
+import { waitForExpiry } from './wire.js';
 
 const value = () => randomBytes(20).toString('hex');
 const invalid = { code: 'INVALID_SECRET_REF' };
@@ -54,8 +54,9 @@ test('atomic resolve, reserved names, single use, revocation and actual expiry',
   const rotated = make();
   revokeRecipient(id);
   assert.throws(() => apply({ ONE: rotated.ref }), invalid);
-  const expired = make({ ttlMs: 1000 });
-  await delay(Math.max(0, Date.parse(expired.expiresAt) - Date.now() + 1));
+  const ttlMs = 1000;
+  const expired = make({ ttlMs });
+  await waitForExpiry(expired, ttlMs);
   assert.equal(secretStatus(expired.ref, id).state, 'expired');
   assert.throws(() => apply({ ONE: expired.ref }), invalid);
 });

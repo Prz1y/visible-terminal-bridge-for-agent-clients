@@ -18,6 +18,18 @@ export const cliPath = path.join(cwd, 'src', 'cli.js');
 // each with cold PowerShell initialization, then seal and authenticate.
 export const startupTimeout = process.platform === 'win32' ? 120000 : 20000;
 
+// expiresAt is a wall-clock display value. Start after the reply and wait
+// a full monotonic TTL, even if a platform timer wakes slightly early.
+export async function waitForExpiry({ expiresAt }, ttlMs) {
+  assert.ok(Number.isFinite(Date.parse(expiresAt)));
+  const deadline = performance.now() + ttlMs;
+  for (;;) {
+    const remaining = deadline - performance.now();
+    if (remaining <= 0) return;
+    await delay(Math.ceil(remaining));
+  }
+}
+
 export async function connect(endpoint) {
   const socket = net.createConnection(endpoint);
   await once(socket, 'connect');

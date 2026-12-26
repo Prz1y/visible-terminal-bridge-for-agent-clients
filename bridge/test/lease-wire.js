@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { unlink, writeFile } from 'node:fs/promises';
 import { setTimeout as delay } from 'node:timers/promises';
-import { cwd, isolated } from './wire.js';
+import { cwd, isolated, waitForExpiry } from './wire.js';
 
 // A raw PTY counter makes retries observable independently of broker receipts.
 const program = `
@@ -117,9 +117,10 @@ await isolated(async ({ peer, hello, info }) => {
   console.log('PASS two real manual viewers, takeover, disconnect, explicit handoff and read before input');
 
   await fresh.denied('LEASE_REVOKED', 'renew', { ...updated, generation });
-  const renewed = await fresh.call('renew', { ...updated, ttlMs: 1000 });
+  const ttlMs = 1000;
+  const renewed = await fresh.call('renew', { ...updated, ttlMs });
   assert.equal(renewed.generation, updated.generation);
-  await delay(Math.max(0, Date.parse(renewed.expiresAt) - Date.now() + 1));
+  await waitForExpiry(renewed, ttlMs);
   await fresh.denied('LEASE_REVOKED', 'input', { ...updated, text: 'X' });
   const reacquired = await fresh.call('acquire', owner);
   assert.notEqual(reacquired.lease, next.lease);
