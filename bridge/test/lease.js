@@ -31,6 +31,27 @@ test('exit before PID acknowledgement still drains the last frame and emits one 
   }
 });
 
+test('holdOnExit onError treats Unix signal zero as a normal exit', async t => {
+  for (const [exit, hold] of [
+    [{ exitCode: 0 }, false],
+    [{ exitCode: 0, signal: 0 }, false],
+    [{ exitCode: 0, signal: 9 }, true],
+    [{ exitCode: 7, signal: 0 }, true],
+    [null, true],
+  ]) {
+    const session = new TerminalSession({ program: 'short-lived', holdOnExit: 'onError' });
+    t.after(() => session.dispose());
+    const ended = once(session, 'end');
+    await session.start({}, (_, data, finish) => {
+      finish(exit);
+      return { started: Promise.resolve(101) };
+    });
+    await ended;
+    assert.deepEqual(session.exit, exit);
+    assert.equal(session.shouldHoldOnExit(), hold, JSON.stringify(exit));
+  }
+});
+
 function fixture(t) {
   const principal = randomUUID(), person = randomUUID(), view = randomUUID();
   const session = new TerminalSession({ program: 'test' });

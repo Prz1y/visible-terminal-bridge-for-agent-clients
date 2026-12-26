@@ -181,8 +181,9 @@ export class TerminalSession extends EventEmitter {
   shouldHoldOnExit() {
     if (this.closeRequested || this.privateView) return false;
     if (this.holdOnExit === 'always') return true;
+    // Unix node-pty reports signal 0 on a normal exit.
     return this.holdOnExit === 'onError' && (this.status === 'lost' ||
-      Boolean(this.exit && (this.exit.exitCode !== 0 || this.exit.signal != null)));
+      Boolean(this.exit && (this.exit.exitCode !== 0 || this.exit.signal)));
   }
 
   ensureRunning() {
