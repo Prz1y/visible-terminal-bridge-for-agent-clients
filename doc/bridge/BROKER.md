@@ -49,9 +49,10 @@ service, elevation, sandbox change or job escape is involved.
 
 Windows reports the failed PowerShell verification stage. Runtime
 preparation allows up to 30 seconds for Windows PowerShell to start on
-a cold host. The script emits a readiness line before checking permissions.
-Preparation then has 6 seconds to finish, as do pipe sealing and client
-verification. A detached launcher prepares the private log directory first.
+a cold host. A connecting client allows 10 seconds for PowerShell startup.
+The script emits a readiness line before checking permissions. Preparation
+and client verification each have 6 seconds after readiness. Pipe sealing
+keeps its 6-second total deadline. A detached launcher prepares the private log directory first.
 After spawning the broker, it allows 50 seconds on Windows for registration
 publication (30 seconds of PowerShell startup, 6 seconds each for runtime
 preparation and pipe sealing, and 8 seconds for ordinary broker startup).

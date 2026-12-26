@@ -61,7 +61,8 @@ const localHelloMs = 2000;
 // After the launcher's private log preparation, the broker itself still
 // prepares the runtime and seals the pipe before it can publish registration.
 const brokerPublishWaitMs = 8000 + (windows ? powershellStartupMs + 2 * windowsSecurityMs : 0);
-const prepareMarker = 'VTB_PREPARE';
+const clientStartupMs = 10000;
+const securityMarker = 'VTB_SECURITY_READY';
 
 export function requireLocalOperator() {
   checkPermissionProfile();
@@ -80,23 +81,23 @@ async function windowsSecurity(mode, credential, signal) {
     '-PipeName', path.win32.basename(endpoint)];
   if (credential) args.push('-Credential', credential);
   if (mode === 'Check' && managed) args.push('-Binding', process.env.VTB_CREDENTIAL_FILE);
-  const preparing = mode === 'Prepare';
+  const startupMs = mode === 'Prepare' ? powershellStartupMs : mode === 'Check' ? clientStartupMs : 0;
   const controller = new AbortController();
   const expire = () => controller.abort();
   signal?.addEventListener('abort', expire, { once: true });
-  let phase = preparing ? 'PowerShell startup' : mode;
-  let timer = setTimeout(expire, preparing ? powershellStartupMs : windowsSecurityMs);
+  let phase = startupMs ? 'PowerShell startup' : mode;
+  let timer = setTimeout(expire, startupMs || windowsSecurityMs);
   try {
     const command = exec(powershell, args, { windowsHide: true, signal: controller.signal });
     // The marker is one complete line, possibly split across stream chunks.
-    // Only successful completion of the helper authorizes preparation.
+    // The helper must finish successfully before any access is granted.
     let line = '';
     let markerSeen = false;
-    if (preparing) command.child.stdout?.on('data', function onMarker(data) {
+    if (startupMs) command.child.stdout?.on('data', function onMarker(data) {
       line += data;
-      if (!line.includes('\n') && line.length <= prepareMarker.length + 1) return;
+      if (!line.includes('\n') && line.length <= securityMarker.length + 1) return;
       command.child.stdout.off('data', onMarker);
-      if (controller.signal.aborted || (line !== prepareMarker + '\r\n' && line !== prepareMarker + '\n')) return;
+      if (controller.signal.aborted || (line !== securityMarker + '\r\n' && line !== securityMarker + '\n')) return;
       markerSeen = true;
       clearTimeout(timer);
       phase = mode;
@@ -105,7 +106,7 @@ async function windowsSecurity(mode, credential, signal) {
     const { stdout } = await command;
     checkConnectionCancellation(signal);
     controller.signal.throwIfAborted();
-    if (preparing && (!markerSeen || stdout.trim() !== prepareMarker)) throw new Error('Missing preparation marker');
+    if (startupMs && (!markerSeen || stdout.trim() !== securityMarker)) throw new Error('Missing readiness marker');
   } catch (error) {
     checkConnectionCancellation(signal);
     if (controller.signal.aborted) {
