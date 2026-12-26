@@ -8,7 +8,7 @@ Codex can join a shared terminal through the local VTB CLI or an MCP adapter. Th
 
 Complete the [Windows demo](../../README.md#try-it-on-windows-11) through the handoff, leaving the demo running. Use the original operator PowerShell at the repository root for all commands below. It holds `$cli`, `$session`, `$info` and `$view`.
 
-This guide uses **VTB 0.5.0-dev.0 (Protocol 3)**. Use the skill in `codex/` and runtime in `bridge/` from the same checkout. Keep any active stable 0.4.0 runtime (Protocol 2) separate. The CLI examples use Node.js 24 or 26 with `--env-file` support.
+This guide uses **VTB 0.5.0 (Protocol 3)**. Use the skill in `codex/` and runtime in `bridge/` from the same checkout. For an existing installation, [upgrade the broker and clients together](../bridge/RELEASE.md#upgrading-to-050). The CLI examples use Node.js 24 or 26 with `--env-file` support.
 
 ## 2. Install the skill
 
@@ -79,7 +79,7 @@ Once connected, give Codex an authorized session UUID and task. For SSH, enter `
 | --- | --- |
 | Skill missing | Check `$CODEX_HOME` or the default `~/.codex`. Avoid a nested `codex/codex-visible-terminal` folder. |
 | `FORBIDDEN` on open, capture, logs or close | Check the demo grant. Capture and output export need `history`. Session and view management require separate permissions. See [grants and scopes](../bridge/ACCESS.md). |
-| `UNSUPPORTED_VERSION` | Use matching Protocol 3 broker, CLI and viewer components. Use a separate runtime for Protocol 2. |
+| `UNSUPPORTED_VERSION` | Use matching Protocol 3 broker, CLI and viewer components. Check the configured CLI path and restart the adapter after upgrading. |
 | `STALE_INSTANCE` after a restart | Identify the new broker, create or select a new session, issue a fresh grant and replace the old discovery command. |
 | `RESTRICTED_PROFILE` | The current policy blocks the bridge. Keep the restriction in place and use an approved workflow. |
 

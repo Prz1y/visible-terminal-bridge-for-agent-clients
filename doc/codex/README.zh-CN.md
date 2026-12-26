@@ -8,7 +8,7 @@ Codex 可以通过本地 VTB CLI 或 MCP 适配器接入共享终端。[Codex Sk
 
 先按[首页的 Windows 演示](../README.zh-CN.md#在-windows-11-上试一次)操作到交还控制权，保留演示会话。以下命令在最初的 PowerShell 操作者窗口中执行，当前目录为仓库根目录。这个窗口里已经有 `$cli`、`$session`、`$info` 和 `$view`。
 
-本文使用 **VTB 0.5.0-dev.0（协议 3）**。从同一开发版仓库取用 `codex/` 里的 Skill 和 `bridge/` 里的运行程序。如仍在使用稳定版 0.4.0（协议 2），保留其独立运行目录。CLI 示例使用支持 `--env-file` 的 Node.js 24 或 26。
+本文使用 **VTB 0.5.0（协议 3）**。从同一份源码取用 `codex/` 里的 Skill 和 `bridge/` 里的运行程序。已有旧版安装时，请[同步升级 Broker 和客户端](../bridge/RELEASE.zh-CN.md#升级到-050)。CLI 示例使用支持 `--env-file` 的 Node.js 24 或 26。
 
 ## 2. 安装 Skill
 
@@ -79,7 +79,7 @@ $session.id
 | --- | --- |
 | Codex 找不到 Skill | 检查 `$CODEX_HOME` 或默认目录 `~/.codex`。避免多套一层 `codex/codex-visible-terminal`。 |
 | 打开视图、命令采集、查询日志或关闭会话时出现 `FORBIDDEN` | 核对演示授权。命令采集和输出导出需要 `history`，管理会话和视图需要对应权限。参见[授权范围](../bridge/ACCESS.zh-CN.md)。 |
-| `UNSUPPORTED_VERSION` | Broker、CLI 和视图需使用配套的协议 3 组件。协议 2 使用独立运行目录。 |
+| `UNSUPPORTED_VERSION` | Broker、CLI 和视图需使用配套的协议 3 组件。升级后检查 CLI 路径并重启适配器。 |
 | 重启后出现 `STALE_INSTANCE` | 核对新 Broker，创建或选定会话，重新授权，并更新给 Codex 的查询命令。 |
 | 出现 `RESTRICTED_PROFILE` | 当前权限策略限制使用桥接服务。保留限制，使用已获批准的工作方式。 |
 

@@ -6,7 +6,7 @@ Suppose an agent connects to a server over SSH. You take over to answer an inter
 
 In a [hardware test](bridge/SIT.md), a second session can run a serial client while the first runs SSH. A second **view** of the first session would show the same SSH login. A second **session** has its own program, screen and input owner.
 
-This guide follows **0.5.0-dev.0** and [Protocol 3](bridge/PROTOCOL.md). Upgrade the broker, viewers and adapters together.
+This guide follows **0.5.0** and [Protocol 3](bridge/PROTOCOL.md). Upgrade the broker, viewers and adapters together.
 
 ## What runs where
 

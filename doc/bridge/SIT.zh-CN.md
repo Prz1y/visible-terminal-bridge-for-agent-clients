@@ -16,7 +16,7 @@
 
 ## 准备操作窗口
 
-沿用[首页演示](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/blob/dev/doc/README.zh-CN.md#在-windows-11-上试一次)中最初的 PowerShell，先不要执行收尾命令。保留 `$cli` 和 `$env:VTB_RUNTIME_DIR`。下文各节可以单独使用。没有测试机或板卡时，可以先做[串口回环练习](#没有板卡也能试的回环练习)。
+沿用[首页演示](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/blob/main/doc/README.zh-CN.md#在-windows-11-上试一次)中最初的 PowerShell，先不要执行收尾命令。保留 `$cli` 和 `$env:VTB_RUNTIME_DIR`。下文各节可以单独使用。没有测试机或板卡时，可以先做[串口回环练习](#没有板卡也能试的回环练习)。
 
 在**最初的 PowerShell** 里管理 VTB 会话，在**共享终端**里操作 SSH、串口工具和 SOL。新建会话后，先确认 Agent 的授权覆盖该会话。[按会话分配权限](ACCESS.zh-CN.md)
 

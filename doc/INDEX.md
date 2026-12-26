@@ -1,8 +1,8 @@
 # VTB documentation
 
-**English** · [简体中文](INDEX.zh-CN.md) · [Project home](../README.md) · [0.4.0 downloads](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/releases/tag/v0.4.0)
+**English** · [简体中文](INDEX.zh-CN.md) · [Project home](../README.md) · [Installation and upgrades](bridge/RELEASE.md)
 
-This is the **0.5.0-dev.0** guide for Protocol 3. Using the installed **0.4.0** release? Follow the [Protocol 2 documentation](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/blob/v0.4.0/doc/INDEX.md) for that version.
+These guides cover **VTB 0.5.0 · Protocol 3**. For an older installation, follow the [upgrade steps](bridge/RELEASE.md#upgrading-to-050) before reconnecting clients.
 
 ## First session
 

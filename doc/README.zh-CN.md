@@ -1,6 +1,6 @@
 # Visible Terminal Bridge（VTB）
 
-[English](../README.md) · **简体中文** · [快速上手](#在-windows-11-上试一次) · [SSH 与串口实操](bridge/SIT.zh-CN.md) · [接入 Agent](#接入-agent) · [全部文档](INDEX.zh-CN.md)
+**VTB 0.5.0 · 协议 3** · [English](../README.md) · [快速上手](#在-windows-11-上试一次) · [SSH 与串口实操](bridge/SIT.zh-CN.md) · [接入 Agent](#接入-agent) · [全部文档](INDEX.zh-CN.md)
 
 **VTB 让你和 AI Agent 在同一个终端里轮流操作。** 你可以看着 Agent 跑测试，遇到需要判断的提示就接过键盘，处理完再交还。工作目录、SSH 登录和正在运行的程序都留在原来的会话里。
 
@@ -23,14 +23,14 @@
 
 ## 在 Windows 11 上试一次
 
-本页对应 **`dev` 开发版 0.5.0-dev.0，协议 3**。使用 **0.4.0 正式版，协议 2** 时，请看[正式版下载](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/releases/tag/v0.4.0)和[对应版本的中文指南](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/blob/v0.4.0/doc/README.zh-CN.md)。两个版本请使用不同的运行目录。
+VTB 0.5.0 **仅支持协议 3**。协议 2 已停用。从旧版本升级时，请按[升级指南](bridge/RELEASE.zh-CN.md#升级到-050)同步更新 Broker、终端视图和 Agent 客户端。
 
 准备好 Git、Node.js 20 或更高版本、npm 和 Windows Terminal，打开一个没有加载 Agent 凭据或 VTB 远程配置的新 PowerShell 窗口。演示用名为 `demo` 的模拟 Agent，不需要 AI 账号或测试设备。
 
-**1. 获取开发版。** 已有 `dev` 分支源码时，在仓库根目录执行最后一行即可。
+**1. 获取源码。** 已有最新的 `main` 分支源码时，在仓库根目录执行最后一行即可。
 
 ```powershell
-git clone --branch dev https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients.git
+git clone --branch main https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients.git
 Set-Location visible-terminal-bridge-for-agent-clients
 npm.cmd ci --prefix .\bridge
 ```

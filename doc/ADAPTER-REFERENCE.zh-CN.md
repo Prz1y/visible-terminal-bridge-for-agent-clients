@@ -2,7 +2,7 @@
 
 [English](ADAPTER-REFERENCE.md) · **简体中文** · [接入指南](AGENT-INTEGRATION.zh-CN.md) · [工作原理](HOW-IT-WORKS.zh-CN.md) · [文档中心](INDEX.zh-CN.md)
 
-本文面向开发 Agent 框架、桌面应用或工具执行器的读者，适用于 VTB 0.5.0-dev.0 和 **协议 3**。VTB 0.4.0 正式版使用协议 2，需要配套组件。使用可选行为前，直连或中继客户端请核对 `hello.capabilities`，CLI/MCP 客户端请核对已认证发现结果中的 `capabilities.features`。先新建一个可以随时结束的测试终端，按[接入指南](AGENT-INTEGRATION.zh-CN.md#准备一个测试会话)分配独立凭据。具体字段以[公开协议](bridge/PROTOCOL.zh-CN.md)和[协议定义源码](../bridge/src/protocol.js)为准。
+本文面向开发 Agent 框架、桌面应用或工具执行器的读者，适用于 VTB 0.5.0 和 **协议 3**。使用可选行为前，直连或中继客户端请核对 `hello.capabilities`，CLI/MCP 客户端请核对已认证发现结果中的 `capabilities.features`。先新建一个可以随时结束的测试终端，按[接入指南](AGENT-INTEGRATION.zh-CN.md#准备一个测试会话)分配独立凭据。具体字段以[公开协议](bridge/PROTOCOL.zh-CN.md)和[协议定义源码](../bridge/src/protocol.js)为准。
 
 ## 选择调用接口
 

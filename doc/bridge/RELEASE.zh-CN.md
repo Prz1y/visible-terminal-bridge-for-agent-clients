@@ -2,19 +2,27 @@
 
 [English](RELEASE.md) · **简体中文** · [桥接器指南](README.zh-CN.md)
 
-下面从 `dev` 构建 **0.5.0-dev.0 开发版（协议 3）**。使用 **0.4.0 正式版（协议 2）** 时，请查看[发布包](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/releases/tag/v0.4.0)和[配套安装指南](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/blob/v0.4.0/doc/bridge/RELEASE.zh-CN.md)。
+下面从 `main` 分支构建 **VTB 0.5.0（协议 3）**。安装包包含 Broker、命令行工具、会话管理器和 MCP 适配器。
 
 第一次试用可以[直接运行源码](README.zh-CN.md#启动与安装)。想要一份带离线手册的独立安装时，再按下面的步骤打包。
 
 Broker、适配器和查看器应使用匹配版本。启用写入前用 `info` 核对[协议特性](PROTOCOL.zh-CN.md#协议-3-特性发现)、版本和实例。试用时选择新的安装目录和私有运行目录。
 
+## 升级到 0.5.0
+
+协议 2 已停用。Broker、终端视图、CLI、MCP 适配器和远程中继都要支持协议 3。只支持协议 2 的客户端会收到 `UNSUPPORTED_VERSION`。运行中的 PTY 无法迁移到新 Broker。
+
+1. 保存需要的日志，用原客户端完成在途任务并结束会话。如需并行试用新版，请给它单独的安装目录和运行目录。
+2. 原 Broker 空闲后，用配套的旧 CLI 停止它。更新各客户端的启动路径，使用 SSH 中继时一并更新远端启动命令。
+3. 启动新 Broker，检查 `info` 返回的 `version: "0.5.0"`、`protocol: 3` 和运行目录。重新签发普通授权，更新固定的实例 ID，再启用写入。[Broker 升级步骤](BROKER.zh-CN.md#容量与升级)
+
 ## 以普通用户构建并安装
 
-从源码构建需要 Node.js 20 或更高版本、npm 和可用的 node-pty 原生组件。构建时先检出 `dev` 分支，核对 `bridge/package.json` 的版本。进入源码的 `bridge/` 目录后执行以下命令。
+从源码构建需要 Node.js 20 或更高版本、npm 和可用的 node-pty 原生组件。构建时先检出 `main` 分支，核对 `bridge/package.json` 的版本。进入源码的 `bridge/` 目录后执行以下命令。
 
 ```sh
 npm ci
-npm run package -- ../release-0.5.0-dev.0
+npm run package -- ../release-0.5.0
 ```
 
 每次选择新的输出目录，其中会生成已整理的包目录和压缩包。构建脚本会输出完整性信息、文件数和版本。压缩包含依赖锁定文件、许可证、运行源码、公开 JSON Schema、参考客户端和协议指南。源码中的手册位于 `doc/bridge/`，打包脚本将手册复制到安装包根目录。从源码构建时，保留与 `bridge/` 同级的 `doc/`。测试夹具、运行时工作文件和开发依赖不打入压缩包。发布需由操作员另行执行。
@@ -22,8 +30,8 @@ npm run package -- ../release-0.5.0-dev.0
 以下 PowerShell 示例把压缩包安装到用户拥有的新目录。按实际情况替换路径和版本，每个版本单独安装。
 
 ```powershell
-$prefix = Join-Path $env:LOCALAPPDATA 'VTB\install\0.5.0-dev.0'
-npm.cmd install --prefix $prefix --no-audit --no-fund ..\release-0.5.0-dev.0\visible-terminal-bridge-0.5.0-dev.0.tgz
+$prefix = Join-Path $env:LOCALAPPDATA 'VTB\install\0.5.0'
+npm.cmd install --prefix $prefix --no-audit --no-fund ..\release-0.5.0\visible-terminal-bridge-0.5.0.tgz
 if ($LASTEXITCODE) { throw 'Package installation failed' }
 $env:VTB_RUNTIME_DIR = Join-Path $env:LOCALAPPDATA ("VTB\trial-" + [guid]::NewGuid().ToString('N'))
 $vtb = Join-Path $prefix 'node_modules\.bin\vt-bridge.cmd'
@@ -36,7 +44,7 @@ $tui = Join-Path $prefix 'node_modules\.bin\vtbtui.cmd'
 
 Unix 同样使用 `npm install --prefix`，指定用户拥有的绝对路径。命令行入口为 `<prefix>/node_modules/.bin/vt-bridge`，会话管理器为 `<prefix>/node_modules/.bin/vtbtui`。两个平台的公开 Node 入口都是 `<prefix>/node_modules/visible-terminal-bridge/src/cli.js`。将此路径填入 CLI 或 stdio MCP 客户端配置，无须修改系统 PATH。
 
-试用时选择新的私有运行目录。启用写入前通过 [Broker 发现](BROKER.zh-CN.md)核对路径、版本和实例。[为每个客户端单独授权](ACCESS.zh-CN.md)，按[交接流程](CLIENTS.zh-CN.md)操作。升级前保留所需证据，迁移活动工作需要操作员授权。旧 Broker 空闲后用匹配的旧 CLI 停止它。确认注册信息已移除，再启动新 Broker、重签普通授权、更新实例锁定和客户端设置。[托管授权](BINDINGS.zh-CN.md)可在原私有运行目录内重签。现有实例不会被在线替换。验收完成前保留旧安装目录。确认 `$prefix` 指向已停用的安装后，可执行以下卸载命令。
+试用时选择新的私有运行目录。启用写入前通过 [Broker 发现](BROKER.zh-CN.md)核对路径、版本和实例。[为每个客户端单独授权](ACCESS.zh-CN.md)，按[交接流程](CLIENTS.zh-CN.md)操作。[托管授权](BINDINGS.zh-CN.md)可在原私有运行目录内重签。现有实例不会被在线替换。验收完成前保留旧安装目录。确认 `$prefix` 指向已停用的安装后，可执行以下卸载命令。
 
 ```powershell
 npm.cmd uninstall --prefix $prefix visible-terminal-bridge

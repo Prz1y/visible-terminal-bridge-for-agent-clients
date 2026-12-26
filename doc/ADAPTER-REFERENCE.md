@@ -2,7 +2,7 @@
 
 **English** · [简体中文](ADAPTER-REFERENCE.zh-CN.md) · [Integration guide](AGENT-INTEGRATION.md) · [How it works](HOW-IT-WORKS.md) · [All guides](INDEX.md)
 
-Use this when adding VTB to an agent framework, desktop app or tool runner. This guide covers VTB 0.5.0-dev.0 and **protocol 3**. Stable VTB 0.4.0 uses protocol 2 and requires its matching components. Check `hello.capabilities` on a direct or relay connection, or `capabilities.features` in authenticated CLI/MCP discovery, before relying on optional behavior. Start with a disposable shell and the [client grant](AGENT-INTEGRATION.md#prepare-one-test-session). The public [protocol](bridge/PROTOCOL.md) and [schema source](../bridge/src/protocol.js) define the exact fields.
+Use this when adding VTB to an agent framework, desktop app or tool runner. This guide covers VTB 0.5.0 and **protocol 3**. Check `hello.capabilities` on a direct or relay connection, or `capabilities.features` in authenticated CLI/MCP discovery, before relying on optional behavior. Start with a disposable shell and the [client grant](AGENT-INTEGRATION.md#prepare-one-test-session). The public [protocol](bridge/PROTOCOL.md) and [schema source](../bridge/src/protocol.js) define the exact fields.
 
 ## Pick the boundary
 

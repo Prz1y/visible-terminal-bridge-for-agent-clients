@@ -8,7 +8,7 @@ Antigravity 通过标准输入输出启动本地 MCP 适配器。给它单独分
 
 先按[首页的 Windows 演示](../README.zh-CN.md#在-windows-11-上试一次)操作到交还控制权，保留演示窗口。在最初的 PowerShell 操作者窗口中执行下面的命令，当前目录为仓库根目录，沿用已有的 `$cli`、`$session`、`$info` 和 `$view`。
 
-本文使用 **VTB 0.5.0-dev.0（协议 3）**。运行程序和 Skill 应取自同一个版本仓库。如仍在使用稳定版 0.4.0（协议 2），保留其独立运行目录。
+本文使用 **VTB 0.5.0（协议 3）**。运行程序和 Skill 应取自同一个版本仓库。已有旧版安装时，请[同步升级 Broker 和客户端](../bridge/RELEASE.zh-CN.md#升级到-050)。
 
 多个对话共用写入身份时，创建、申请租约、读屏、等待、输入、续租、查询输入操作、释放和关闭都要传各自的 [`conversationId`](../bridge/INPUT.zh-CN.md#多个对话共用一个客户端)。同一对话跨调用和重连保持不变。进程级统一值无法区分对话。
 
@@ -90,7 +90,7 @@ Agent 持有租约时，底栏显示 `AGENT antigravity`。默认直接输入就
 
 ## 常见问题
 
-- **找不到服务或工具数量不对**。检查 JSON 格式、绝对路径和实际加载的版本。确认 `terminal_info` 返回协议 3，工具列表含 `terminal_output`。0.5.0-dev.0 写入模式下，`terminal_create` 接受 `conversationId`、`operationId` 和 `attach`，`terminal_input` 接受 `capture` 和 `replies`。出现 `UNSUPPORTED_VERSION` 时重新加载匹配的适配器和 Broker。
+- **找不到服务或工具数量不对**。检查 JSON 格式、绝对路径和实际加载的版本。确认 `terminal_info` 返回协议 3，工具列表含 `terminal_output`。0.5.0 写入模式下，`terminal_create` 接受 `conversationId`、`operationId` 和 `attach`，`terminal_input` 接受 `capture` 和 `replies`。出现 `UNSUPPORTED_VERSION` 时重新加载匹配的适配器和 Broker。
 - **会话列表为空**。核对 Broker 实例和会话授权。即使能看到会话，也可能没有查看别人打开的视图的权限。
 - **想让 Agent 开窗口或管理会话**。按需要重新签发凭据。创建会话、打开视图和关闭会话分别需要不同权限。[查看授权规则](../bridge/ACCESS.zh-CN.md#授权规则)
 - **Broker 已重启**。普通授权的旧凭据和旧实例 ID 会失效。选定当前会话，重新生成配置并加载。如果宿主会回收后台进程，在独立的操作者终端运行 `node $cli start --foreground`，并保持窗口开启。

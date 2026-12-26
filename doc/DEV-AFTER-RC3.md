@@ -2,10 +2,10 @@
 
 [简体中文](DEV-AFTER-RC3.zh-CN.md) · [Documentation](INDEX.md)
 
-**Archived migration note.** This page covers [0.3.0 RC.3 to 0.3.0](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/releases/tag/v0.3.0). For 0.5.0-dev.0, follow the [current installation guide](bridge/RELEASE.md) and [Protocol 3 feature list](bridge/PROTOCOL.md#protocol-3-feature-discovery). The links in the table point to the current explanations of each feature.
+**Archived migration note.** This page covers [0.3.0 RC.3 to 0.3.0](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/releases/tag/v0.3.0). For 0.5.0, follow the [current installation guide](bridge/RELEASE.md) and [Protocol 3 feature list](bridge/PROTOCOL.md#protocol-3-feature-discovery). The links in the table point to the current explanations of each feature.
 
-VTB 0.3.0 keeps protocol 2. [The 0.3.0 CI workflow](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/blob/v0.3.0/.github/workflows/vtb.yml) ran isolated tests on Windows, Linux and macOS with Node 20, 24 and 26. On macOS, Node 20 used Intel and Node 24 and 26 used Apple Silicon to cover both native helpers. Windows Terminal desktop focus needs separate interactive verification.
-Use matching 0.3.0 broker, viewer and agent builds. Finish active work before switching. [Installation and upgrade](bridge/RELEASE.md)
+VTB 0.3.0 used the now-retired Protocol 2. [The 0.3.0 CI workflow](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/blob/v0.3.0/.github/workflows/vtb.yml) ran isolated tests on Windows, Linux and macOS with Node 20, 24 and 26. On macOS, Node 20 used Intel and Node 24 and 26 used Apple Silicon to cover both native helpers. Windows Terminal desktop focus needs separate interactive verification.
+For new installations, use the [0.5.0 installation and upgrade guide](bridge/RELEASE.md#upgrading-to-050).
 
 | Area | Behavior | Migration or limit |
 | --- | --- | --- |

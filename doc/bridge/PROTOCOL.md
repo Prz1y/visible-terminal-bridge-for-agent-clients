@@ -2,7 +2,7 @@
 
 **English** · [简体中文](PROTOCOL.zh-CN.md) · [Bridge guide](README.md)
 
-VTB 0.5.0-dev.0 uses protocol 3. The broker, viewers, CLI, MCP server and SSH relay must agree on this version. Stable VTB 0.4.0 uses protocol 2. Keep its sessions and clients together until they finish, or run the development build in a separate runtime.
+VTB 0.5.0 supports **Protocol 3 only**. The broker, viewers, CLI, MCP server and SSH relay must agree on version 3. Protocol 2 is retired. An incompatible handshake returns `UNSUPPORTED_VERSION`. [Upgrade existing installations](RELEASE.md#upgrading-to-050).
 
 The 36 RPCs include `hello`. Each `list` entry includes `createdBy` with the authenticated `principalId`, `displayName` and `role` at creation. This historical identity stays the same across handoffs and is independent of `details`. Use the record's `control` for the current owner. Recovered sessions without a known creator return `null`.
 

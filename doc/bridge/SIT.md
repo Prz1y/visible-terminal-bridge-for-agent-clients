@@ -16,7 +16,7 @@ VTB shares the running client. The client handles transport, authentication and 
 
 ## Set up the operator console
 
-Use the PowerShell from the [Windows demo](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/blob/dev/README.md#try-it-on-windows-11) before cleanup. Keep `$cli` and `$env:VTB_RUNTIME_DIR` in that window. The examples use separate sessions. Pick the sections you need. The [loopback exercise](#try-a-loopback-without-a-board) works without network or serial hardware.
+Use the PowerShell from the [Windows demo](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/blob/main/README.md#try-it-on-windows-11) before cleanup. Keep `$cli` and `$env:VTB_RUNTIME_DIR` in that window. The examples use separate sessions. Pick the sections you need. The [loopback exercise](#try-a-loopback-without-a-board) works without network or serial hardware.
 
 Run VTB management commands in the **operator console**. Type SSH, serial and SOL commands in the **shared terminal**. A new session needs its own access grant or an existing grant that covers it. [Scope a grant](ACCESS.md)
 

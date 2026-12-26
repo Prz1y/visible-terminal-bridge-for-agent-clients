@@ -2,7 +2,7 @@
 
 **English** · [简体中文](RELEASE.zh-CN.md) · [Bridge guide](README.md)
 
-Use this guide to build **0.5.0-dev.0 (Protocol 3)** from `dev`. For **0.4.0 (Protocol 2)**, use the [release package](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/releases/tag/v0.4.0) and [its installation guide](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/blob/v0.4.0/doc/bridge/RELEASE.md).
+Build **VTB 0.5.0 (Protocol 3)** from `main`. The same package includes the broker, command-line tools, session manager and MCP adapter.
 
 For a first look, you can [run directly from the source checkout](README.md#start-here). Building a tarball is useful when you want a separate installation with offline manuals.
 
@@ -11,15 +11,23 @@ Use matching broker, adapter and viewer builds. Check
 instance with `info` before enabling writes. Install into a new prefix and
 use a fresh private runtime for trials.
 
+## Upgrading to 0.5.0
+
+Protocol 2 is retired. The broker, viewers, CLI, MCP adapter and remote relay must all support Protocol 3. A client limited to Protocol 2 gets `UNSUPPORTED_VERSION`. An existing PTY cannot move between brokers.
+
+1. Save the logs you need and finish active sessions using their original clients. If you need to try the new version in parallel, give it a separate installation prefix and runtime.
+2. Once the old broker is idle, stop it with its matching CLI. Update every client path, including any SSH relay command.
+3. Start the new broker. Check `info` for `version: "0.5.0"`, `protocol: 3` and the expected runtime. Refresh ordinary grants and any instance pins before enabling input. [Broker upgrade checklist](BROKER.md#capacity-and-upgrade)
+
 ## Build and install as a user
 
 A source checkout requires Node.js 20 or newer, npm and a supported native
-node-pty installation. Check out the `dev` branch and verify the version in
+node-pty installation. Check out the `main` branch and verify the version in
 `bridge/package.json`. Run these commands from the source `bridge/` directory.
 
 ```sh
 npm ci
-npm run package -- ../release-0.5.0-dev.0
+npm run package -- ../release-0.5.0
 ```
 
 Choose a new output directory on each run. It contains the prepared source
@@ -36,8 +44,8 @@ To install the tarball in a fresh user-owned prefix, replace the paths and
 version in this PowerShell example. Use a dedicated directory per version.
 
 ```powershell
-$prefix = Join-Path $env:LOCALAPPDATA 'VTB\install\0.5.0-dev.0'
-npm.cmd install --prefix $prefix --no-audit --no-fund ..\release-0.5.0-dev.0\visible-terminal-bridge-0.5.0-dev.0.tgz
+$prefix = Join-Path $env:LOCALAPPDATA 'VTB\install\0.5.0'
+npm.cmd install --prefix $prefix --no-audit --no-fund ..\release-0.5.0\visible-terminal-bridge-0.5.0.tgz
 if ($LASTEXITCODE) { throw 'Package installation failed' }
 $env:VTB_RUNTIME_DIR = Join-Path $env:LOCALAPPDATA ("VTB\trial-" + [guid]::NewGuid().ToString('N'))
 $vtb = Join-Path $prefix 'node_modules\.bin\vt-bridge.cmd'
@@ -57,10 +65,7 @@ a CLI or stdio MCP client configuration. No system PATH edit is required.
 Select a new private runtime for a trial. Use [broker discovery](BROKER.md)
 to check paths, version and instance before enabling writes. Provision
 [one grant per client](ACCESS.md) and follow [the handoff workflow](CLIENTS.md).
-Preserve required evidence before upgrading. Move active work only with
-operator authorization. Stop the old broker using the matching old CLI once
-idle. Check registration removal, start the new broker, reissue ordinary grants,
-and refresh pins and client settings. [Managed grants](BINDINGS.md) can renew
+[Managed grants](BINDINGS.md) can renew
 on the same private runtime. An existing instance is never live-patched.
 Keep the previous prefix until acceptance. Before uninstalling, set `$prefix`
 to the retired installation.

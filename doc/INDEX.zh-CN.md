@@ -1,8 +1,8 @@
 # VTB 文档中心
 
-[English](INDEX.md) · **简体中文** · [项目首页](README.zh-CN.md) · [下载 0.4.0](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/releases/tag/v0.4.0)
+[English](INDEX.md) · **简体中文** · [项目首页](README.zh-CN.md) · [安装与升级](bridge/RELEASE.zh-CN.md)
 
-本页对应 **0.5.0-dev.0 开发版，协议 3**。如果你安装的是 **0.4.0 正式版**，请使用[协议 2 的配套文档](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/blob/v0.4.0/doc/INDEX.zh-CN.md)。
+本页对应 **VTB 0.5.0，协议 3**。已有旧版安装时，请先按[升级步骤](bridge/RELEASE.zh-CN.md#升级到-050)切换版本，再连接客户端。
 
 ## 第一次使用
 

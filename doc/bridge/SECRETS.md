@@ -63,7 +63,7 @@ public sessions. A secret-restricted session also has recording and
 [Windows PTY recovery](RECOVERY.md) disabled.
 
 The child and Windows helper inherit the login and shell environment
-selected by [userEnvironment](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/blob/dev/bridge/src/secrets.js).
+selected by [userEnvironment](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/blob/main/bridge/src/secrets.js).
 This includes PATH, home and profile locations, Windows system directories,
 locale, temporary directories, XDG paths, the selected VTB runtime directory
 and permission constraints. Credential-file selectors, unrelated API keys,

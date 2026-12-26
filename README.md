@@ -1,6 +1,6 @@
 # Visible Terminal Bridge (VTB)
 
-**English** · [简体中文](doc/README.zh-CN.md) · [Quick start](#try-it-on-windows-11) · [SSH and serial consoles](doc/bridge/SIT.md) · [Connect an agent](#connect-an-agent) · [All guides](doc/INDEX.md)
+**VTB 0.5.0 · Protocol 3** · [简体中文](doc/README.zh-CN.md) · [Quick start](#try-it-on-windows-11) · [SSH and serial consoles](doc/bridge/SIT.md) · [Connect an agent](#connect-an-agent) · [All guides](doc/INDEX.md)
 
 **VTB lets you and an AI agent take turns in the same live terminal.** Watch a command run, take the keyboard when the program needs a decision, then hand it back. Both of you see the result in the same shell, with its working directory and SSH connection intact.
 
@@ -23,14 +23,14 @@ A local **broker** owns one pseudoterminal per session. Closing a viewer leaves 
 
 ## Try it on Windows 11
 
-This page follows **`dev` · 0.5.0-dev.0 · Protocol 3**. For **0.4.0 · Protocol 2**, use the [stable download](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/releases/tag/v0.4.0) and [its matching guide](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/blob/v0.4.0/README.md). Keep the two runtimes separate.
+VTB 0.5.0 supports **Protocol 3 only**. Protocol 2 is retired. If you already use VTB, [upgrade the broker, viewer and agent clients together](doc/bridge/RELEASE.md#upgrading-to-050).
 
 Open a fresh PowerShell with Git, Node.js 20 or later, npm and Windows Terminal available. Use a shell without an agent credential or remote VTB profile loaded. This demo runs locally with a simulated agent named `demo`. You can try it without an AI account or test hardware.
 
-**1. Get the development build.** If you already have the `dev` checkout, run the last line from its root.
+**1. Get the source.** If you already have a current `main` checkout, run the last line from its root.
 
 ```powershell
-git clone --branch dev https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients.git
+git clone --branch main https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients.git
 Set-Location visible-terminal-bridge-for-agent-clients
 npm.cmd ci --prefix .\bridge
 ```

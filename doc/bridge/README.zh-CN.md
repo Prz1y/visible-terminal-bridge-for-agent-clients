@@ -1,6 +1,6 @@
 # VTB 终端操作指南
 
-[English](README.md) · **简体中文** · [项目首页](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/blob/dev/doc/README.zh-CN.md) · [Codex 接入](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/blob/dev/doc/codex/README.zh-CN.md) · [Antigravity 接入](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/blob/dev/doc/antigravity/README.zh-CN.md) · [接入其他 Agent](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/blob/dev/doc/AGENT-INTEGRATION.zh-CN.md) · [工作原理](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/blob/dev/doc/HOW-IT-WORKS.zh-CN.md)
+[English](README.md) · **简体中文** · [项目首页](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/blob/main/doc/README.zh-CN.md) · [Codex 接入](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/blob/main/doc/codex/README.zh-CN.md) · [Antigravity 接入](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/blob/main/doc/antigravity/README.zh-CN.md) · [接入其他 Agent](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/blob/main/doc/AGENT-INTEGRATION.zh-CN.md) · [工作原理](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/blob/main/doc/HOW-IT-WORKS.zh-CN.md)
 
 关掉 VTB 窗口后，SSH 客户端仍在原来的**会话**里运行。你可以稍后再接回去，也可以同时开几个窗口或标签页。每个窗口或标签页都是这个会话的一个**视图**。
 
@@ -8,7 +8,7 @@
 
 做服务器验证时，可以直接看 [SIT 现场的 SSH、串口和 BMC SOL 用法](SIT.zh-CN.md)。没有实物也可以用[软件回环](SIT.zh-CN.md#没有板卡也能试的回环练习)检查串口工具和日志导出。
 
-本指南适用于 **0.5.0-dev.0 开发版，协议 3**。Broker、查看器和适配器应使用匹配版本。先通过 `info` 查看[已协商的能力](PROTOCOL.zh-CN.md#协议-3-特性发现)，试用时请单独选用运行目录。
+本指南适用于 **0.5.0，协议 3**。Broker、查看器和适配器应使用匹配版本。先通过 `info` 查看[已协商的能力](PROTOCOL.zh-CN.md#协议-3-特性发现)，试用时请单独选用运行目录。
 
 - 每次取得租约后都要读屏，检查上一位操作人是否留下半条命令。Agent 不能关闭人类正在控制的窗口。
 - 每次创建会话或发送输入前分别保存新的操作 UUID。收不到回执时，先核对[对应的去重规则](INPUT.zh-CN.md)和实际结果。
@@ -17,13 +17,13 @@
 
 ## 启动与安装
 
-第一次使用，先跑一遍[首页的 Windows 演示](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/blob/dev/doc/README.zh-CN.md#在-windows-11-上试一次)。下文沿用最初的 PowerShell 窗口和其中的 `$cli`、`$session`、`$view`。
+第一次使用，先跑一遍[首页的 Windows 演示](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/blob/main/doc/README.zh-CN.md#在-windows-11-上试一次)。下文沿用最初的 PowerShell 窗口和其中的 `$cli`、`$session`、`$view`。
 
-如已从开发分支[构建安装包](RELEASE.zh-CN.md#以普通用户构建并安装)，请在输出目录打开 PowerShell，用 Node.js 20 或更高版本安装到独立目录。
+如已从 `main` 分支[构建安装包](RELEASE.zh-CN.md#以普通用户构建并安装)，请在输出目录打开 PowerShell，用 Node.js 20 或更高版本安装到独立目录。
 
 ```powershell
-$prefix = Join-Path $env:LOCALAPPDATA 'VTB\install\0.5.0-dev.0'
-npm.cmd install --prefix $prefix --no-audit --no-fund .\visible-terminal-bridge-0.5.0-dev.0.tgz
+$prefix = Join-Path $env:LOCALAPPDATA 'VTB\install\0.5.0'
+npm.cmd install --prefix $prefix --no-audit --no-fund .\visible-terminal-bridge-0.5.0.tgz
 $cli = Join-Path $prefix 'node_modules\visible-terminal-bridge\src\cli.js'
 $env:VTB_RUNTIME_DIR = Join-Path $env:LOCALAPPDATA ("VTB\trial-" + [guid]::NewGuid().ToString('N'))
 node $cli info
@@ -35,7 +35,7 @@ node $cli info
 
 ## 在 Linux 和 macOS 上试用
 
-在 `dev` 仓库根目录打开交互式 Shell。下面的命令使用独立的临时运行目录，在当前终端里进入会话。`open` 和 `focus` 用于管理 Windows Terminal 窗口。
+在 `main` 仓库根目录打开交互式 Shell。下面的命令使用独立的临时运行目录，在当前终端里进入会话。`open` 和 `focus` 用于管理 Windows Terminal 窗口。
 
 ```sh
 npm ci --prefix ./bridge
@@ -204,4 +204,4 @@ node $cli output $logs.id --save $path --follow
 
 从源码目录 `bridge/` 运行 `npm test` 可以检查 CLI 和 MCP。运行 `npm run test:windows` 会实际打开窗口和标签页，请在桌面空闲时执行。
 
-[安装与升级](RELEASE.zh-CN.md) · [托管授权](BINDINGS.zh-CN.md) · [Windows 恢复](RECOVERY.zh-CN.md) · [协议](PROTOCOL.zh-CN.md) · [PTY](PTY.zh-CN.md) · [屏幕状态](SCREEN.zh-CN.md) · [SSH 转发](REMOTE.zh-CN.md) · [许可证](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/blob/dev/LICENSE)
+[安装与升级](RELEASE.zh-CN.md) · [托管授权](BINDINGS.zh-CN.md) · [Windows 恢复](RECOVERY.zh-CN.md) · [协议](PROTOCOL.zh-CN.md) · [PTY](PTY.zh-CN.md) · [屏幕状态](SCREEN.zh-CN.md) · [SSH 转发](REMOTE.zh-CN.md) · [许可证](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/blob/main/LICENSE)

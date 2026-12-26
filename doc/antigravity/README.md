@@ -8,7 +8,7 @@ Antigravity starts a local MCP adapter over standard input and output. With its 
 
 Follow the [Windows demo](../../README.md#try-it-on-windows-11) through the handoff. Leave the window open. In the original operator PowerShell at the repository root, use the existing `$cli`, `$session`, `$info` and `$view`.
 
-This guide uses **VTB 0.5.0-dev.0 (Protocol 3)**. Use the runtime and skill from the same checkout. Keep any active stable 0.4.0 runtime (Protocol 2) separate.
+This guide uses **VTB 0.5.0 (Protocol 3)**. Use the runtime and skill from the same checkout. For an existing installation, [upgrade the broker and clients together](../bridge/RELEASE.md#upgrading-to-050).
 
 When sharing a writer across chats, pass each chat's own [`conversationId`](../bridge/INPUT.md#sharing-a-client-across-conversations) on create, acquire, snapshot, wait, input, renewal, operation lookup, release and close. Keep it stable across calls and reconnects. A process-wide value cannot distinguish chats.
 
@@ -90,7 +90,7 @@ For nonsecret foreground shell commands on a local broker, `terminal_input.captu
 
 ## Troubleshooting
 
-- **No server or outdated tools.** Check JSON syntax, absolute paths and loaded server version. Verify `terminal_info` reports Protocol 3 and `terminal_output` is listed. In the 0.5.0-dev.0 writer, `terminal_create` accepts `conversationId`, `operationId` and `attach`, and `terminal_input` accepts `capture` and `replies`. If you see `UNSUPPORTED_VERSION`, reload matching adapter and broker components.
+- **No server or outdated tools.** Check JSON syntax, absolute paths and loaded server version. Verify `terminal_info` reports Protocol 3 and `terminal_output` is listed. In the 0.5.0 writer, `terminal_create` accepts `conversationId`, `operationId` and `attach`, and `terminal_input` accepts `capture` and `replies`. If you see `UNSUPPORTED_VERSION`, reload matching adapter and broker components.
 - **Empty session list.** Check the instance and grant scope. The agent may see a session without permission to inspect its views.
 - **Need to open windows or manage sessions.** Issue a new grant with the approved permissions. Creating a session, opening a view and closing a session are separate operations. [Grant rules](../bridge/ACCESS.md#grant-rules)
 - **Broker restarted.** Ordinary grants and old instance pins expire. Select a current session, generate a new entry and reload. If the host reclaims background processes, start the broker in a persistent operator terminal with `node $cli start --foreground`.

@@ -44,6 +44,6 @@ PTY 提供合并后的 UTF-8 终端流，其中可能包含控制码和回显。
 | --- | --- | --- | --- |
 | Windows | ConPTY DLL、Windows PowerShell 和 CMD。桌面测试需要 Windows Terminal | `npm run test:pty`、`npm run test:access`、`npm run test:windows` | Windows CI 覆盖 ConPTY。桌面套件在 Windows 11 单独运行。 |
 | Linux | /bin/sh、devpts、Unix 套接字、可用的原生 node-pty 构建 | `npm run test:pty`、`npm run test:access`、`npm test` | Ubuntu CI 使用 Node 20、24、26 |
-| macOS | /bin/sh、Unix 套接字、带可执行或可修复辅助程序的 node-pty | `npm run test:protocol`、`npm run test:pty`、`npm run test:access`、`npm test` | [0.5.0 开发版 CI 记录](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/actions/runs/51945771551)，Node 20 使用 Intel，Node 24 和 26 使用 ARM64。 |
+| macOS | /bin/sh、Unix 套接字、带可执行或可修复辅助程序的 node-pty | `npm run test:protocol`、`npm run test:pty`、`npm run test:access`、`npm test` | [发布前提交 968767c 的 CI 记录](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/actions/runs/51945771551)，Node 20 使用 Intel，Node 24 和 26 使用 ARM64。 |
 
 检查 shell 的 cwd 和环境、子进程报告的尺寸和 PID、备用屏幕、方向键和 Ctrl+C、连续输出、有序尾部、非零退出、独立关闭、启动失败和快速退出。Windows 还检查辅助进程清理和进程句柄数。访问测试覆盖各操作系统的 IPC 权限。[OpenSSH 回环测试](REMOTE.zh-CN.md#复现)还会验证加密中继，并在 Bash 5 和 SFTP 可用时验证交互式 SSH 命令双流日志。按实际主机分别记录系统、Node 和 node-pty 版本。物理串口和 BMC SOL 的现场验收需使用相应设备和外部客户端。

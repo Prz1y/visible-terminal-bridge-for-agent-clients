@@ -4,7 +4,7 @@
 
 Agent 可以通过宿主软件的命令执行或工具接口接入 VTB 会话。宿主启动适配器，按原有权限和审批流程调用工具，再把结果交给 Agent。Broker 持续运行共享 Shell。
 
-本文适用于 **VTB 0.5.0-dev.0（协议 3）**。Broker、CLI、视图和 MCP 适配器应使用配套版本。如果仍在使用稳定版 0.4.0（协议 2），请为其保留独立运行目录。已有专用接入指南的客户端可以直接查看 [Codex](codex/README.zh-CN.md) 或 [Antigravity](antigravity/README.zh-CN.md)。
+本文适用于 **VTB 0.5.0（协议 3）**。Broker、CLI、视图和 MCP 适配器应使用配套版本。已有专用接入指南的客户端可以直接查看 [Codex](codex/README.zh-CN.md) 或 [Antigravity](antigravity/README.zh-CN.md)。
 
 ## 选一条接入路径
 

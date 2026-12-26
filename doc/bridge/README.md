@@ -1,12 +1,12 @@
 # Running Visible Terminal Bridge
 
-**English** · [简体中文](README.zh-CN.md) · [Project home](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/blob/dev/README.md) · [Codex](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/blob/dev/doc/codex/README.md) · [Antigravity](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/blob/dev/doc/antigravity/README.md) · [Other agents](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/blob/dev/doc/AGENT-INTEGRATION.md) · [How it works](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/blob/dev/doc/HOW-IT-WORKS.md)
+**English** · [简体中文](README.zh-CN.md) · [Project home](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/blob/main/README.md) · [Codex](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/blob/main/doc/codex/README.md) · [Antigravity](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/blob/main/doc/antigravity/README.md) · [Other agents](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/blob/main/doc/AGENT-INTEGRATION.md) · [How it works](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/blob/main/doc/HOW-IT-WORKS.md)
 
 A **session** holds a running shell or other program. A **view** shows its screen. A **lease** lets one agent write to it. The broker manages all three. Use a session ID to send input and a view ID to focus or detach one window.
 
 For server validation, see the [SIT guide to SSH, serial consoles and BMC SOL](SIT.md). A [software loopback](SIT.md#try-a-loopback-without-a-board) exercises a serial client without opening a device.
 
-This guide covers **0.5.0-dev.0 with Protocol 3**. Use matching broker, viewer and adapter versions. Check `info` for [negotiated features](PROTOCOL.md#protocol-3-feature-discovery). Use a separate runtime when trying the package.
+This guide covers **0.5.0 with Protocol 3**. Use matching broker, viewer and adapter versions. Check `info` for [negotiated features](PROTOCOL.md#protocol-3-feature-discovery). Use a separate runtime when trying the package.
 
 - After each acquisition, read the screen and inspect any unfinished input. An agent cannot close the human writer's view.
 - Save a fresh operation UUID before each creation or input. For a missing reply, check the [operation rules](INPUT.md) before trying again.
@@ -15,13 +15,13 @@ This guide covers **0.5.0-dev.0 with Protocol 3**. Use matching broker, viewer a
 
 ## Start here
 
-For a first run, follow the [Windows demo](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/blob/dev/README.md#try-it-on-windows-11). The examples below use the same operator PowerShell and its `$cli`, `$session` and `$view` variables.
+For a first run, follow the [Windows demo](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/blob/main/README.md#try-it-on-windows-11). The examples below use the same operator PowerShell and its `$cli`, `$session` and `$view` variables.
 
-If you [built the development package](RELEASE.md#build-and-install-as-a-user), open PowerShell in the output folder. Install it in a fresh directory with Node.js 20 or newer.
+If you [built the 0.5.0 package](RELEASE.md#build-and-install-as-a-user), open PowerShell in the output folder. Install it in a fresh directory with Node.js 20 or newer.
 
 ```powershell
-$prefix = Join-Path $env:LOCALAPPDATA 'VTB\install\0.5.0-dev.0'
-npm.cmd install --prefix $prefix --no-audit --no-fund .\visible-terminal-bridge-0.5.0-dev.0.tgz
+$prefix = Join-Path $env:LOCALAPPDATA 'VTB\install\0.5.0'
+npm.cmd install --prefix $prefix --no-audit --no-fund .\visible-terminal-bridge-0.5.0.tgz
 $cli = Join-Path $prefix 'node_modules\visible-terminal-bridge\src\cli.js'
 $env:VTB_RUNTIME_DIR = Join-Path $env:LOCALAPPDATA ("VTB\trial-" + [guid]::NewGuid().ToString('N'))
 node $cli info
@@ -33,7 +33,7 @@ For a persistent operator terminal use `node $cli start --foreground`. Keep that
 
 ## Unix quick start
 
-On Linux or macOS, open an interactive shell in the `dev` repository root. This example uses a private temporary runtime and your current terminal. The Windows Terminal commands `open` and `focus` are specific to Windows.
+On Linux or macOS, open an interactive shell in the `main` repository root. This example uses a private temporary runtime and your current terminal. The Windows Terminal commands `open` and `focus` are specific to Windows.
 
 ```sh
 npm ci --prefix ./bridge
@@ -200,4 +200,4 @@ To close a running session over MCP, obtain explicit authorization and pass its 
 
 From the source `bridge/` directory, run `npm test` for the CLI/MCP smoke test or `npm run test:windows` to open real windows and tabs. Use a free desktop for the latter.
 
-[Installation and upgrades](RELEASE.md) · [Managed grants](BINDINGS.md) · [Windows recovery](RECOVERY.md) · [Protocol](PROTOCOL.md) · [PTY](PTY.md) · [Screen](SCREEN.md) · [SSH relay](REMOTE.md) · [License](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/blob/dev/LICENSE)
+[Installation and upgrades](RELEASE.md) · [Managed grants](BINDINGS.md) · [Windows recovery](RECOVERY.md) · [Protocol](PROTOCOL.md) · [PTY](PTY.md) · [Screen](SCREEN.md) · [SSH relay](REMOTE.md) · [License](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/blob/main/LICENSE)

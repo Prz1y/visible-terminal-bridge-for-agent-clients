@@ -4,7 +4,7 @@
 
 An agent can join a VTB session through its host application's command runner or tool interface. The host starts the adapter, applies its existing permissions and approvals, and returns the result to the agent. The broker keeps the shell running.
 
-Use this guide with **VTB 0.5.0-dev.0 (Protocol 3)**. Keep the broker, CLI, viewer and MCP adapter on matching builds. Give the stable 0.4.0 (Protocol 2) installation a separate runtime if it is still in use. Dedicated setup instructions are available for [Codex](codex/README.md) and [Antigravity](antigravity/README.md).
+Use this guide with **VTB 0.5.0 (Protocol 3)**. Keep the broker, CLI, viewer and MCP adapter on matching builds. Dedicated setup instructions are available for [Codex](codex/README.md) and [Antigravity](antigravity/README.md).
 
 ## Choose a route
 

@@ -2,7 +2,7 @@
 
 [English](PROTOCOL.md) · **简体中文** · [桥接器指南](README.zh-CN.md)
 
-VTB 0.5.0-dev.0 使用协议 3，Broker、查看器、CLI、MCP 服务和 SSH 中继必须使用同一协议版本。VTB 0.4.0 正式版使用协议 2。旧会话继续由原客户端使用至结束，开发版也可在独立运行目录中运行。
+VTB 0.5.0 **仅支持协议 3**。Broker、查看器、CLI、MCP 服务和 SSH 中继都需要支持版本 3。协议 2 已停用。握手版本不匹配时返回 `UNSUPPORTED_VERSION`。[旧版升级步骤](RELEASE.zh-CN.md#升级到-050)
 
 协议共有 36 个 RPC，包含 `hello`。`list` 的每项都含有 `createdBy`，记录创建时的认证身份 `principalId`、`displayName` 和 `role`。该历史身份在控制权交接后保持不变，独立于 `details`。当前控制者请查看记录中的 `control`。恢复会话时若来源未知则返回 `null`。
 

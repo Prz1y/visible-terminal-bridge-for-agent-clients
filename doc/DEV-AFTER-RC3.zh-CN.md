@@ -2,9 +2,9 @@
 
 [English](DEV-AFTER-RC3.md) · [文档中心](INDEX.zh-CN.md)
 
-**历史迁移记录。** 本页介绍[从 0.3.0 RC.3 到 0.3.0 正式版](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/releases/tag/v0.3.0)的变化。使用 0.5.0-dev.0 时请看[当前安装指南](bridge/RELEASE.zh-CN.md)和[协议 3 特性表](bridge/PROTOCOL.zh-CN.md#协议-3-特性发现)。表中的专题链接指向现行文档。
+**历史迁移记录。** 本页介绍[从 0.3.0 RC.3 到 0.3.0 正式版](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/releases/tag/v0.3.0)的变化。使用 0.5.0 时请看[当前安装指南](bridge/RELEASE.zh-CN.md)和[协议 3 特性表](bridge/PROTOCOL.zh-CN.md#协议-3-特性发现)。表中的专题链接指向现行文档。
 
-VTB 0.3.0 继续使用协议 2。请等当前工作结束，再把 Broker、终端视图和 Agent 客户端一起[升级到同一版本](bridge/RELEASE.zh-CN.md)。
+VTB 0.3.0 当时使用的协议 2 现已停用。当前版本请参阅 [0.5.0 安装与升级指南](bridge/RELEASE.zh-CN.md#升级到-050)。
 
 [0.3.0 发布时的 CI 流程](https://github.com/Prz1y/visible-terminal-bridge-for-agent-clients/blob/v0.3.0/.github/workflows/vtb.yml) 在 Windows、Linux 和 macOS 上分别使用 Node 20、24、26 运行隔离测试。macOS 的 Node 20 使用 Intel，Node 24 和 26 使用 Apple Silicon，覆盖两种原生辅助程序。Windows Terminal 桌面置前效果需要单独实测。
 
