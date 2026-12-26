@@ -20,6 +20,8 @@ node src/cli.js focus $watch.viewId
 node src/cli.js close-view $watch.viewId
 ```
 
+Windows Broker 依次检查 `VTB_WT_PATH` 指定的 `wt.exe` 本地绝对路径、WindowsApps 别名和 `PATH` 内的本地绝对目录。需要指定路径时，在启动 Broker 前设置。窗口能否置前由系统决定。
+
 ## 身份与尺寸
 
 - 手动旁观时，在 `hello` 请求 `role: "observer"`，再用精确会话 ID 调用 `attach`。Broker 取凭据授权和 observer 权限的交集。查看器需要 `read` 和 `attach`，本地历史还需要 `history`。没有 `human-input` 的查看器不能成为主视图、调整尺寸、接管或交还控制权。

@@ -1,8 +1,18 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
+import { realpath } from 'node:fs/promises';
+import path from 'node:path';
+import { resolveDefaultCwd } from '../src/mcp.js';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { cliPath, cwd, exec, isolated } from './wire.js';
+
+assert.equal(resolveDefaultCwd(undefined, {}), undefined);
+assert.equal(resolveDefaultCwd('/workspace', { VTB_SSH_HOST: 'fixture' }), '/workspace');
+assert.equal(resolveDefaultCwd(undefined, { VTB_SSH_HOST: 'fixture', VTB_DEFAULT_CWD: cwd }), undefined);
+for (const invalid of ['', '.', cliPath, path.join(cwd, 'unknown-directory')]) {
+  assert.throws(() => resolveDefaultCwd(invalid), error => error.code === 'INVALID_ARGUMENTS');
+}
 
 await isolated(async ({ cli, info, env }) => {
   const session = (await cli('new', '--name', 'adapter', '--program', process.execPath, '--', 'test/tui-fixture.js')).id;
@@ -27,10 +37,15 @@ await isolated(async ({ cli, info, env }) => {
     return payload;
   }
   try {
-    const names = (await client.listTools()).tools.map(t => t.name);
-    assert.equal(names.length, 20);
-    assert.ok(['renew', 'events', 'operation_status', 'logs', 'replay', 'secret_status']
-      .every(name => names.includes('terminal_' + name)));
+    const tools = (await client.listTools()).tools;
+    const names = new Set(tools.map(t => t.name));
+    assert.equal(names.size, tools.length);
+    for (const name of ['create', 'input', 'renew', 'events', 'operation_status', 'logs', 'replay', 'secret_status']) {
+      assert.ok(names.has('terminal_' + name), name);
+    }
+    const inputSchema = tools.find(t => t.name === 'terminal_input').inputSchema;
+    assert.ok(inputSchema.required.includes('session') && inputSchema.required.includes('lease'));
+    assert.equal(inputSchema.properties.lease.format, 'uuid');
     const online = await tool('info');
     assert.equal(online.transport, 'local');
     assert.ok(online.capabilities.features.includes('acquire.conversationId'));
@@ -116,6 +131,33 @@ await isolated(async ({ cli, info, env }) => {
     assert.ok(log.entries.some(e => e.operationId === actionId && e.conversationTag));
     assert.ok(!JSON.stringify(log).includes(conversationId));
     console.log('PASS conversation-bound MCP and CLI reconnects, explicit flag precedence and scoped receipts');
+
+    const viaEnv = path.join(cwd, 'test');
+    const viaFlag = path.join(cwd, 'src');
+    for (const [flag, explicit, expected] of [
+      [[], undefined, viaEnv], [['--default-cwd', viaFlag], undefined, viaFlag],
+      [['--default-cwd', viaFlag], cwd, cwd],
+    ]) {
+      const otherClient = new Client({ name: 'cwd', version: '1' });
+      await otherClient.connect(new StdioClientTransport({
+        command: process.execPath, args: [cliPath, 'mcp', '--allow-write', ...flag],
+        cwd, env: { ...env, VTB_DEFAULT_CWD: viaEnv },
+      }));
+      try {
+        const target = await realpath(expected);
+        const args = ['-e', "console.log(require('fs').realpathSync.native(process.cwd()) === process.argv[1] ? 'CWD_OK' : 'CWD_WRONG'); setInterval(() => {}, 30000)", target];
+        const response = await otherClient.callTool({ name: 'terminal_create',
+          arguments: { cwd: explicit, program: process.execPath, args } });
+        assert.ok(!response.isError, response.content[0].text);
+        const { id } = JSON.parse(response.content[0].text);
+        assert.ok((await cli('wait', id, '--text', 'CWD_OK')).matched);
+        await cli('close', id);
+        await cli('forget', id);
+      } finally {
+        await otherClient.close();
+      }
+    }
+    console.log('PASS explicit cwd overrides MCP flag and inherited default directory');
   } finally {
     await client.close();
   }

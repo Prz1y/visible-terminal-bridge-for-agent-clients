@@ -76,7 +76,7 @@ $server = [ordered]@{ command = $info.nodePath; args = $launch; env = $vars }
 @{ mcpServers = @{ vtb = $server } } | ConvertTo-Json -Depth 8
 ```
 
-先备份已有配置，再把 `vtb` 条目合并到对应对象下，保留其他服务。重新加载适配器，查看工具列表，调用 `terminal_info`。**配置里填凭据文件路径。不要把文件内容粘贴到聊天或配置中。**
+先备份已有配置，再把 `vtb` 条目合并到对应对象下，保留其他服务。若 GUI 宿主在 `System32` 或 IDE 安装目录下启动 MCP 服务，可在 `args` 中添加 `'--default-cwd', '<工作目录>'`（或在 `env` 中设置 `VTB_DEFAULT_CWD`），`terminal_create` 显式指定的 `cwd` 始终优先。重新加载适配器，查看工具列表，调用 `terminal_info`。**配置里填凭据文件路径。不要把文件内容粘贴到聊天或配置中。** 本地目录使用绝对路径。SSH 中继只接受命令行显式指定的默认目录，每次创建仍可单独指定目录。
 
 ### 不同软件的配置位置
 

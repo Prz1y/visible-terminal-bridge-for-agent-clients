@@ -45,7 +45,8 @@ const HELP = `Visible Terminal Bridge
   close SESSION_ID --confirm --stdin     Delegated agent close with piped lease
   forget SESSION_ID                      Discard one exited or lost session and screen
   stop                                   Stop the broker after sessions exit
-  mcp [--compact] [--allow-write] [--agent NAME]   Start the stdio MCP adapter
+  mcp [--compact] [--allow-write] [--agent NAME] [--default-cwd DIR]
+                                         Start the stdio MCP adapter
 
 Use --lease-stdin instead of --lease for piped leases. Input accepts
 --generation N and --operation-id UUID. Save the UUID before submitting.

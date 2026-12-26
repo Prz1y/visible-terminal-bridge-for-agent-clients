@@ -148,8 +148,12 @@ await isolated(async ({ cli, env, info, peer, hello }) => {
     const compact = await client('--compact', '--allow-write');
     const reader = await client('--compact');
     const names = c => c.tools.map(t => t.name);
-    assert.equal(reader.tools.length, 10);
-    assert.equal(compact.tools.length, 20);
+    const readNames = new Set(names(reader));
+    assert.ok(reader.tools.every(tool => tool.annotations?.readOnlyHint === true));
+    assert.deepEqual(new Set(compact.tools.filter(t => t.annotations?.readOnlyHint).map(t => t.name)), readNames);
+    for (const name of ['create', 'input', 'acquire', 'renew', 'release', 'close', 'forget']) {
+      assert.ok(!readNames.has('terminal_' + name) && names(compact).includes('terminal_' + name), name);
+    }
     assert.deepEqual(names(standard), names(compact));
     assert.ok(!names(reader).includes('terminal_input'));
     const input = compact.tools.find(t => t.name === 'terminal_input');

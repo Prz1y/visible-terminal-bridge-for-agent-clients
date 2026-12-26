@@ -264,9 +264,9 @@ async function exerciseWindows(first, second, lease, witness, hello) {
 }
 
 async function testFailedLaunch() {
-  // Resolve the app alias under an empty test directory in this broker only.
+  // Force a missing explicit path even when a portable launcher exists on PATH.
   const foreground = exec(process.execPath, [cliPath, 'start', '--foreground'], {
-    cwd: directory, env: { ...env, LOCALAPPDATA: runtime }, windowsHide: true, timeout: 30000,
+    cwd: directory, env: { ...env, VTB_WT_PATH: path.join(runtime, 'wt.exe') }, windowsHide: true, timeout: 30000,
   });
   await eventually(async () => (await cli('info')).brokerRunning, 'user-started foreground broker');
   await expectError('BROKER_RUNNING', 'start', '--foreground');

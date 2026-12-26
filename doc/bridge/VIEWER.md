@@ -27,6 +27,8 @@ node src/cli.js focus $watch.viewId
 node src/cli.js close-view $watch.viewId
 ```
 
+The Windows broker looks for an explicit absolute path to `wt.exe` in `VTB_WT_PATH`, then the WindowsApps alias, then absolute local directories on `PATH`. Set the override before starting the broker. The host can still deny foreground focus.
+
 ## Identity and size
 
 - For a manual observer, request `role: "observer"` at `hello`, then
