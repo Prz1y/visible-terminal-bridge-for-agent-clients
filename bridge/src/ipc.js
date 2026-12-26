@@ -288,6 +288,7 @@ export class BridgeClient extends EventEmitter {
       message.runtimeId === this.registration.runtimeId &&
       message.brokerInstanceId === this.registration.brokerInstanceId;
     this.requests = new Map();
+    this.timedOut = false;
     this.nextId = 1;
     peer.on('message', message => {
       if (message?.event) {
@@ -343,6 +344,9 @@ export class BridgeClient extends EventEmitter {
     return new Promise((resolve, reject) => {
       const id = this.nextId++;
       const timer = setTimeout(() => {
+        // The broker may still have an outstanding operation. A pool must
+        // dispose of this connection even if the caller catches the error.
+        this.timedOut = true;
         this.requests.delete(id);
         reject(new BridgeError('REQUEST_TIMEOUT', 'The bridge did not respond in time. Read the session before retrying input.'));
       }, timeoutMs);
@@ -469,27 +473,33 @@ export async function resolveSession(client, identifier) {
   return match.id;
 }
 
+export async function readBridgeInfo(client, timeoutMs) {
+  const info = await client.request('info', {}, timeoutMs);
+  info.capabilities.features = client.hello.capabilities.filter(name => name.includes('.'));
+  // This is the verified path to the broker, independent of any shell or
+  // SSH process running inside one of the PTYs.
+  info.transport = client.sshHost ? 'ssh' : 'local';
+  if (client.sshHost) info.sshHost = client.sshHost;
+  return info;
+}
+
+export async function unavailableBridgeInfo(error) {
+  if (error.code !== 'BROKER_UNAVAILABLE' || process.env.VTB_SSH_HOST !== undefined) throw error;
+  const registration = await readRegistration();
+  if (!registration) return bridgeInfo();
+  return bridgeInfo(null, {
+    status: 'unavailable', lastBrokerInstanceId: registration.brokerInstanceId,
+    reason: processGone(registration.pid) ? 'OWNER_EXITED' : 'ENDPOINT_UNREACHABLE',
+  });
+}
+
 export async function discoverBridge(role) {
   let client;
   try {
     client = await connectBridge({ role });
-    const info = await client.request('info');
-    info.capabilities.features = client.hello.capabilities.filter(name => name.includes('.'));
-    // This is the verified path to the broker, independent of any shell or
-    // SSH process running inside one of the PTYs.
-    info.transport = client.sshHost ? 'ssh' : 'local';
-    if (client.sshHost) info.sshHost = client.sshHost;
-    return info;
+    return await readBridgeInfo(client);
   } catch (error) {
-    if (error.code === 'BROKER_UNAVAILABLE' && process.env.VTB_SSH_HOST === undefined) {
-      const registration = await readRegistration();
-      if (!registration) return bridgeInfo();
-      return bridgeInfo(null, {
-        status: 'unavailable', lastBrokerInstanceId: registration.brokerInstanceId,
-        reason: processGone(registration.pid) ? 'OWNER_EXITED' : 'ENDPOINT_UNREACHABLE',
-      });
-    }
-    throw error;
+    return unavailableBridgeInfo(error);
   } finally {
     client?.close();
   }

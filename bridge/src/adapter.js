@@ -1,33 +1,64 @@
 import { open } from 'node:fs/promises';
 import { setTimeout as delay } from 'node:timers/promises';
 import { BridgeError, requireValue } from './errors.js';
-import { connectBridge, discoverBridge, resolveSession } from './ipc.js';
+import { checkPermissionProfile, connectBridge, discoverBridge, readBridgeInfo, resolveSession,
+  unavailableBridgeInfo } from './ipc.js';
 import { compactResult } from './compact.js';
 import { createCrlfEncoder } from './crlf-export.js';
 import { autoTakeover } from './viewer-input.js';
 
-// CLI and stdio MCP each use one short-lived connection. A screen event is
-// captured before issuing subscribe so even an immediate update is observable.
-async function nextScreen(client, { session, since, preferDelta, generation, timeoutMs = 10000 }) {
+function clientAlive(client) {
+  const socket = client?.peer.socket;
+  return Boolean(socket && !client.timedOut && !client.peer.closed && !socket.destroyed && socket.writable &&
+    !socket.writableEnded && !socket.readableEnded);
+}
+
+function checkInstance(client) {
+  const pin = process.env.VTB_BROKER_INSTANCE_ID;
+  const runtime = client.sshHost ? process.env.VTB_SSH_RUNTIME_ID : undefined;
+  requireValue((pin === undefined || pin === client.hello.brokerInstanceId) &&
+    (runtime === undefined || runtime === client.hello.runtimeId),
+  'STALE_INSTANCE', 'The selected broker instance is unavailable. Inspect the runtime before reconnecting.');
+}
+
+function checkCancellation(signal) {
+  requireValue(!signal?.aborted, 'DISCONNECTED', 'Cancelled. Read the session before retrying input.');
+}
+
+function disconnectOnUncertainty(client, error) {
+  // A timed-out request may still be running on the broker, even if the
+  // local request map is empty. Never lend out that connection again.
+  if (['REQUEST_TIMEOUT', 'STATE_UNKNOWN', 'DISCONNECTED', 'STALE_INSTANCE', 'AUTHENTICATION_FAILED',
+    'ALREADY_SUBSCRIBED'].includes(error?.code)) client.peer.socket.destroy();
+}
+
+// A screen event is captured before issuing subscribe so even an immediate
+// update is observable. One exclusively borrowed connection owns the feed.
+async function nextScreen(client, { session, since, preferDelta, generation, timeoutMs = 10000 }, signal) {
   requireValue(Number.isInteger(timeoutMs) && timeoutMs >= 1 && timeoutMs <= 300000,
     'INVALID_WAIT', 'Event timeout must be between 1 and 300000 ms.');
-  let signal;
-  const pending = new Promise(resolve => { signal = resolve; });
+  let notify, subscriptionId;
+  const pending = new Promise(resolve => { notify = resolve; });
   const onEvent = event => {
-    if (event.event === 'screen' && event.sessionId === session) signal(event);
+    if (event.event === 'screen' && event.sessionId === session) notify(event);
   };
-  const onClose = () => signal('closed');
+  const onClose = () => notify('closed');
   client.on('event', onEvent);
   client.once('closed', onClose);
   let timer;
   try {
-    const { subscriptionId, snapshot } = await client.request('subscribe', { session, since, preferDelta });
+    checkCancellation(signal);
+    const response = await client.request('subscribe', { session, since, preferDelta });
+    subscriptionId = response.subscriptionId;
+    const { snapshot } = response;
+    checkCancellation(signal);
     if (!snapshot.incremental || since !== snapshot.revision || snapshot.status !== 'running' ||
         (generation !== undefined && generation !== snapshot.control.generation)) {
       return { reason: 'current', snapshot };
     }
-    timer = setTimeout(() => signal('timeout'), timeoutMs);
+    timer = setTimeout(() => notify('timeout'), timeoutMs);
     const change = await pending;
+    checkCancellation(signal);
     if (change === 'closed') throw new BridgeError('DISCONNECTED', 'Event connection closed. Read the latest screen.');
     if (change === 'timeout') return { reason: 'timeout', revision: snapshot.revision };
     requireValue(change.subscriptionId === subscriptionId, 'STATE_UNKNOWN', 'Unexpected subscription ID.');
@@ -36,14 +67,232 @@ async function nextScreen(client, { session, since, preferDelta, generation, tim
     clearTimeout(timer);
     client.off('event', onEvent);
     client.off('closed', onClose);
-    // Closing this exclusively owned connection disposes its subscription.
+    if (subscriptionId && clientAlive(client)) {
+      try {
+        await client.request('unsubscribe', { subscriptionId });
+      } catch {
+        // The receipt above remains valid, but any ambiguous subscription
+        // cleanup makes this connection unsafe to reuse.
+        client.peer.socket.destroy();
+      }
+    }
   }
 }
 
-export async function invoke(method, params, options = {}) {
-  if (method === 'open' && !params.readOnly && !autoTakeover()) params = { ...params, autoTakeover: false };
-  const result = await request(method, params, options);
-  return options.compact ? compactResult(method, result) : result;
+// Execute on an exclusively owned authenticated connection. The caller
+// (single-use CLI or pool.withClient) handles cancellation and lifetime.
+export async function invokeOnClient(client, method, params = {}, { exact = false, timeoutMs, signal, compact } = {}) {
+  try {
+    checkCancellation(signal);
+    if (method === 'info') {
+      const info = await readBridgeInfo(client, timeoutMs);
+      return compact ? compactResult(method, info) : info;
+    }
+    if (method === 'open' && !params.readOnly && !autoTakeover()) params = { ...params, autoTakeover: false };
+    const rpc = method === 'events' ? 'subscribe' : method;
+    const need = name => requireValue(client.hello.capabilities.includes(name),
+      'CAPABILITY_UNAVAILABLE', 'The broker lacks ' + name + '. Use a matching build. Do not retry with weaker checks.');
+    need(rpc);
+    // Require deduplication before relying on a create operation ID.
+    if (method === 'create' && params.operationId) need('create.once');
+    if (method === 'create' && params.conversationId) need('create.conversationId');
+    if (method === 'grant' && params.requireConversation) need('grant.requireConversation');
+    if (method === 'close-view' && client.hello.access.role === 'agent') need('close-view.human');
+    if (method === 'acquire' || method === 'input') need('input.handoff');
+    if (method === 'wait' && params.afterRevision !== undefined || params.observe?.text) need('wait.fresh');
+    if (params.session && !exact && !['forget', 'operation-status', 'logs'].includes(method)) {
+      params = { ...params, session: await resolveSession(client, params.session) };
+    }
+    // Negotiate on the authenticated connection before submitting a write.
+    if (compact && ((method === 'input' && params.observe && params.expectRevision !== undefined) ||
+        (method === 'wait' && params.afterRevision !== undefined) ||
+        (params.since !== undefined && !params.history))) {
+      const info = await client.request('info');
+      if (info.capabilities.observe.includes('delta')) params = { ...params, preferDelta: true };
+    }
+    checkCancellation(signal);
+    if ((method === 'list' || method === 'logs') && client.hello.capabilities.includes(method + '.details')) {
+      params = { ...params, details: true };
+    }
+    const result = method === 'events' ? await nextScreen(client, params, signal) :
+      await client.request(method, params, timeoutMs);
+    return compact ? compactResult(method, result) : result;
+  } catch (error) {
+    disconnectOnUncertainty(client, error);
+    throw error;
+  }
+}
+
+export async function invoke(method, params = {}, options = {}) {
+  const { role, autoStart = false, signal } = options;
+  checkCancellation(signal);
+  if (method === 'info') {
+    const info = await discoverBridge(role);
+    return options.compact ? compactResult(method, info) : info;
+  }
+  const client = await connectBridge({ role, autoStart });
+  const cancel = () => client.peer.socket.destroy();
+  signal?.addEventListener('abort', cancel, { once: true });
+  try {
+    return await invokeOnClient(client, method, params, options);
+  } finally {
+    signal?.removeEventListener('abort', cancel);
+    client.close();
+  }
+}
+
+// Each slot is reserved for one invocation, including name lookup,
+// capability checks, observations and subscription cleanup. Connection-level
+// cancellation then remains equivalent to the single-use CLI, even with
+// other long-running calls. No submitted request is automatically replayed.
+const poolSize = 8;
+
+export function createBridgePool({ role } = {}) {
+  const slots = Array.from({ length: poolSize }, () => ({ busy: false, client: null, cancel: null }));
+  const waiters = [];
+  let closed = false;
+  let connecting;
+
+  function checkAvailable(signal) {
+    requireValue(!closed, 'DISCONNECTED', 'Bridge adapter is shutting down.');
+    checkCancellation(signal);
+    checkPermissionProfile();
+  }
+
+  function discard(slot) {
+    const client = slot.client;
+    slot.client = null;
+    // Works for both local Socket and SSH Duplex. Destroy cancels pending
+    // broker work; merely failing a local promise would leave it running.
+    client?.peer.socket.destroy();
+  }
+
+  async function checkout(signal) {
+    checkAvailable(signal);
+    const free = slots.find(slot => !slot.busy && clientAlive(slot.client)) ?? slots.find(slot => !slot.busy);
+    if (free) {
+      free.busy = true;
+      return free;
+    }
+    return new Promise((resolve, reject) => {
+      const waiter = { signal, resolve, reject, cancel: () => {
+        waiters.splice(waiters.indexOf(waiter), 1);
+        reject(new BridgeError('DISCONNECTED', 'Cancelled before submission.'));
+      } };
+      waiters.push(waiter);
+      signal?.addEventListener('abort', waiter.cancel, { once: true });
+    });
+  }
+
+  function release(slot) {
+    const waiter = waiters.shift();
+    if (waiter) {
+      waiter.signal?.removeEventListener('abort', waiter.cancel);
+      waiter.resolve(slot);
+    } else slot.busy = false;
+  }
+
+  async function open(slot, autoStart, signal) {
+    checkAvailable(signal);
+    const client = await connectBridge({ role, autoStart });
+    try {
+      checkAvailable(signal);
+      requireValue(clientAlive(client), 'DISCONNECTED', 'Bridge connection closed before submission.');
+      const { brokerInstanceId, runtimeId, access } = client.hello;
+      requireValue(slots.every(item => !clientAlive(item.client) ||
+        item.client.hello.brokerInstanceId === brokerInstanceId && item.client.hello.runtimeId === runtimeId &&
+        item.client.hello.access.principalId === access.principalId), 'STALE_INSTANCE',
+      'A different broker or principal was selected while older connections are live.');
+      slot.client = client;
+      client.once('closed', () => { if (slot.client === client) slot.client = null; });
+    } catch (error) {
+      client.peer.socket.destroy();
+      throw error;
+    }
+  }
+
+  async function connect(slot, autoStart, signal) {
+    // When the runtime is cold, permit only one handshake / autoStart attempt
+    // at a time. Once authenticated, reads can open other slots in parallel.
+    // Each caller has its own result and may authorize startup independently.
+    for (;;) {
+      if (!autoStart && slots.some(item => clientAlive(item.client))) return open(slot, autoStart, signal);
+      if (!connecting) {
+        const pending = open(slot, autoStart, signal);
+        connecting = pending.catch(() => {});
+        try { return await pending; }
+        finally { connecting = undefined; }
+      }
+      await connecting;
+      checkAvailable(signal);
+    }
+  }
+
+  // Calls which need several existing primitives may use this entry point.
+  // Await all operations on client before returning, and never retain it.
+  async function withClient({ autoStart = false, signal } = {}, action) {
+    const slot = await checkout(signal);
+    let rejectCancelled;
+    const interruption = new Promise((_, reject) => { rejectCancelled = reject; });
+    const cancel = () => {
+      discard(slot);
+      rejectCancelled(new BridgeError('DISCONNECTED', 'Cancelled. Read the session before retrying input.'));
+    };
+    slot.cancel = cancel;
+    signal?.addEventListener('abort', cancel, { once: true });
+    const execution = (async () => {
+      try {
+        checkAvailable(signal);
+        if (!clientAlive(slot.client)) {
+          discard(slot);
+          await connect(slot, autoStart, signal);
+        }
+        checkAvailable(signal);
+        const client = slot.client;
+        requireValue(clientAlive(client), 'DISCONNECTED', 'Bridge connection closed before submission.');
+        checkInstance(client);
+        return await action(client);
+      } catch (error) {
+        if (slot.client) disconnectOnUncertainty(slot.client, error);
+        throw error;
+      } finally {
+        signal?.removeEventListener('abort', cancel);
+        slot.cancel = null;
+        if (closed || signal?.aborted || !clientAlive(slot.client) || slot.client.requests.size) discard(slot);
+        release(slot);
+      }
+    })();
+    // Cancellation returns promptly, but the reserved slot is only released
+    // once its pending connection or operation has actually settled.
+    return Promise.race([execution, interruption]);
+  }
+
+  async function poolInvoke(method, params = {}, options = {}) {
+    try {
+      return await withClient(options, client => invokeOnClient(client, method, params, options));
+    } catch (error) {
+      if (method === 'info') {
+        const info = await unavailableBridgeInfo(error);
+        return options.compact ? compactResult(method, info) : info;
+      }
+      throw error;
+    }
+  }
+
+  function close() {
+    if (closed) return;
+    closed = true;
+    for (const waiter of waiters.splice(0)) {
+      waiter.signal?.removeEventListener('abort', waiter.cancel);
+      waiter.reject(new BridgeError('DISCONNECTED', 'Bridge adapter is shutting down.'));
+    }
+    for (const slot of slots) {
+      if (slot.cancel) slot.cancel();
+      else discard(slot);
+    }
+  }
+
+  return { invoke: poolInvoke, withClient, close };
 }
 
 // Keep a single authenticated, instance-pinned connection while draining
@@ -92,45 +341,5 @@ export async function saveOutput(session, path, after = 0, follow = false, lineE
   } finally {
     client.close();
     await file?.close();
-  }
-}
-
-async function request(method, params, { role, autoStart = false, exact = false, timeoutMs, signal, compact }) {
-  if (method === 'info') return discoverBridge(role);
-  const client = await connectBridge({ role, autoStart });
-  const cancel = () => client.close();
-  signal?.addEventListener('abort', cancel, { once: true });
-  try {
-    const rpc = method === 'events' ? 'subscribe' : method;
-    requireValue(!signal?.aborted, 'DISCONNECTED', 'Cancelled before submission.');
-    const need = name => requireValue(client.hello.capabilities.includes(name),
-      'CAPABILITY_UNAVAILABLE', 'The broker lacks ' + name + '. Use a matching build. Do not retry with weaker checks.');
-    need(rpc);
-    // Require deduplication before relying on a create operation ID.
-    if (method === 'create' && params.operationId) need('create.once');
-    if (method === 'create' && params.conversationId) need('create.conversationId');
-    if (method === 'grant' && params.requireConversation) need('grant.requireConversation');
-    if (method === 'close-view' && client.hello.access.role === 'agent') need('close-view.human');
-    if (method === 'acquire' || method === 'input') need('input.handoff');
-    if (method === 'wait' && params.afterRevision !== undefined || params.observe?.text) need('wait.fresh');
-    if (params.session && !exact && !['forget', 'operation-status', 'logs'].includes(method)) {
-      params = { ...params, session: await resolveSession(client, params.session) };
-    }
-    // Negotiate on the authenticated connection before submitting a write.
-    if (compact && ((method === 'input' && params.observe && params.expectRevision !== undefined) ||
-        (method === 'wait' && params.afterRevision !== undefined) ||
-        (params.since !== undefined && !params.history))) {
-      const info = await client.request('info');
-      if (info.capabilities.observe.includes('delta')) params = { ...params, preferDelta: true };
-    }
-    requireValue(!signal?.aborted, 'DISCONNECTED', 'Cancelled before submission.');
-    if (method === 'events') return await nextScreen(client, params);
-    if ((method === 'list' || method === 'logs') && client.hello.capabilities.includes(method + '.details')) {
-      params = { ...params, details: true };
-    }
-    return await client.request(method, params, timeoutMs);
-  } finally {
-    signal?.removeEventListener('abort', cancel);
-    client.close();
   }
 }

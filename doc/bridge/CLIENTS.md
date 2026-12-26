@@ -5,7 +5,13 @@
 Use the installed `vt-bridge` bin or `node src/cli.js` from the package root. Connect
 with the same runtime, assigned [grant](ACCESS.md) and approved permissions for
 all operations. Pick a dedicated credential for every logical client. Use the principal ID to check identity. Display names can repeat. The local operator default is powerful.
-A CLI invocation or a single MCP call may use a fresh IPC connection.
+CLI commands normally use a fresh connection. An MCP process lazily reuses up to
+eight authenticated IPC or SSH connections, with one invocation exclusively
+using each connection. Additional concurrent calls wait for a slot. Cancellation
+closes only the affected connection, including its pending waits or subscription.
+A closed or revoked connection must authenticate again on a later call. Inspect
+the session and operation status after lost replies. The adapter never replays
+submitted requests.
 
 ## Sharing a client across conversations
 
@@ -86,8 +92,9 @@ instance. `operation-status` looks up input receipts only.
 | `logs ID --recording [--jsonl]` | `terminal_replay` | Authorized recording page. In JSONL mode stdout contains only entries, stderr carries page metadata. Inspect gap and more. |
 
 Use a persistent protocol subscription for continuous viewing. A bounded
-agent observation uses one dedicated subscription and closes that connection
-on return. A timeout leaves the session untouched. For missed state, a
+agent observation uses one dedicated subscription. MCP removes the subscription
+before reusing the connection, and drops the connection on cancellation or
+ambiguous cleanup. A timeout leaves the session untouched. For missed state, a
 control-only event or a missing base, read a new permitted snapshot. Never
 infer a private screen from earlier updates. Use the operator's approved
 private workflow. Only a local operator can register a value via
@@ -159,3 +166,20 @@ methods and grant limits before use. Use exact UUIDs for close, forget,
 operation lookups and logs. Closing a running session additionally needs
 the current lease, confirmation and user authorization. A separate host
 console fallback has independent state and cannot override a denial.
+
+### RPC latency measurements
+
+From the `bridge` package directory, run the isolated synthetic benchmark with
+an unchanged Protocol 3 checkout for the baseline comparison.
+
+```sh
+node scripts/bench-mcp.js --baseline-cli=/path/to/baseline/bridge/src/cli.js
+```
+
+The benchmark invokes the real MCP stdio adapters against a single temporary
+broker, measuring process initialization and the first call, warmed list and
+full/delta snapshots, the first and warmed batches of ten parallel reads, and
+an acquire/read/input-with-observation/release workflow. Omit `--baseline-cli`
+to measure only the current adapter. `--iterations`, `--cold` and `--batches`
+select sequential, cold-start and parallel/workflow sample counts. The first
+call still includes authentication and connection setup.
