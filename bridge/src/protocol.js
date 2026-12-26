@@ -59,7 +59,7 @@ const target = object({ session: uuid });
 const historyLines = count.max(1000);
 // Optional public labels supplied at creation. They never describe the
 // identity or current work of a shell, an SSH connection, or a remote host.
-const creationLabel = label.max(128).regex(/\S/u).regex(/^[^\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+$/u);
+const creationLabel = label.max(128).regex(/^(?=.*\S)[^\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+$/u);
 const creationContext = object({ target: creationLabel.optional(), remoteTask: creationLabel.optional() });
 // Per call because a single MCP adapter may serve several conversations.
 const conversationId = uuid.optional();

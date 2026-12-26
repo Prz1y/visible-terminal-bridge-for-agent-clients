@@ -64,7 +64,8 @@ export async function runMcp(args = []) {
   const agent = values.agent || `mcp-${randomUUID().slice(0, 8)}`;
   const role = values['allow-write'] ? 'agent' : 'observer';
   const server = new McpServer(implementation, {
-    instructions: 'Start with terminal_info and active sessions. Check the exact host and handoff screen. Prefer text deltas. A submission or quiet screen cannot prove completion. Stop writing on takeover.',
+    instructions: 'Start with terminal_info and active sessions. Check the host and handoff screen. Prefer text deltas. A submission or quiet screen cannot prove completion. Stop writing on takeover.' +
+      (values.compact ? ' Use compact:false for original JSON.' : ''),
   });
   const pool = createBridgePool({ role });
   const adjustable = new Set(['terminal_list', 'terminal_snapshot', 'terminal_wait', 'terminal_events',
@@ -73,7 +74,7 @@ export async function runMcp(args = []) {
     if (values.compact) {
       const schema = { ...config.inputSchema };
       for (const key of Object.keys(schema)) schema[key] = conciseSchema(schema[key]);
-      if (adjustable.has(name)) schema.compact = z.boolean().optional().describe('False for original JSON');
+      if (adjustable.has(name)) schema.compact = z.boolean().optional();
       config.inputSchema = schema;
     }
     server.registerTool(name, config, handler);
