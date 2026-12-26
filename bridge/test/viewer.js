@@ -34,7 +34,7 @@ function control(owner, generation, viewId = null, state = {}) {
   };
 }
 
-async function fixture(role, source = initial, permissions = rolePermissions[role], { ready, beforeAttach, readOnly } = {}) {
+async function fixture(role, source = initial, permissions = rolePermissions[role], { ready, beforeAttach, readOnly, omitAutomatic } = {}) {
   const viewId = randomUUID();
   const tty = new xterm.Terminal({ cols: 110, rows: 9, allowProposedApi: true });
   const calls = [];
@@ -61,7 +61,7 @@ async function fixture(role, source = initial, permissions = rolePermissions[rol
       if (method === 'attach') {
         const first = frame(source);
         beforeAttach?.(setControl, value => event('frame', { frame: frame(value) }));
-        return { frame: first, viewId, autoTakeover: params.autoTakeover, readOnly };
+        return { frame: first, viewId, ...(omitAutomatic ? {} : { autoTakeover: params.autoTakeover }), readOnly };
       }
       if (method === 'view-ready') return ready ?? { state: 'attached' };
       if (method === 'snapshot') return client.snapshot();
@@ -262,6 +262,13 @@ readOnlyControl.output.emit('resize');
 assert.deepEqual(readOnlyControl.calls.map(call => call.method), ['attach', 'view-ready']);
 assert.match(await readOnlyControl.text(), /READ ONLY/);
 await readOnlyControl.close();
+process.env.VTB_AUTO_TAKEOVER = '0';
+const strictReadOnly = await fixture('control', initial, rolePermissions.control, { readOnly: true, omitAutomatic: true });
+assert.equal(strictReadOnly.calls[0].params.autoTakeover, false);
+strictReadOnly.event('exit', { info: { exit: { exitCode: 0 } } });
+assert.match(await strictReadOnly.text(), /Exited/);
+await strictReadOnly.close();
+delete process.env.VTB_AUTO_TAKEOVER;
 console.log('PASS final-view read-only keyboard, history, wheel, copy and explicit dismissal across input chunking');
 
 const pendingReady = deferred();

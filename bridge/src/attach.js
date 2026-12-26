@@ -514,7 +514,7 @@ export async function attachTerminal(client, session, viewId, { input = process.
       return;
     }
     const { frame, viewId: registered, autoTakeover: automatic = true, readOnly = false } = attachment;
-    requireValue(!guard || !automatic, 'TAKEOVER_UNCONFIRMED', 'The broker did not confirm explicit takeover.');
+    requireValue(!guard || !automatic || readOnly, 'TAKEOVER_UNCONFIRMED', 'The broker did not confirm explicit takeover.');
     viewId = registered;
     view = new TerminalView(output, session, viewId, access, parser.invalidate, automatic, readOnly);
     input.setRawMode(true);
