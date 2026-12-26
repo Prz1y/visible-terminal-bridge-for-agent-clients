@@ -13,8 +13,13 @@ const program = [
   '    if (line === "go") show("First? ");',
   '    else if (line === "yes") show("Second? ");',
   '    else if (line === "blue") show("COMPLETE");',
+  '    else if (line === "final") show("Last? ");',
+  '    else if (line === "endwait") { show("LAST_PENDING"); const timer = setInterval(() => show("busy"), 40); setTimeout(() => clearInterval(timer), 800); }',
+  '    else if (line.startsWith("wrap:")) show("x".repeat(Number(line.slice(5)) - 5) + "Password: ");',
+  '    else if (line === "final-private") show("Private? ");',
+  '    else if (line === "privatewait") { show("PRIVATE_PENDING"); const timer = setInterval(() => show("busy"), 40); setTimeout(() => clearInterval(timer), 800); }',
   '    else if (line === "secret") show("Password: ");',
-  '    else if (line === "slow") { show("SLOW"); setTimeout(() => show("Slow? "), 80); }',
+  '    else if (line === "slow") { show("SLOW"); const timer = setInterval(() => show("busy"), 40); setTimeout(() => { clearInterval(timer); show("Slow? "); }, 500); }',
   '    else show("UNEXPECTED_" + line);',
   '  }',
   '});',
@@ -30,7 +35,7 @@ await isolated(async ({ env, peer, hello, info }) => {
   const { id: session } = await operator.call('create', { program: process.execPath, args: ['-e', program], cwd });
   assert.ok((await operator.call('wait', { session, text: 'PROMPT_READY' })).matched);
   const toggle = enabled => setGuided(info.brokerInstanceId, session, enabled);
-  const { lease, control } = await operator.call('acquire', { session, agent: 'worker' });
+  let { lease, control } = await operator.call('acquire', { session, agent: 'worker' });
   const client = new Client({ name: 'replies', version: '1' });
   await client.connect(new StdioClientTransport({
     command: process.execPath, args: [cliPath, 'mcp', '--compact', '--allow-write', '--agent', 'worker'], cwd, env,
@@ -60,16 +65,51 @@ await isolated(async ({ env, peer, hello, info }) => {
     assert.equal(mismatch.stopped, 'unexpected-prompt');
     const pending = input('slow', [{ prompt: 'Slow?', answer: 'forbidden' }]);
     await operator.call('wait', { session, text: 'SLOW' });
+    await input('go', plan, 'OPERATION_CONFLICT');
     await toggle(false);
     const disabled = await pending;
     assert.equal(disabled.repliesSent, 0);
     assert.equal(disabled.stopped, 'disabled');
     await toggle(true);
+    const wrapped = await input('wrap:' + (await read()).size.cols, [{ prompt: 'ord:', answer: 'forbidden' }]);
+    assert.equal(wrapped.repliesSent, 0);
+    assert.equal(wrapped.stopped, 'unexpected-prompt');
+    await input('go', plan, 'PRIVATE_INPUT_REQUIRED');
+    await operator.call('input', { session, lease, generation: control.generation, line: 'go',
+      observe: { text: 'First?' } });
     const sensitive = await input('secret', [{ prompt: 'Password:', answer: 'forbidden' }]);
     assert.equal(sensitive.repliesSent, 0);
     await input('go', plan, 'PRIVATE_INPUT_REQUIRED');
     assert.ok(!(await read()).lines.join('').includes('UNEXPECTED'));
     console.log('PASS exact prompts, default off, unexpected prompt, opt-out mid-plan and private prompt');
+    // Move the synthetic fixture away from its password screen for the next
+    // case. The human viewer changes control during the final observation.
+    await operator.call('input', { session, lease, generation: control.generation, line: 'go',
+      observe: { text: 'First?' } });
+    const human = await peer();
+    await human.call('hello', { ...hello, role: 'human' });
+    const { viewId } = await human.call('attach', { session, cols: 100, rows: 30 });
+    const completing = input('final', [{ prompt: 'Last?', answer: 'endwait' }]);
+    await human.call('wait', { session, text: 'LAST_PENDING' });
+    await human.call('human-takeover', { viewId });
+    await human.call('human-input', { viewId, text: 'HUMAN_ONLY\r' });
+    const handedOff = await completing;
+    assert.equal(handedOff.repliesSent, 1);
+    assert.equal(handedOff.stopped, 'handoff');
+    assert.equal(handedOff.snapshot, undefined);
+    console.log('PASS final guided observation suppresses human takeover output');
+    await human.call('human-grant', { viewId });
+    ({ lease, control } = await operator.call('acquire', { session, agent: 'worker', includeSnapshot: true }));
+    await new Promise(resolve => setTimeout(resolve, 850));
+    const becomingPrivate = input('final-private', [{ prompt: 'Private?', answer: 'privatewait' }]);
+    await human.call('wait', { session, text: 'PRIVATE_PENDING' });
+    await human.call('human-private', { viewId, active: true });
+    const privateReceipt = await becomingPrivate;
+    assert.equal(privateReceipt.submitted, true);
+    assert.equal(privateReceipt.repliesSent, 1);
+    assert.equal(privateReceipt.stopped, 'handoff');
+    assert.equal(privateReceipt.snapshot, undefined);
+    console.log('PASS partial guided receipt survives an observation restricted by privacy');
   } finally {
     await client.close();
     await toggle(false);

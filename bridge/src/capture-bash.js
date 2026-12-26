@@ -12,20 +12,29 @@ const quote = value => "'" + value.replaceAll("'", "'\\''") + "'";
 export function bashCommand(line, directory, marker) {
   const name = '_vtb_' + marker;
   const bashPath = process.platform === 'win32' ? directory.replaceAll('\\', '/') : directory;
+  // Publish the foreground command status independently of the two readers.
+  // Atomic replacement lets the local adapter read it even before tee sees EOF.
+  const publish = '(umask 077; builtin printf \'{"exitCode":%s,"pipeline":[%s],"complete":%s}\\n\' "$_vtbr" "${_vtbs// /,}" "$_vtbok" >|"$_vtbd/status.tmp" && command mv -f -- "$_vtbd/status.tmp" "$_vtbd/status.json") || :;';
   const command = [
     name + '() {',
-    'local _vtbd=' + quote(bashPath) + ' _vtbo _vtbe _vtbp _vtbq _vtbr _vtbs _vtbok=true;',
-    '[[ $BASH_VERSINFO -ge 5 && -d "$_vtbd" && -O "$_vtbd" && -f "$_vtbd/ready" ]] && command -v tee >/dev/null || return 1;',
+    'local _vtbd=' + quote(bashPath) + ' _vtbo _vtbe _vtbp _vtbq _vtbr _vtbs _vtbj _vtbjob _vtbok=false;',
+    '[[ $BASH_VERSINFO -ge 5 && -d "$_vtbd" && -O "$_vtbd" && -f "$_vtbd/ready" ]] && command -v tee >/dev/null && command -v mv >/dev/null || return 1;',
     'exec {_vtbo}> >(umask 077; command tee "$_vtbd/stdout") || return 1;',
     '_vtbp=$!;',
     'exec {_vtbe}> >(umask 077; command tee "$_vtbd/stderr" >&2) || { exec {_vtbo}>&-; return 1; };',
     '_vtbq=$!;',
+    '_vtbj="$(builtin jobs -p)";',
     // The status and individual pipe results must be expanded together.
     'builtin eval -- ' + quote(line) + "$'\\n'" + quote('_vtbr=$? _vtbs="${PIPESTATUS[*]}"') + ' >&$_vtbo 2>&$_vtbe;',
+    // A still-unwaited new job makes a foreground return code insufficient.
+    // Existing jobs and explicitly waited jobs do not affect this receipt.
+    'for _vtbjob in $(builtin jobs -p); do [[ $\'\\n\'"$_vtbj"$\'\\n\' == *$\'\\n\'"$_vtbjob"$\'\\n\'* ]] || { _vtbr=null; _vtbs=""; }; done;',
+    publish,
     'exec {_vtbo}>&- {_vtbe}>&-;',
+    '_vtbok=true;',
     'wait "$_vtbp" || _vtbok=false;',
     'wait "$_vtbq" || _vtbok=false;',
-    '(umask 077; printf \'{"exitCode":%s,"pipeline":[%s],"complete":%s}\\n\' "$_vtbr" "${_vtbs// /,}" "$_vtbok" >"$_vtbd/status.json");',
+    publish,
     '};', name + ';', 'unset -f ' + name + ';',
     "printf '\\nVTB%s\\n' " + quote(marker),
   ].join(' ');
@@ -55,12 +64,18 @@ export async function remoteCapture(local, signal) {
     });
   }
   await writeFile(path.join(local, 'ready'), '', { flag: 'wx', mode: 0o600 });
-  await transfer(['mkdir ' + directory, 'chmod 700 ' + directory, 'put ready ' + directory + '/ready']);
+  try {
+    await transfer(['mkdir ' + directory, 'chmod 700 ' + directory, 'put ready ' + directory + '/ready']);
+  } catch (error) {
+    // A failed batch may have created the directory before it failed. The
+    // generated name lets the operator inspect it without guessing ownership.
+    throw new BridgeError(error.code, error.message + ' Possible temporary directory: ' + directory);
+  }
   const remove = ['rm ready', 'rmdir ' + directory];
   return {
     directory,
     async collect() {
-      await transfer(['cd ' + directory, 'get status.json', 'get stdout', 'get stderr']);
+      await transfer(['cd ' + directory, '-get status.json', 'get stdout', 'get stderr']);
     },
     async cleanup(complete) {
       const files = complete ? ['rm stdout', 'rm stderr', 'rm status.json'] : [];

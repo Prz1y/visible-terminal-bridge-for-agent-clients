@@ -13,7 +13,7 @@ async function cleanLogs(runtime) {
     if (!/^command-[a-f0-9-]{36}-[a-f0-9-]{36}$/.test(name)) continue;
     const dir = path.join(runtime, name);
     for (const file of await readdir(dir)) {
-      assert.ok(['ready', 'stdout', 'stderr', 'status.json'].includes(file), file);
+      assert.ok(['ready', 'stdout', 'stderr', 'status.json', 'status.tmp'].includes(file), file);
       await unlink(path.join(dir, file));
     }
     await rmdir(dir);
@@ -88,6 +88,32 @@ if (!/\bversion [5-9]\./.test(version.stdout)) {
     }
     console.log('PASS pipefail, nonzero status, quiet interval, UTF-8 preview boundaries and distinct full logs');
 
+    // A foreground child can return while its descendant still holds the
+    // streams. The exit status is confirmed, but collection is incomplete.
+    await delay(150);
+    const draining = await call('input', { ...base, operationId: randomUUID(),
+      expectRevision: (await call('snapshot', binding)).revision,
+      line: "bash -c 'sleep 2 & exit 13'", observe: { timeoutMs: 750 } });
+    assert.equal(draining.state, 'completed', JSON.stringify(draining));
+    assert.equal(draining.exitCode, 13);
+    assert.equal(draining.logsComplete, false);
+    await delay(2300);
+    assert.equal(JSON.parse(await readFile(path.join(draining.logs, 'status.json'), 'utf8')).complete, true);
+
+    const job = await call('input', { ...base, operationId: randomUUID(),
+      expectRevision: (await call('snapshot', binding)).revision,
+      line: '(sleep 0.4; exit 8) &' });
+    assert.equal(job.state, 'unknown', JSON.stringify(job));
+    assert.equal(job.exitCode, null);
+    assert.equal(job.logsComplete, true);
+    await delay(150);
+    const waited = await call('input', { ...base, operationId: randomUUID(),
+      expectRevision: (await call('snapshot', binding)).revision,
+      line: '(exit 9) & wait "$!"' });
+    assert.equal(waited.state, 'completed', JSON.stringify(waited));
+    assert.equal(waited.exitCode, 9);
+    console.log('PASS foreground status before stream drain, unknown unwaited job and explicitly waited job');
+    await delay(150);
     const op = randomUUID();
     const revision = (await cli('read', session, '--conversation-id', binding.conversationId)).revision;
     const invocation = exec(process.execPath, [cliPath, '--compact', 'line', session, '--text', 'sleep 1; echo done',
@@ -103,7 +129,18 @@ if (!/\bversion [5-9]\./.test(version.stdout)) {
     const human = await peer();
     await human.call('hello', { ...hello, role: 'human' });
     const { viewId } = await human.call('attach', { session, cols: 100, rows: 30 });
+    const takeover = call('input', { ...base, operationId: randomUUID(),
+      expectRevision: (await call('snapshot', binding)).revision,
+      line: "printf 'CAPTURE_%s\\n' STARTED; sleep 1; printf 'CAPTURE_%s\\n' ENDED" });
+    const running = await human.call('wait', { session, text: 'CAPTURE_STARTED' });
+    assert.equal(running.matched, true);
     await human.call('human-takeover', { viewId });
+    const interrupted = await takeover;
+    assert.equal(interrupted.reason, 'handoff');
+    assert.equal(interrupted.state, 'unknown');
+    for (const key of ['stdout', 'stderr', 'truncated', 'logs', 'cleanupPending', 'snapshot']) {
+      assert.equal(interrupted[key], undefined, key);
+    }
     await call('input', { ...base, line: 'echo UNSAFE', operationId: randomUUID(), expectRevision: revision }, 'LEASE_REVOKED');
     await call('input', { ...binding, lease: base.lease, generation: base.generation, keys: ['ctrl-c'] }, 'LEASE_REVOKED');
     console.log('PASS CLI timeout preserves submission receipt and human takeover blocks capture and interrupt');
