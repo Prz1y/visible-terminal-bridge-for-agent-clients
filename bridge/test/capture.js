@@ -52,9 +52,13 @@ if (!/\bversion [5-9]\./.test(version.stdout)) {
     assert.equal(result.stderr, 'warning');
     assert.equal(result.logsComplete, true);
     assert.equal(result.truncated.stderr, false);
+    assert.ok(result.settled);
+    assert.equal(result.cursorLine?.trim(), '>');
     await delay(150);
     const visible = await call('snapshot', binding);
     assert.ok(visible.lines.join('\n').includes('visible-hello'));
+    assert.ok(!visible.lines.join('').includes('__vtb_publish'));
+    assert.equal(result.revision, visible.revision);
     await call('input', { ...action, expectRevision: visible.revision }, 'OPERATION_CONFLICT');
     console.log('PASS guarded MCP capture, exact-once handoff, shared environment and live Bash output');
 
@@ -126,11 +130,13 @@ if (!/\bversion [5-9]\./.test(version.stdout)) {
     const interrupted = await takeover;
     assert.equal(interrupted.reason, 'handoff');
     assert.equal(interrupted.state, 'unknown');
-    for (const key of ['stdout', 'stderr', 'truncated', 'logs', 'cleanupPending', 'snapshot']) {
+    for (const key of ['stdout', 'stderr', 'truncated', 'logs', 'cleanupPending', 'snapshot', 'cursorLine']) {
       assert.equal(interrupted[key], undefined, key);
     }
     await call('input', { ...base, line: 'echo UNSAFE', operationId: randomUUID(), expectRevision: revision }, 'LEASE_REVOKED');
     await call('input', { ...binding, lease: base.lease, generation: base.generation, keys: ['ctrl-c'] }, 'LEASE_REVOKED');
+    assert.ok((await human.call('wait', { session, text: 'CAPTURE_ENDED' })).matched);
+    await cli('close', session);
     console.log('PASS CLI timeout preserves submission receipt and human takeover blocks capture and interrupt');
   } finally {
     await client.close();

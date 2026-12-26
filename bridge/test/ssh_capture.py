@@ -14,10 +14,16 @@ import paramiko
 def run_capture(root, local, host_key, client_key, config, known, endpoint_type, cli):
     windows = os.name == "nt"
     git = Path(os.environ.get("ProgramFiles", "")) / "Git"
-    bash = str(git / "bin/bash.exe") if windows else "/bin/bash"
-    sftp = git / "usr/lib/ssh/sftp-server.exe" if windows else Path("/usr/lib/openssh/sftp-server")
-    if not sftp.is_file() or not Path(bash).is_file() or not shutil.which("sftp"):
+    bash = str(git / "bin/bash.exe") if windows else shutil.which("bash")
+    servers = [git / "usr/lib/ssh/sftp-server.exe"] if windows else [
+        Path("/usr/lib/openssh/sftp-server"), Path("/usr/libexec/sftp-server"), Path("/usr/libexec/openssh/sftp-server")]
+    sftp = next((item for item in servers if item.is_file()), None)
+    if not sftp or not bash or not Path(bash).is_file() or not shutil.which("sftp"):
         print("SKIP SSH command capture requires Bash, OpenSSH SFTP client and server")
+        return
+    version = subprocess.check_output([bash, "--noprofile", "--norc", "-c", 'echo "$BASH_VERSINFO"'], timeout=5)
+    if int(version.strip()) < 5:
+        print("SKIP SSH command capture requires Bash 5+")
         return
     stopped = threading.Event()
 
@@ -143,6 +149,7 @@ def run_capture(root, local, host_key, client_key, config, known, endpoint_type,
                          "--capture", "ssh-bash", "--text",
                          "printf '%s' \"$VTB_CHECK\"; printf 'warn' >&2; (exit 6)", stdin=lease)
             assert result["state"] == "completed" and result["exitCode"] == 6, result
+            assert result["settled"] and result.get("cursorLine", "").strip().endswith("CAPTURE_READY>"), result
             assert result["stdout"] == "original" and result["stderr"] == "warn", result
             assert result["logsComplete"] and "cleanupPending" not in result, result
             assert (Path(result["logs"]) / "stdout").read_bytes() == b"original"
@@ -170,7 +177,7 @@ def run_capture(root, local, host_key, client_key, config, known, endpoint_type,
                 assert not incomplete["logsComplete"] and incomplete["logError"] == "CAPTURE_TRANSFER_FAILED", incomplete
                 assert "cleanupPending" in incomplete, incomplete
             finally:
-                cleanup_pending(incomplete, ["stdout", "stderr", "status.json", "ready"])
+                cleanup_pending(incomplete, ["stdout", "stderr", "status.json", "capture.bash"])
             print("PASS a missing SFTP stream preserves actual exit 11 and the available local stream")
 
             # An unrelated synthetic file prevents remote rmdir after the

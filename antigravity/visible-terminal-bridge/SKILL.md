@@ -14,6 +14,8 @@ Use the configured `visible-terminal-bridge` MCP server. If desktop launch is un
 5. For a nonsecret foreground `line` needing a command receipt, choose `capture` for the verified shell. Local choices are `bash`, `cmd`, `powershell`. `ssh-bash` requires the operator's matching SFTP alias. Check `state`, `exitCode` or `succeeded`, and `logsComplete`. For plain input, use a split marker absent from echo. A quiet screen or `submitted` only confirms progress.
 6. On an uncertain reply check `terminal_operation_status` and verify independently. Never replay automatically. Stop on human takeover. Wait for `Ctrl+] g`, reacquire and inspect. Release to leave work running. Close only with user authorization, exact UUID, lease and confirmation.
 
+A settled capture returns `cursorLine` and `revision`. Inspect that line before reusing the revision. Read again when the prompt is missing, unexpected or stale.
+
 Prefer compact text. Pass the latest `snapshot.revision` as `since` for `terminal_snapshot`. Request `structured:true` only for layout. Apply `scrollUp` then `changes` on a matching base. Expand `lineBlocks` in order. Refresh after a gap or privacy change. For long logs start `output UUID --save NEW_FILE --follow` with `captureOutput` enabled before the burst. Check `gap` when paging.
 
 Use the assigned grant, separate grants for independent access, and human private entry for passwords. Keep automatic takeover on by default. `VTB_AUTO_TAKEOVER=0` requires `Ctrl+] t` during an agent lease. Guided `replies` require local operator opt-in per session and exact nonsecret prompts.

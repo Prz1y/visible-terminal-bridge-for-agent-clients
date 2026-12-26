@@ -144,7 +144,7 @@ export async function assistedInput(client, params, { compact, signal } = {}) {
   if (guard.stopped) {
     // A log reference is also a disclosure. Local evidence remains available
     // to the operator; a superseded writer receives only operation metadata.
-    for (const key of ['stdout', 'stderr', 'truncated', 'logs', 'cleanupPending', 'snapshot']) delete result[key];
+    for (const key of ['stdout', 'stderr', 'truncated', 'logs', 'cleanupPending', 'snapshot', 'cursorLine']) delete result[key];
     if (capture) result.reason = guard.stopped;
     else result.stopped = guard.stopped;
   }

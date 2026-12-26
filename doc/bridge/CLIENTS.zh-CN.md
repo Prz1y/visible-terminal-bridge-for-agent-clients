@@ -73,6 +73,10 @@ $held.lease | vt-bridge release $id --conversation-id $chat --lease-stdin
 - SSH 模式只在原会话执行测试。通过严格核验主机身份的 SFTP 从远端独立临时目录取回日志。传输中断时注意检查 `cleanupPending`。远程 Broker 中继有单独的配置和权限。
 - 用 `observe.timeoutMs` 或 CLI `--timeout` 限定观察时间。回执丢失时同时核实提交状态和本机证据。关闭回执的 `closeRequested: true` 表示调用方请求了关闭，PTY 的退出码属于会话进程。`lost` 表示会话结束结果无法确认。
 
+命令回执里若有 `settled: true` 和 `cursorLine`，先核对光标所在行，再用返回的 `revision` 保护下一次输入。提示不符时重新读屏。常规输入的观察回执和 PTY 输出页标记为 `capture: "merged"`，两路输出已经合流。
+
+Bash 采集需要 `tee`、`mv`。适配器把固定的 `capture.bash` 放到本次私有操作目录中，SSH 模式通过 SFTP 同步该文件。原 Bash 在同一行执行这个包装脚本和用户命令。接管或进入私密状态后，待返回的摘要和日志路径会被隐藏。已运行的程序仍可能向文件写入，采集只适用于公开、非敏感的前台任务。
+
 ### 按预期提示依次应答
 
 本地操作者在 `vtbtui` 选中运行中的会话，按 **D** 进详情，再用 **G** 切换开关。默认关闭。对于已知、非敏感的提示，给已确认的初始 `line` 传入有序的 `replies` 数组，例如 `[{"prompt":"Continue?","answer":"yes"}]`。匹配当前行的完整提示文字，省略尾部空格。提示不符、租约失效或关闭开关时停止后续输入。核对 `repliesSent`、`stopped` 和返回画面。`replies` 与 `capture` 二选一，`observe` 只可设置超时。

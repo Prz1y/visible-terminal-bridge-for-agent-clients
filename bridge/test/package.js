@@ -31,7 +31,7 @@ assert.ok((await run(cli, '--help')).includes('renew'));
 await access(join(modules, '.bin', process.platform === 'win32' ? 'vt-bridge.cmd' : 'vt-bridge'));
 await access(join(modules, '.bin', process.platform === 'win32' ? 'vtbtui.cmd' : 'vtbtui'));
 assert.match(await run(join(installed, 'src', 'tui.js'), '--help'), /vtbtui/);
-for (const name of ['examples/client.mjs', 'LICENSE', 'npm-shrinkwrap.json', 'README.md', 'README.zh-CN.md', 'PROTOCOL.md', 'RELEASE.md']) await access(join(installed, name));
+for (const name of ['examples/client.mjs', 'src/capture.bash', 'LICENSE', 'npm-shrinkwrap.json', 'README.md', 'README.zh-CN.md', 'PROTOCOL.md', 'RELEASE.md']) await access(join(installed, name));
 const guides = (await readdir(join(cwd, '..', 'doc', 'bridge'))).filter(name => name.endsWith('.md'));
 for (const name of guides) {
   const other = name.endsWith('.zh-CN.md') ? name.replace(/\.zh-CN\.md$/, '.md') : name.replace(/\.md$/, '.zh-CN.md');

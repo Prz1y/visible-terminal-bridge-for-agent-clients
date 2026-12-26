@@ -3,7 +3,7 @@ import { mkdir, open, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { BridgeError, requireValue } from './errors.js';
 import { runtimeDirectory, verifyPath } from './ipc.js';
-import { bashCommand, remoteCapture } from './capture-bash.js';
+import { bashCommand, prepareBash, remoteCapture } from './capture-bash.js';
 
 const tailBytes = 2048;
 
@@ -117,25 +117,38 @@ export async function captureCommand(client, input, { capture, timeoutMs, signal
     logs: directory, logsComplete: false };
   let pending = false, remote;
   try {
-    if (remoteBash) remote = await remoteCapture(directory, signal);
-    else await writeFile(path.join(directory, 'ready'), '', { mode: 0o600, flag: 'wx' });
-    const command = capture === 'bash' || remoteBash ? bashCommand(line, remote?.directory ?? directory, marker) :
-      await (await import('./capture-windows.js')).windowsCommand(capture, line, directory, marker);
+    let command;
+    if (capture === 'bash' || remoteBash) {
+      await prepareBash(directory);
+      if (remoteBash) remote = await remoteCapture(directory, signal);
+      command = bashCommand(line, remote?.directory ?? directory, marker);
+    } else {
+      const { windowsCommand } = await import('./capture-windows.js');
+      command = await windowsCommand(capture, line, directory, marker);
+      await writeFile(path.join(directory, 'ready'), '', { mode: 0o600, flag: 'wx' });
+    }
     requireValue(!signal?.aborted && !interrupted(), 'DISCONNECTED', 'Control changed or cancelled before submission.');
     pending = true;
+    const observe = { text: 'VTB' + marker, timeoutMs };
+    if (client.hello.capabilities.includes('input.settleQuietMs')) observe.settleQuietMs = 120;
     const receipt = await client.request('input', {
-      ...input, line: command, observe: { text: 'VTB' + marker, timeoutMs },
+      ...input, line: command, observe,
     }, timeoutMs + 3000);
     result.submitted = true;
     result.beforeRevision = receipt.beforeRevision;
     result.revision = receipt.snapshot.revision;
     result.reason = receipt.reason;
+    if (receipt.settled !== undefined) result.settled = receipt.settled;
     if (receipt.snapshot.control.generation !== input.generation || receipt.snapshot.private ||
         receipt.snapshot.control.owner !== 'agent' ||
         receipt.snapshot.control.principalId !== client.hello.access.principalId || interrupted()) {
       result.reason = 'handoff';
       delete result.logs;
     } else {
+      if (receipt.settled) {
+        const line = receipt.snapshot.lines[receipt.snapshot.cursor.row];
+        if (line) result.cursorLine = line;
+      }
       try {
         await collect(result, directory, remote, interrupted);
       } catch (error) {

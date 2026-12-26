@@ -134,6 +134,17 @@ $held.lease | vt-bridge release $id --conversation-id $chat --lease-stdin
 - The SSH option transfers log files by SFTP, with strict host verification, from a unique temporary directory on the same machine and account. It runs the test only in the original shell. An interrupted transfer may leave files to inspect at `cleanupPending`. The remote Broker relay is a separate transport.
 - Use `observe.timeoutMs` or CLI `--timeout` for the observation deadline. Inspect both the submission status and local evidence on loss of a receipt. A close response carries `closeRequested: true` as the caller's intent. A PTY exit code describes that session's termination. `lost` means the PTY outcome is unconfirmed.
 
+When `settled: true` and `cursorLine` are present, inspect the cursor row before
+using the returned `revision` to guard the next input. Read again on an unexpected
+prompt. Ordinary input observations and PTY output pages report `capture: "merged"`.
+
+Bash capture requires `tee` and `mv`. The adapter places a fixed `capture.bash`
+helper in the private operation directory, using SFTP for an SSH target.
+One line in the existing Bash session sources the helper with the requested
+command. Takeover or privacy suppresses pending previews and file references.
+Previously launched processes can still write to their files. Use capture for
+public, nonsecret foreground work only.
+
 ### Answer a fixed set of prompts
 
 In `vtbtui`, a local operator selects the running session, opens Details with

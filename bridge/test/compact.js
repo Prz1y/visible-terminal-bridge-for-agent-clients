@@ -188,6 +188,7 @@ await isolated(async ({ cli, env, info, peer, hello }) => {
     const captured = await reader.call('output', { session, limit: 256 });
     assert.ok(captured.text.includes('job=0') && !captured.gap);
     assert.equal(captured.capacityBytes, 16777216);
+    assert.equal(captured.capture, 'merged');
     assert.deepEqual(captured, await cli('--compact', 'output', session, '--limit', '256'));
     assert.deepEqual(await compact.call('snapshot', { session, structured: true, compact: false }), base);
     sample('MCP full structured', base, mini);
@@ -211,6 +212,7 @@ await isolated(async ({ cli, env, info, peer, hello }) => {
         text: key, observe: { text: marker, timeoutMs: 4000 } };
       const small = await compact.call('input', request);
       assert.equal(small.reason, 'matched');
+      assert.equal(small.capture, 'merged');
       assert.ok(small.snapshot.incremental);
       if (key === 'b') assert.equal(small.snapshot.scrollUp, 1);
       // Exercise deduplication with a different presentation of the same

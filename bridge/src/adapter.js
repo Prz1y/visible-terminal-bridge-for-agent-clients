@@ -141,6 +141,7 @@ export async function invokeOnClient(client, method, params = {}, { exact = fals
     // A close receipt records this client's intent. The PTY's exit status
     // cannot establish which process ended it or the fate of a remote job.
     if (method === 'close') result.closeRequested = true;
+    if (method === 'output' || (method === 'input' && result.snapshot)) result.capture = 'merged';
     return compact ? compactResult(method, result) : result;
   } catch (error) {
     disconnectOnUncertainty(client, error);
@@ -365,7 +366,7 @@ export async function saveOutput(session, path, after = 0, follow = false, lineE
       writtenBytes += output.length;
       after = next;
       if (done) {
-        const receipt = { session, path, start, next, bytes: next - start, status: page.status, exit: page.exit };
+        const receipt = { session, path, start, next, bytes: next - start, status: page.status, exit: page.exit, capture: 'merged' };
         return encode ? { ...receipt, lineEndings, writtenBytes } : receipt;
       }
       if (after === end) await delay(50);

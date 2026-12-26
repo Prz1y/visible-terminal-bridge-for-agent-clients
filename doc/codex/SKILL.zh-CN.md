@@ -23,6 +23,10 @@
 
 ## 读屏与接管
 
+采集等待到静默后可返回 `cursorLine` 和 `revision`。检查光标所在行后再复用版本号。缺少提示符、提示不符或画面已变化时重新读屏。
+
+CLI 对应 `acquire ID --agent NAME --include-snapshot`、`line ID --text COMMAND --capture SHELL`、`key ID ctrl-c --quiet 300` 和 `release ID`。每步带 `--conversation-id`，输入带 `--generation`、`--operation-id`，检查画面后提交单行命令还要带 `--expect`。租约用 `--lease-stdin` 通过管道传入。
+
 优先取精简文本。读 `terminal_snapshot` 时把最新的 `snapshot.revision` 作为 `since`，需要布局时再加 `structured:true`。确认基线相符后先应用 `scrollUp` 再应用 `changes`，依序展开 `lineBlocks`。遇到缺口或私密状态变化后重读。长日志提前启用 `captureOutput` 并运行 `output UUID --save NEW_FILE --follow`，分页检查 `gap`。
 
 使用已分配的授权。独立访问需要分别授权。密码由人私密输入。默认自动接管，设置 `VTB_AUTO_TAKEOVER=0` 后在 Agent 持有租约时用 `Ctrl+] t` 接管。`replies` 仅适用于本地操作者逐会话启用的、可精确匹配的非敏感提示。
