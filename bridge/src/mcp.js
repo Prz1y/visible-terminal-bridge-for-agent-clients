@@ -67,7 +67,7 @@ export async function runMcp(args = []) {
     inputSchema: {}, annotations: readOnly,
   }, () => call('info'));
   register('terminal_list', {
-    description: 'List sessions, owners, views, capture and recovery settings. Prefer active. Defaults to all.',
+    description: 'List sessions, owners, views, capture and recovery settings. Prefer active. Defaults to all. Optional creationContext returns public labels declared at creation.',
     inputSchema: contract.list.params.omit({ details: true }).shape, annotations: readOnly,
   }, params => call('list', params));
   register('terminal_snapshot', {
@@ -108,7 +108,7 @@ export async function runMcp(args = []) {
   // Client permissions and per-session human priority still apply.
   if (values['allow-write']) {
     register('terminal_create', {
-      description: 'Create a PTY. Keep the chat conversationId and save an operationId UUID for retries. captureOutput retains 16 MiB of nonsecret logs. Use local secret --stdin references in envRefs, never values.',
+      description: 'Create a PTY. Keep the chat conversationId and save an operationId UUID for retries. captureOutput retains 16 MiB of nonsecret logs. Use local secret --stdin references in envRefs, never values. Optional creationContext declares public target/task labels at creation.',
       inputSchema: contract.create.params.shape,
     }, params => call('create', { ...params, cwd: params.cwd || (process.env.VTB_SSH_HOST ? undefined : process.cwd()) }, { autoStart: true }));
     register('terminal_attach', {

@@ -6,6 +6,7 @@ import { TerminalSession, validateSize } from './session.js';
 import { subscribe, unsubscribe } from './subscriptions.js';
 import { Audit } from './audit.js';
 import { unknownOperation } from './input.js';
+import { removeGuided } from './guided.js';
 import { registerSecret, childEnvironment, revokeRecipient, revokeSecret, secretStatus } from './secrets.js';
 import {
   findView, openView, focusView, closeView, listViews, endViews, attachViewer, detachViewer, viewerReady, resizeViewer,
@@ -56,8 +57,14 @@ function lifecycle(session, transition, view, principalId) {
   }
 }
 
+function cleanSessionSettings(session) {
+  try { removeGuided(identity.brokerInstanceId, session.id); }
+  catch (error) { console.error('Guided settings cleanup failed:', error.code || error.name); }
+}
+
 function forget(session, principalId) {
   requireValue(!active(session), 'SESSION_ACTIVE', 'Active sessions cannot be forgotten.');
+  cleanSessionSettings(session);
   endViews(session, { forget: true });
   retained.delete(session);
   sessions.delete(session.id);
@@ -137,6 +144,10 @@ async function newSession(context, request) {
     'PRIVATE_SESSION', 'Output capture cannot be combined with private environment references.');
   const env = childEnvironment(params, principalId);
   const session = new TerminalSession({ name, program, cols, rows, envRecipient, captureOutput });
+  // Explicit creation labels are never inferred from arguments or emitted
+  // in normal session info, snapshots, events, or journals.
+  const creationContext = params.creationContext;
+  if (!envRecipient && (creationContext?.target || creationContext?.remoteTask)) session.creationContext = creationContext;
   // Capture the authenticated creator once, independently of subsequent leases.
   const { displayName, role } = context.access;
   session.createdBy = { principalId, displayName, role };
@@ -199,6 +210,7 @@ function registerSession(session, principalId) {
   audit.watch(session);
   lifecycle(session, 'created', null, principalId);
   const retain = () => {
+    cleanSessionSettings(session);
     lifecycle(session, session.status);
     endViews(session, { keepManual: !session.closeRequested });
     retained.add(session);
@@ -303,6 +315,8 @@ async function dispatch(context, method, params, brokerInstanceId) {
         .filter(session => status === 'all' || (status === 'active' ? active(session) : session.status === status))
         .map(session => ({ ...session.info(), ...listViews(context, session),
           createdBy: session.createdBy ?? null,
+          ...(params.creationContext && allowed(context, 'read') && !session.isPrivate() &&
+            session.creationContext && { creationContext: session.creationContext }),
           ...(params.details && { captureOutput: Boolean(session.output),
             recoveryMs: session.status === 'running' ? session.recoveryMs : 0 }) }));
     }

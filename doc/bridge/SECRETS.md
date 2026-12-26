@@ -100,6 +100,8 @@ are invalidated across transitions. The cached baseline is discarded on
 both boundaries. Consumers must recheck `session.canDisclose(context, viewId?)`
 at delivery. For recording call `session.canDisclose()` with no audience.
 Use the synchronous `privacy` event to discard stale cached content and
-resume with a full screen when permitted. Metadata events contain no input
-body or reference. Run `npm run test:secrets` for synthetic tests including
+metadata in the UI, then resume with a full screen when permitted. Use
+creation context for public, nonsecret labels only. The opted-in creation
+context inventory omits all private sessions' labels. Metadata events contain
+no input body or reference. Run `npm run test:secrets` for synthetic tests including
 a real non-echoing PTY and a deliberately disclosing program.

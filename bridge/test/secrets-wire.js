@@ -60,11 +60,17 @@ await isolated(async ({ peer, hello, info, file, env }) => {
     evidence.push(status);
   }
   assert.equal((await observer.call('secret-status', { ref })).state, 'unknown');
-  const create = { cwd, program: process.execPath, args: ['-e', envProgram, digest(injected)], envRefs: { TEST_VALUE: ref } };
+  const privateLabel = marker();
+  const create = { cwd, program: process.execPath, args: ['-e', envProgram, digest(injected)], envRefs: { TEST_VALUE: ref },
+    creationContext: { target: privateLabel, remoteTask: privateLabel } };
   const created = await agent.call('create', create);
   console.log('broker', info.health.pid, info.brokerInstanceId, 'env PTY', created.pid);
   assert.ok(created.private);
   const target = { session: created.id };
+  for (const c of [admin, agent, observer]) {
+    const [item] = (await c.call('list', { creationContext: true })).filter(row => row.id === target.session);
+    assert.ok(item.private && !('creationContext' in item));
+  }
   const ready = await narrowed.call('wait', { ...target, text: 'ENV_READY', timeoutMs: 5000 });
   assert.ok(ready.matched && ready.snapshot.lines.join('').includes(injected));
   await agent.denied('INVALID_SECRET_REF', 'create', create);
@@ -118,10 +124,13 @@ await isolated(async ({ peer, hello, info, file, env }) => {
   console.log('PASS purpose, operation, variable, revocation, expiry and failed spawn consumption');
 
   const entered = marker();
-  const child = await agent.call('create', { cwd, program: process.execPath, args: ['-e', interactive, digest(entered)], captureOutput: true });
+  const declared = { target: 'test target', remoteTask: 'test task' };
+  const child = await agent.call('create', { cwd, program: process.execPath, args: ['-e', interactive, digest(entered)],
+    captureOutput: true, creationContext: declared });
   const session = child.id;
   const attach = { session, cols: 100, rows: 30 };
   const prompt = await observer.call('wait', { session, text: 'PASSWORD', timeoutMs: 5000 });
+  assert.deepEqual((await observer.call('list', { creationContext: true })).find(row => row.id === session).creationContext, declared);
   const beforePrivate = await observer.call('output', { session });
   assert.ok(beforePrivate.text.includes('PASSWORD'));
   assert.ok(prompt.matched);
@@ -142,6 +151,7 @@ await isolated(async ({ peer, hello, info, file, env }) => {
   const waiting = narrowed.denied('PRIVATE_SESSION', 'wait', { session, text: 'ACCEPTED', timeoutMs: 5000 });
   const owner = await human.call('human-private', { viewId, active: true });
   assert.ok(owner.private && owner.viewId === viewId);
+  assert.ok(!('creationContext' in (await observer.call('list', { creationContext: true })).find(row => row.id === session)));
   await waiting;
   await input(entered);
   await frame(f => content(f).includes('ACCEPTED'));
@@ -158,6 +168,7 @@ await isolated(async ({ peer, hello, info, file, env }) => {
   await input('@');
   await frame(f => content(f) === '');
   assert.equal((await human.call('human-private', { viewId, active: false })).private, false);
+  assert.deepEqual((await observer.call('list', { creationContext: true })).find(row => row.id === session).creationContext, declared);
   const fresh = await reconnect.call('snapshot', { session, since: prompt.snapshot.revision });
   assert.equal(fresh.incremental, false);
   const afterPrivate = await reconnect.call('output', { session, after: beforePrivate.next });
@@ -173,7 +184,7 @@ await isolated(async ({ peer, hello, info, file, env }) => {
   evidence.push(fresh, await reconnect.call('snapshot', { session, history: 1000 }), await admin.call('list'),
     observer.events, narrowed.events, reconnect.events, await fs.readFile(file('broker.json'), 'utf8'),
     await fs.readFile(file('broker.log'), 'utf8'));
-  for (const secret of [injected, entered, binding.value, onceValue, secondValue, argvMarker, hello.token, delegated.token,
+  for (const secret of [injected, entered, binding.value, onceValue, secondValue, argvMarker, privateLabel, hello.token, delegated.token,
     lease, ref, bound.ref, extra.ref, alternative.ref, scoped.ref, revoked.ref, expiry.ref]) {
     assert.ok(!JSON.stringify(evidence).includes(secret), 'Sensitive value in public output or diagnostics');
   }

@@ -41,6 +41,12 @@ PTYs. Neither option authorizes automatic input replay.
    exit codes separately. On human takeover stop writing. Wait for explicit
    grant before obtaining a new lease. Leave unfinished input intact.
 
+For session identification when creating a PTY, `new --target LABEL --remote-task LABEL`
+and MCP `terminal_create` with `creationContext: {target, remoteTask}` accept optional
+public creation labels. Inspect them with `list --creation-context` or MCP
+`terminal_list` with `creationContext: true`. These are declarations at creation.
+Continue to verify the actual target and current task before sending input.
+
 Example in PowerShell for an authorized, idle local PowerShell session.
 Set `$id` to a verified session UUID. Generate `$chat` once for this chat and
 reuse it on later calls. Keep lease values in memory.

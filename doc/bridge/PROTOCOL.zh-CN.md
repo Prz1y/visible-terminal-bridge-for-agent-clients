@@ -65,10 +65,14 @@
 | `wait.fresh` | 观察输入及带基线的等待使用[新文本匹配](INPUT.zh-CN.md#等待文本)。 |
 | `create.once` | 提供操作 UUID 时进行[创建去重](INPUT.zh-CN.md#每次创建只启动一个终端)。 |
 | `create.conversationId` | `create` 接收对话 UUID，检查操作重试时也比较该字段。 |
+| `create.creationContext` | `create` 接收启动时明确提供的可选标签 `creationContext: {target?, remoteTask?}`。创建去重时也核对该字段。 |
 | `grant.requireConversation` | 操作员可为[共享 Agent 授权](ACCESS.zh-CN.md#多个对话共用一份授权)指定 `requireConversation: true`。此类授权在 `access` 中携带该字段，客户端也需支持。 |
 | `list.details` | `list({details:true})` 增加 `captureOutput` 和 `recoveryMs`。宽限期为零表示原所有者丢失时没有恢复保护。 |
+| `list.creationContext` | `list({creationContext:true})` 为读取授权范围内的公开会话返回可选 `creationContext`。原有 list 与会话响应字段保持原口径。 |
 | `logs.details` | `logs({details:true})` 在有记录时包含会话范围的对话标签。 |
 | `acquire.conversationId`、`grant.managed` | 显式公布 0.3.0 已加入的对话绑定和托管授权。 |
+
+创建上下文记录创建者当时明确声明的标签。每个标签是最长 128 个 UTF-16 代码单元且包含非空白内容的公开字符串，禁止控制字符及格式控制字符。标签独立于启动参数。实际机器身份和远程任务需根据终端现场另行核实。私密会话、屏幕和审计响应中的创建上下文字段均省略。
 
 CLI 和 MCP 在协商支持后请求详情。适配器会拒绝不受支持的租约申请、输入、带保护的等待、带操作 ID 的创建及 Agent 关闭视图。不要用重发写入来探测其他版本。
 

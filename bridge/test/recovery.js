@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdtemp, readFile, readdir, unlink } from 'node:fs/promises';
+import { access, mkdtemp, readFile, readdir, unlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -36,7 +36,7 @@ async function main() {
     startupError ??= /(?:"code":"|Could not start the local bridge: )([A-Z][A-Z_0-9]+)/.exec(data.toString())?.[1];
   });
   broker.once('error', error => { startupError = error.code ?? 'SPAWN_FAILED'; });
-  let viewer, ended = false, kept, old, childEnv, idle, unclaimed;
+  let viewer, ended = false, kept, old, childEnv, idle, unclaimed, guidedRecord;
   try {
     await until(() => {
       if (startupError || broker.exitCode !== null || broker.signalCode !== null) {
@@ -53,7 +53,7 @@ async function main() {
       " if(c==='A'||c==='B')console.log('SEEN_'+process.pid+'_'+(++n)+'_'+c);",
       "}});console.log('RUNNING_'+process.pid);",
     ].join('');
-    old = await cli('new', '--program', process.execPath, '--', '-e', code);
+    old = await cli('new', '--target', 'initial declaration', '--program', process.execPath, '--', '-e', code);
     assert.ok((await cli('wait', old.id, '--text', 'RUNNING_' + old.pid)).matched);
     idle = await cli('new', '--program', process.execPath, '--', '-e', code);
     assert.ok((await cli('wait', idle.id, '--text', 'RUNNING_' + idle.pid)).matched);
@@ -65,6 +65,9 @@ async function main() {
     const registration = JSON.parse(await readFile(join(root, 'broker.json'), 'utf8'));
     assert.equal(registration.pid, broker.pid);
     assert.equal(registration.brokerInstanceId, initial.brokerInstanceId);
+    guidedRecord = join(root, `guided-${initial.brokerInstanceId}-${old.id}.json`);
+    await writeFile(guidedRecord, JSON.stringify({ brokerInstanceId: initial.brokerInstanceId, session: old.id, enabled: true }),
+      { mode: 0o600, flag: 'wx' });
     const death = once(broker, 'exit');
     broker.kill('SIGKILL');
     await death;
@@ -115,6 +118,8 @@ async function main() {
     const [remaining] = await run(childEnv, 'list');
     assert.equal(remaining.pid, old.pid);
     assert.equal(remaining.createdBy, null, 'a surviving PTY has no verified original creator');
+    const [context] = await run(childEnv, 'list', '--creation-context');
+    assert.ok(!('creationContext' in context), 'a recovered PTY has no original creation labels');
     assert.equal(remaining.status, 'running');
     console.log('PASS unclaimed PTY expired while the reclaimed PTY survived viewer detach');
   } catch (error) {
@@ -133,6 +138,7 @@ async function main() {
       for (const session of [old, idle]) if (session) await cli('close', session.id);
     }
     const replacement = await cli('start');
+    if (guidedRecord) await assert.rejects(access(guidedRecord), { code: 'ENOENT' });
     await cli('stop');
     await waitForExit(replacement.pid);
     await until(async () => (await readdir(root)).every(name => name === 'broker.log'));

@@ -35,8 +35,9 @@ Run `vtbtui` if the package binaries are on your PATH. From the repository run `
 Use **Up/Down** for a live, read-only preview. Selecting a session leaves its size and input owner unchanged. **Created by** is the authenticated name at creation. It shows `Unknown` for recovered sessions without that information. **Control** is the current writer. A human who disconnected without handing off appears as `Human offline`.
 
 - **Enter** attaches, **V** watches, and **Ctrl+]** then **d** returns to the list. **Q** exits the manager and leaves sessions running.
-- **D** toggles details. **/** and Enter filter by session name. **Esc** cancels a prompt or clears the filter.
-- Local operators can use **N** to create a default shell and **O** to open a separate Windows Terminal window. **K** ends the selected session after you type `yes` and press Enter. Unavailable actions depend on your grant and platform.
+- **D** toggles details, including any public target and task labels declared at creation. **/** and Enter filter by session name. **Esc** cancels a prompt or clears the filter.
+- In Details, a local operator can use **G** to toggle guided prompts for the selected running, public session. The setting defaults to Off and is scoped to the local broker instance and session UUID. A compatible local MCP workflow checks this setting along with current input authorization and prompt conditions. SSH-relayed and read-only clients have this setting disabled.
+- Local operators can use **N** to create a default shell and **O** to open a separate Windows Terminal window. **K** ends the selected running session and **F** discards an exited or lost session record. Both show the target ID and name and require typing `yes` and pressing Enter. Unavailable actions depend on your grant and platform.
 
 ## Windows and sessions
 

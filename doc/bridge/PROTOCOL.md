@@ -133,10 +133,18 @@ the capabilities of the connected broker as well as its own.
 | `wait.fresh` | [Fresh text matching](INPUT.md#waiting-for-text) on observed input and waits with a baseline. |
 | `create.once` | [Creation deduplication](INPUT.md#once-per-terminal-creation) for a supplied operation UUID. |
 | `create.conversationId` | `create` accepts a chat UUID and compares it when checking an operation retry. |
+| `create.creationContext` | `create` accepts optional `creationContext: {target?, remoteTask?}` labels supplied explicitly at launch. They are included in the creation fingerprint. |
 | `grant.requireConversation` | The operator may issue [shared agent grants](ACCESS.md#shared-agent-grants) with `requireConversation: true`. These grants carry this field in `access` and require matching clients. |
 | `list.details` | `list({details:true})` adds `captureOutput` and `recoveryMs`. A zero grace period means the PTY has no pending owner-loss protection. |
+| `list.creationContext` | `list({creationContext:true})` includes the optional `creationContext` for public sessions in read scope. Existing list and session responses keep their previous fields. |
 | `logs.details` | `logs({details:true})` includes session-scoped conversation tags where available. |
 | `acquire.conversationId`, `grant.managed` | Explicit advertisement of conversation binding and managed grants introduced in 0.3.0. |
+
+Creation context carries historical declarations supplied by the creator.
+Each label is a nonempty public string of up to 128 UTF-16 code units without
+control or formatting characters. It is independent of program arguments.
+Verify machine identity and remote work from actual terminal evidence.
+The labels are omitted for private sessions and from screen and audit responses.
 
 CLI and MCP request optional details when the broker advertises them.
 The adapters refuse unsupported acquisition, input, guarded waits, creation
