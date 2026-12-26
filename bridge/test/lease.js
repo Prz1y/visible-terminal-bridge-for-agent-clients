@@ -373,3 +373,63 @@ test('settleQuietMs waits for prompt settle and never downgrades a match to time
     clearInterval(noise);
   }
 });
+
+test('settling cannot finish while later PTY output is still pending in the parser', async t => {
+  for (const mode of ['settled-text', 'quiet', 'text-deadline', 'quiet-deadline']) {
+    const quiet = mode.startsWith('quiet');
+    const deadline = mode.endsWith('deadline');
+    const { session, agent } = fixture(t);
+    const blocked = gate(), queued = gate();
+    session.pty.write = async () => {
+      session.enqueueOutput('MARKER\r\n');
+      await session.pending;
+      session.pending = blocked.waiting;
+      session.enqueueOutput('PROMPT_READY$ ');
+      queued.release();
+    };
+    const timeoutMs = deadline ? 300 : 2000;
+    const observe = quiet ? { quietMs: 100, timeoutMs } : { text: 'MARKER', settleQuietMs: 100, timeoutMs };
+    const pending = agent({ observe });
+    await queued.waiting;
+    const flush = deadline ? undefined : setTimeout(blocked.release, 250);
+    try {
+      const receipt = await pending;
+      if (deadline) {
+        assert.equal(receipt.reason, quiet ? 'timeout' : 'matched');
+        if (!quiet) assert.equal(receipt.settled, false);
+      } else {
+        assert.equal(receipt.reason, quiet ? 'quiet' : 'matched');
+        if (!quiet) assert.equal(receipt.settled, true);
+        assert.match(receipt.snapshot.lines.join('\n'), /PROMPT_READY\$ /);
+      }
+    } finally {
+      clearTimeout(flush);
+      blocked.release();
+      await session.pending;
+    }
+  }
+});
+
+test('newly received output invalidates an already armed quiet interval', async t => {
+  const { session } = fixture(t);
+  const blocked = gate();
+  const observation = session.observeScreen(
+    { text: 'MARKER', settleQuietMs: 100, timeoutMs: 2000 }, session.revision);
+  session.enqueueOutput('MARKER\r\n');
+  await session.pending;
+  // The marker has already armed the quiet timer. Bytes for a following
+  // prompt arrive before it expires, but their parser callback is delayed.
+  session.pending = blocked.waiting;
+  session.enqueueOutput('LATE_PROMPT');
+  const flush = setTimeout(blocked.release, 250);
+  try {
+    const receipt = await observation;
+    assert.equal(receipt.reason, 'matched');
+    assert.equal(receipt.settled, true);
+    assert.match(receipt.snapshot.lines.join('\n'), /LATE_PROMPT/);
+  } finally {
+    clearTimeout(flush);
+    blocked.release();
+    await session.pending;
+  }
+});

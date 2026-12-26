@@ -559,6 +559,14 @@ export class TerminalSession extends EventEmitter {
         const snapshot = this.screen(preferDelta ? afterRevision : undefined);
         resolve({ reason, snapshot, ...(settleQuietMs !== undefined && { settled }) });
       };
+      const waitForQuiet = (interval, reason, settled = false) => {
+        // A parser backlog can hide already received PTY output from the
+        // visible revision. Start the quiet interval after parsing drains.
+        if (this.pendingBytes) return;
+        quietTimer = setTimeout(() => {
+          if (!this.pendingBytes) finish(reason, settled);
+        }, interval);
+      };
       const check = () => {
         clearTimeout(quietTimer);
         const changed = afterRevision === undefined || this.revision > afterRevision;
@@ -569,7 +577,7 @@ export class TerminalSession extends EventEmitter {
         }
         if (matched) {
           if (!settleQuietMs || this.ended) return finish('matched');
-          quietTimer = setTimeout(() => finish('matched', true), settleQuietMs);
+          waitForQuiet(settleQuietMs, 'matched', true);
           return;
         }
         if (this.status === 'exited') {
@@ -577,7 +585,7 @@ export class TerminalSession extends EventEmitter {
         } else if (this.status === 'lost') {
           finish('session-lost');
         } else if (changed && text === undefined && !exit) {
-          if (quietMs) quietTimer = setTimeout(() => finish('quiet'), quietMs);
+          if (quietMs) waitForQuiet(quietMs, 'quiet');
           else finish('observed');
         }
       };
