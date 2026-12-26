@@ -25,7 +25,7 @@
 
 采集等待到静默后可返回 `cursorLine` 和 `revision`。检查光标所在行后再复用版本号。缺少提示符、提示不符或画面已变化时重新读屏。
 
-CLI 对应 `acquire ID --agent NAME --include-snapshot`、`line ID --text COMMAND --capture SHELL`、`key ID ctrl-c --quiet 300` 和 `release ID`。每步带 `--conversation-id`，输入带 `--generation`、`--operation-id`，检查画面后提交单行命令还要带 `--expect`。租约用 `--lease-stdin` 通过管道传入。
+CLI 使用 `list --status active`、`acquire ID --agent NAME --include-snapshot`、`read ID --since REV`（对应 MCP 的 `terminal_snapshot`）、`line ID --text COMMAND --capture SHELL`、`key ID ctrl-c --quiet 300` 和 `release ID`。创建及会话相关操作带 `--conversation-id`，输入带 `--generation`、`--operation-id`，提交普通单行命令还要带 `--expect`。PowerShell 中把分配的 Node 参数放进数组 `$vtb`，直接将租约传给 Node，例如 `$held.lease | node @vtb release $id --conversation-id $chat --lease-stdin`。封装函数也要转发标准输入。
 
 优先取精简文本。读 `terminal_snapshot` 时把最新的 `snapshot.revision` 作为 `since`，需要布局时再加 `structured:true`。确认基线相符后先应用 `scrollUp` 再应用 `changes`，依序展开 `lineBlocks`。遇到缺口或私密状态变化后重读。长日志提前启用 `captureOutput` 并运行 `output UUID --save NEW_FILE --follow`，分页检查 `gap`。
 

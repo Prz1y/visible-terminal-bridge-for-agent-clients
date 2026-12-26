@@ -16,7 +16,7 @@ For managed sessions use configured MCP or the assigned local CLI. Prefer `vt-br
 
 A settled capture returns `cursorLine` and `revision`. Inspect that line before reusing the revision. Read again when the prompt is missing, unexpected or stale.
 
-CLI mapping: `acquire ID --agent NAME --include-snapshot`, `line ID --text COMMAND --capture SHELL`, `key ID ctrl-c --quiet 300`, `release ID`. Use `--conversation-id` throughout, `--generation` and `--operation-id` on input, `--expect` for checked lines. Pipe the lease with `--lease-stdin`.
+CLI commands are `list --status active`, `acquire ID --agent NAME --include-snapshot`, `read ID --since REV` (MCP `terminal_snapshot`), `line ID --text COMMAND --capture SHELL`, `key ID ctrl-c --quiet 300`, `release ID`. Pass `--conversation-id` for creation and session operations, `--generation` and `--operation-id` for input, `--expect` for checked lines. In PowerShell pipe directly to Node. With the assigned arguments in the array `$vtb`, use `$held.lease | node @vtb release $id --conversation-id $chat --lease-stdin`. Preserve stdin when wrapping calls.
 
 Prefer compact text. Pass the latest `snapshot.revision` as `since` for `terminal_snapshot`. Request `structured:true` only for layout. Apply `scrollUp` then `changes` on a matching base. Expand `lineBlocks` in order. Refresh after a gap or privacy change. For long logs start `output UUID --save NEW_FILE --follow` with `captureOutput` enabled before the burst. Check `gap` when paging.
 
