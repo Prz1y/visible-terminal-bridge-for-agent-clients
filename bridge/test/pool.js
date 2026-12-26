@@ -222,6 +222,9 @@ async function delegatedChecks(pool, invokeOnClient, session, principalId) {
 }
 
 async function coldChecks(pool) {
+  const offline = await pool.invoke('info', {}, { compact: true });
+  assert.equal(offline.brokerRunning, false);
+  assert.equal(offline.compact, true);
   const list = pool.invoke('list').then(() => 'unexpected', error => error.code);
   const cancelled = new AbortController();
   const unwanted = pool.invoke('create', { name: 'cancelled-create', program: process.execPath },
@@ -241,7 +244,7 @@ async function coldChecks(pool) {
   console.log('PASS cold read cannot poison concurrent autoStart, cancelled create stays absent, and reuse respects broker pin');
 }
 
-async function sshChecks(pool, invokeOnClient) {
+async function sshChecks(pool, invokeOnClient, createBridgePool, stall) {
   const first = await pool.invoke('info');
   assert.equal(first.transport, 'ssh');
   assert.equal(first.sshHost, 'pool-test-relay');
@@ -260,16 +263,44 @@ async function sshChecks(pool, invokeOnClient) {
   await assert.rejects(pending, { code: 'DISCONNECTED' });
   await eventually(() => client.peer.closed, 'SSH Duplex remained open');
   console.log('PASS real SSH adapter/relay stream reuse and shutdown over a synthetic local subprocess');
+
+  for (const close of [false, true]) {
+    const pendingPool = createBridgePool({ role: 'agent' });
+    const abort = new AbortController();
+    stall.next = true;
+    stall.child = null;
+    const opening = pendingPool.invoke('info', {}, { signal: abort.signal }).then(() => 'completed', error => error.code);
+    try {
+      await eventually(() => stall.child, 'The stalled SSH subprocess did not start');
+      if (close) pendingPool.close();
+      else abort.abort();
+      assert.equal(await opening, 'DISCONNECTED');
+      await eventually(() => stall.child.exitCode !== null || stall.child.signalCode !== null,
+        'Cancelled SSH handshake left a subprocess running', 3000);
+    } finally {
+      pendingPool.close();
+      if (stall.child && stall.child.exitCode === null && stall.child.signalCode === null) stall.child.kill();
+    }
+  }
+  console.log('PASS caller cancellation and pool shutdown terminate a stalled SSH handshake promptly');
 }
 
 async function worker(mode, ...args) {
   const originalSpawn = childProcess.spawn;
+  const stall = { next: false, child: null };
   if (mode === 'ssh') {
     // Exercise the unmodified SSH adapter and relay without an SSH host or
     // network traffic. Substitute only the external ssh process in this child.
-    childProcess.spawn = (command, parameters, options) => command === 'ssh' ? originalSpawn(process.execPath,
-      [cliPath, 'relay'], { ...options, env: { ...options.env, VTB_RUNTIME_DIR: process.env.VTB_RUNTIME_DIR,
-        VTB_CREDENTIAL_FILE: process.env.POOL_TEST_SSH_CREDENTIAL } }) : originalSpawn(command, parameters, options);
+    childProcess.spawn = (command, parameters, options) => {
+      if (command !== 'ssh') return originalSpawn(command, parameters, options);
+      if (stall.next) {
+        stall.next = false;
+        stall.child = originalSpawn(process.execPath, ['-e', 'setTimeout(() => {}, 60000)'], options);
+        return stall.child;
+      }
+      return originalSpawn(process.execPath, [cliPath, 'relay'], { ...options, env: { ...options.env,
+        VTB_RUNTIME_DIR: process.env.VTB_RUNTIME_DIR, VTB_CREDENTIAL_FILE: process.env.POOL_TEST_SSH_CREDENTIAL } });
+    };
     syncBuiltinESMExports();
   }
   const { createBridgePool, invokeOnClient } = await import('../src/adapter.js');
@@ -278,7 +309,7 @@ async function worker(mode, ...args) {
     if (mode === 'adapter') await adapterChecks(pool, invokeOnClient, ...args);
     else if (mode === 'delegated') await delegatedChecks(pool, invokeOnClient, ...args);
     else if (mode === 'cold') await coldChecks(pool);
-    else if (mode === 'ssh') await sshChecks(pool, invokeOnClient);
+    else if (mode === 'ssh') await sshChecks(pool, invokeOnClient, createBridgePool, stall);
     else assert.fail('Unknown pool worker');
   } finally {
     pool.close();

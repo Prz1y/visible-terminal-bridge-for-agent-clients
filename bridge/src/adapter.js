@@ -1,7 +1,7 @@
 import { open } from 'node:fs/promises';
 import { setTimeout as delay } from 'node:timers/promises';
 import { BridgeError, requireValue } from './errors.js';
-import { checkPermissionProfile, connectBridge, discoverBridge, readBridgeInfo, resolveSession,
+import { checkPermissionProfile, connectBridge, readBridgeInfo, resolveSession,
   unavailableBridgeInfo } from './ipc.js';
 import { compactResult } from './compact.js';
 import { createCrlfEncoder } from './crlf-export.js';
@@ -147,19 +147,22 @@ export async function invokeOnClient(client, method, params = {}, { exact = fals
 
 export async function invoke(method, params = {}, options = {}) {
   const { role, autoStart = false, signal } = options;
-  checkCancellation(signal);
-  if (method === 'info') {
-    const info = await discoverBridge(role);
-    return options.compact ? compactResult(method, info) : info;
-  }
-  const client = await connectBridge({ role, autoStart });
-  const cancel = () => client.peer.socket.destroy();
-  signal?.addEventListener('abort', cancel, { once: true });
+  let client;
+  const cancel = () => client?.peer.socket.destroy();
   try {
+    checkCancellation(signal);
+    client = await connectBridge({ role, autoStart: method !== 'info' && autoStart, signal });
+    signal?.addEventListener('abort', cancel, { once: true });
     return await invokeOnClient(client, method, params, options);
+  } catch (error) {
+    if (method === 'info') {
+      const info = await unavailableBridgeInfo(error);
+      return options.compact ? compactResult(method, info) : info;
+    }
+    throw error;
   } finally {
     signal?.removeEventListener('abort', cancel);
-    client.close();
+    client?.close();
   }
 }
 
@@ -216,7 +219,7 @@ export function createBridgePool({ role } = {}) {
 
   async function open(slot, autoStart, signal) {
     checkAvailable(signal);
-    const client = await connectBridge({ role, autoStart });
+    const client = await connectBridge({ role, autoStart, signal });
     try {
       checkAvailable(signal);
       requireValue(clientAlive(client), 'DISCONNECTED', 'Bridge connection closed before submission.');
@@ -251,12 +254,14 @@ export function createBridgePool({ role } = {}) {
   }
 
   // Calls which need several existing primitives may use this entry point.
-  // Await all operations on client before returning, and never retain it.
+  // Await all operations and clean up subscriptions before returning. Use
+  // invokeOnClient for normal RPCs and never retain the borrowed client.
   async function withClient({ autoStart = false, signal } = {}, action) {
     const slot = await checkout(signal);
-    let rejectCancelled;
+    let connection, rejectCancelled;
     const interruption = new Promise((_, reject) => { rejectCancelled = reject; });
     const cancel = () => {
+      connection?.abort();
       discard(slot);
       rejectCancelled(new BridgeError('DISCONNECTED', 'Cancelled. Read the session before retrying input.'));
     };
@@ -267,7 +272,8 @@ export function createBridgePool({ role } = {}) {
         checkAvailable(signal);
         if (!clientAlive(slot.client)) {
           discard(slot);
-          await connect(slot, autoStart, signal);
+          connection = new AbortController();
+          await connect(slot, autoStart, connection.signal);
         }
         checkAvailable(signal);
         const client = slot.client;
@@ -291,7 +297,8 @@ export function createBridgePool({ role } = {}) {
 
   async function poolInvoke(method, params = {}, options = {}) {
     try {
-      return await withClient(options, client => invokeOnClient(client, method, params, options));
+      return await withClient({ ...options, autoStart: method !== 'info' && options.autoStart },
+        client => invokeOnClient(client, method, params, options));
     } catch (error) {
       if (method === 'info') {
         const info = await unavailableBridgeInfo(error);

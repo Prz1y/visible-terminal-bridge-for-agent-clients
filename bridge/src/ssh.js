@@ -36,7 +36,8 @@ function sshError(reason) {
   return new BridgeError('SSH_UNAVAILABLE', 'Cannot reach the SSH relay. Check the alias and forced command.');
 }
 
-export async function connectSsh(role, lifecycleEvents = false) {
+export async function connectSsh(role, lifecycleEvents = false, signal) {
+  requireValue(!signal?.aborted, 'DISCONNECTED', 'Cancelled before submission.');
   checkPermissionProfile();
   const host = process.env.VTB_SSH_HOST;
   const args = sshArguments(host, process.env.VTB_SSH_CONFIG);
@@ -54,7 +55,10 @@ export async function connectSsh(role, lifecycleEvents = false) {
   stream.once('close', () => {
     if (child.exitCode === null && child.signalCode === null) child.kill();
   });
+  const cancel = () => stream.destroy();
+  signal?.addEventListener('abort', cancel, { once: true });
   try {
+    requireValue(!signal?.aborted, 'DISCONNECTED', 'Cancelled before submission.');
     client.hello = await client.request('hello', {
       minProtocol: protocol, maxProtocol: protocol, role, lifecycleEvents,
       permissionProfile: process.env.CODEX_PERMISSION_PROFILE ?? null,
@@ -67,13 +71,17 @@ export async function connectSsh(role, lifecycleEvents = false) {
     requireValue((pinned === undefined || pinned === brokerInstanceId) &&
       (runtime === undefined || runtime === runtimeId), 'STALE_INSTANCE', 'The selected remote instance changed.');
     client.sshHost = host;
-    // No input retry on stream loss. Each invocation owns just this SSH child.
+    // No input retry on stream loss. This connection owns its SSH child.
     client.close = () => stream.destroy();
+    requireValue(!signal?.aborted, 'DISCONNECTED', 'Cancelled before submission.');
     return client;
   } catch (error) {
     stream.destroy();
+    requireValue(!signal?.aborted, 'DISCONNECTED', 'Cancelled before submission.');
     if (['STATE_UNKNOWN', 'DISCONNECTED', 'REQUEST_TIMEOUT'].includes(error.code)) throw sshError(stderr);
     throw error;
+  } finally {
+    signal?.removeEventListener('abort', cancel);
   }
 }
 
@@ -86,11 +94,13 @@ export function serveRelay(input, output, connectLocal) {
   const pending = new Set();
   let client;
   let negotiating = false;
+  const loginAbort = new AbortController();
   const handshake = setTimeout(() => stream.destroy(), 12000);
   stream.once('end', () => stream.destroy());
   peer.once('closed', () => {
     clearTimeout(handshake);
-    client?.close();
+    loginAbort.abort();
+    client?.peer.socket.destroy();
   });
 
   async function login(message) {
@@ -106,13 +116,13 @@ export function serveRelay(input, output, connectLocal) {
     try {
       // Authenticate the issued role before narrowing it. Reject even an
       // operator credential presented with an observer role request.
-      local = await connectLocal(undefined, lifecycleEvents);
+      local = await connectLocal(undefined, lifecycleEvents, loginAbort.signal);
       const initial = local.hello;
       requireValue(initial.access.role !== 'control', 'FORBIDDEN', 'A delegated credential is required.');
       if (role && role !== initial.access.role) {
         requireValue(role === 'observer', 'FORBIDDEN', 'The requested role exceeds the grant.');
         local.close();
-        local = await connectLocal('observer', lifecycleEvents);
+        local = await connectLocal('observer', lifecycleEvents, loginAbort.signal);
         requireValue(local.hello.access.principalId === initial.access.principalId &&
           local.hello.brokerInstanceId === initial.brokerInstanceId, 'STALE_INSTANCE', 'Remote grant changed.');
       }

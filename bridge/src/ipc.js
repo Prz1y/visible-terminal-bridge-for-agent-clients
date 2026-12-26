@@ -69,7 +69,12 @@ export function requireLocalOperator() {
     'FORBIDDEN', 'Only a local operator can perform this action.');
 }
 
-async function windowsSecurity(mode, credential) {
+function checkConnectionCancellation(signal) {
+  requireValue(!signal?.aborted, 'DISCONNECTED', 'Cancelled before submission.');
+}
+
+async function windowsSecurity(mode, credential, signal) {
+  checkConnectionCancellation(signal);
   const powershell = path.join(process.env.SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
   const args = ['-NoProfile', '-NonInteractive', '-File', helper, '-Mode', mode, '-Directory', runtimeDirectory,
     '-PipeName', path.win32.basename(endpoint)];
@@ -78,6 +83,7 @@ async function windowsSecurity(mode, credential) {
   const preparing = mode === 'Prepare';
   const controller = new AbortController();
   const expire = () => controller.abort();
+  signal?.addEventListener('abort', expire, { once: true });
   let phase = preparing ? 'PowerShell startup' : mode;
   let timer = setTimeout(expire, preparing ? powershellStartupMs : windowsSecurityMs);
   try {
@@ -97,9 +103,11 @@ async function windowsSecurity(mode, credential) {
       timer = setTimeout(expire, windowsSecurityMs);
     });
     const { stdout } = await command;
+    checkConnectionCancellation(signal);
     controller.signal.throwIfAborted();
     if (preparing && (!markerSeen || stdout.trim() !== prepareMarker)) throw new Error('Missing preparation marker');
   } catch (error) {
+    checkConnectionCancellation(signal);
     if (controller.signal.aborted) {
       throw new BridgeError('UNSAFE_RUNTIME', `Windows ${phase} timed out. Access denied.`);
     }
@@ -107,6 +115,7 @@ async function windowsSecurity(mode, credential) {
     throw new BridgeError('UNSAFE_RUNTIME', `Windows ${mode} could not verify private runtime or named pipe access.`);
   } finally {
     clearTimeout(timer);
+    signal?.removeEventListener('abort', expire);
   }
 }
 
@@ -123,14 +132,16 @@ export async function verifyPath(file, kind, optional = false) {
   return true;
 }
 
-export async function prepareRuntimeDirectory() {
+export async function prepareRuntimeDirectory(signal) {
   requireLocalOperator();
+  checkConnectionCancellation(signal);
   await fs.mkdir(runtimeDirectory, { recursive: true, mode: 0o700 });
   await verifyPath(runtimeDirectory, 'directory');
   for (const file of [registrationPath, operatorPath, path.join(runtimeDirectory, 'broker.log')]) {
     await verifyPath(file, 'file', true);
   }
-  if (windows) await windowsSecurity('Prepare', operatorPath);
+  if (windows) await windowsSecurity('Prepare', operatorPath, signal);
+  checkConnectionCancellation(signal);
 }
 
 export async function secureEndpoint() {
@@ -178,8 +189,10 @@ export async function readRegistration() {
   return registration;
 }
 
-async function readCredentials() {
+async function readCredentials(signal) {
+  checkConnectionCancellation(signal);
   const registration = await readRegistration();
+  checkConnectionCancellation(signal);
   const pin = process.env.VTB_BROKER_INSTANCE_ID;
   requireValue(pin === undefined || pin === registration?.brokerInstanceId && !processGone(registration.pid),
     'STALE_INSTANCE', 'The selected broker instance is unavailable. Inspect the runtime before reconnecting.');
@@ -201,7 +214,7 @@ async function readCredentials() {
     file = path.join(runtimeDirectory, 'client-' + binding.principalId + '.json');
   }
   const exists = await verifyPath(file, 'file', true);
-  if (windows) await windowsSecurity('Check', file);
+  if (windows) await windowsSecurity('Check', file, signal);
   else requireValue(await verifyPath(endpoint, 'socket', true), 'BROKER_UNAVAILABLE', 'The local broker socket is missing.');
   requireValue(exists, 'AUTHENTICATION_FAILED', 'No client credential.');
   const credential = await readJSON(file);
@@ -209,6 +222,7 @@ async function readCredentials() {
     'AUTHENTICATION_FAILED', 'Invalid client credential.');
   requireValue(credential.bindingId === binding?.bindingId && (!binding || credential.principalId === binding.principalId),
     'AUTHENTICATION_FAILED', 'The credential does not match this binding.');
+  checkConnectionCancellation(signal);
   return { credential: { principalId: credential.principalId, token: credential.token }, registration, binding };
 }
 
@@ -369,11 +383,15 @@ export class BridgeClient extends EventEmitter {
   }
 }
 
-async function connectExisting(role, lifecycleEvents = false) {
-  const { credential, registration, binding } = await readCredentials();
+async function connectExisting(role, lifecycleEvents = false, signal) {
+  const { credential, registration, binding } = await readCredentials(signal);
+  checkConnectionCancellation(signal);
   const socket = net.createConnection(endpoint);
   const client = new BridgeClient(new JsonPeer(socket), registration);
+  const cancel = () => socket.destroy();
+  signal?.addEventListener('abort', cancel, { once: true });
   try {
+    checkConnectionCancellation(signal);
     await new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         finish(new BridgeError('BROKER_UNAVAILABLE', 'The local broker connection timed out.'));
@@ -401,18 +419,23 @@ async function connectExisting(role, lifecycleEvents = false) {
       client.hello.access.role === (role ?? binding.policy.role) && client.hello.access.displayName === binding.policy.displayName &&
       client.hello.access.requireConversation === binding.policy.requireConversation,
     'FORBIDDEN', 'Unexpected managed identity.');
+    checkConnectionCancellation(signal);
     return client;
   } catch (error) {
     socket.destroy();
+    checkConnectionCancellation(signal);
     if (['STATE_UNKNOWN', 'DISCONNECTED', 'REQUEST_TIMEOUT'].includes(error.code) && processGone(registration.pid)) {
       throw new BridgeError('BROKER_UNAVAILABLE', 'The registered broker exited during connection.');
     }
     throw error;
+  } finally {
+    signal?.removeEventListener('abort', cancel);
   }
 }
 
-async function startBroker(role, lifecycleEvents) {
-  await prepareRuntimeDirectory();
+async function startBroker(role, lifecycleEvents, signal) {
+  await prepareRuntimeDirectory(signal);
+  checkConnectionCancellation(signal);
   const logPath = path.join(runtimeDirectory, 'broker.log');
   const log = openSync(logPath, 'a', 0o600);
   let child, failed;
@@ -434,13 +457,14 @@ async function startBroker(role, lifecycleEvents) {
     // Even if our contender has failed, another authorized starter may have
     // published the winning broker. Probe before honoring that failure.
     try {
-      return await connectExisting(role, lifecycleEvents);
+      return await connectExisting(role, lifecycleEvents, signal);
     } catch (error) {
       if (error.code !== 'BROKER_UNAVAILABLE') throw error;
       if (failed) break;
       await new Promise(resolve => setTimeout(resolve, Math.min(100, Math.max(0, deadline - performance.now()))));
     }
   }
+  checkConnectionCancellation(signal);
   throw new BridgeError('BROKER_START_FAILED', 'No healthy broker. Check the private broker.log and run start --foreground in an approved persistent operator terminal.');
 }
 
@@ -451,18 +475,19 @@ export async function runRelay() {
   return serveRelay(process.stdin, process.stdout, connectExisting);
 }
 
-export async function connectBridge({ role, autoStart = false, lifecycleEvents = false } = {}) {
+export async function connectBridge({ role, autoStart = false, lifecycleEvents = false, signal } = {}) {
+  checkConnectionCancellation(signal);
   checkPermissionProfile();
   if (process.env.VTB_SSH_HOST !== undefined) {
     requireValue(!managed, 'FORBIDDEN', 'Managed bindings are local only.');
     const { connectSsh } = await import('./ssh.js');
-    return connectSsh(role, lifecycleEvents);
+    return connectSsh(role, lifecycleEvents, signal);
   }
   try {
-    return await connectExisting(role, lifecycleEvents);
+    return await connectExisting(role, lifecycleEvents, signal);
   } catch (error) {
     if (delegated || process.env.VTB_BROKER_INSTANCE_ID !== undefined || !autoStart || error.code !== 'BROKER_UNAVAILABLE') throw error;
-    return startBroker(role, lifecycleEvents);
+    return startBroker(role, lifecycleEvents, signal);
   }
 }
 
