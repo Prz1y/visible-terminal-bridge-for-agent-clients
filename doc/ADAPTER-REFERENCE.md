@@ -21,8 +21,8 @@ Use this when adding VTB to an agent framework, desktop app or tool runner. This
 | `focus` / `close-view` | `terminal_focus` / `terminal_close_view` | `focus` / `close-view` | Target a viewId. |
 | `read` / `wait` | `terminal_snapshot` / `terminal_wait` | `snapshot` / `wait` | Select full, structured, incremental or literal wait. |
 | `events` | `terminal_events` | `subscribe` / `unsubscribe` | Bounded adapter wait or a persistent protocol subscription. |
-| `acquire` / `renew` / `release` | `terminal_acquire` / `terminal_renew` / `terminal_release` | `acquire` / `renew` / `release` | A lease belongs to one principal. |
-| `line` / `text` / `key` | `terminal_input` | `input` | Send exactly one of line, text or keys. |
+| `acquire` / `renew` / `release` | `terminal_acquire` / `terminal_renew` / `terminal_release` | `acquire` / `renew` / `release` | A lease belongs to one principal. `acquire` accepts optional `includeSnapshot` (`--include-snapshot`) and `history` (`--history`). |
+| `line` / `text` / `key` | `terminal_input` | `input` | Send exactly one of line, text or keys. Request post-match quiet with `settleQuietMs` or `--settle-quiet-ms`. |
 | `operation-status` | `terminal_operation_status` | `operation-status` | Query an input UUID as the submitting principal. |
 | `output` | `terminal_output` | `output` | Read captured bytes. Saving to a file is a CLI action. |
 | `secret-status` | `terminal_secret_status` | `secret-status` | Query reference status only. |

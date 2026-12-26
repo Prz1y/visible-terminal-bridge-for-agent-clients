@@ -200,6 +200,19 @@ await isolated(async ({ peer, hello, info }) => {
   await reconnected.call('input', blind);
   await seen('COUNT_12_L');
   console.log('PASS an old wait cannot acknowledge a later acquisition by the same conversation');
+
+  // acquire({ includeSnapshot: true }) satisfies SCREEN_REQUIRED atomically
+  // after a previous holder, while omitting it still enforces SCREEN_REQUIRED.
+  await reconnected.call('release', { ...mine, lease: leaseAfterWait.lease });
+  const atomic = await reconnected.call('acquire', { ...owner, ...mine, includeSnapshot: true });
+  assert.equal(atomic.snapshot.pid, pid);
+  assert.equal(atomic.snapshot.control.generation, atomic.control.generation);
+  await reconnected.call('input', {
+    ...mine, lease: atomic.lease, expectRevision: atomic.snapshot.revision, text: 'M',
+  });
+  await seen('COUNT_13_M');
+  await reconnected.call('release', { ...mine, lease: atomic.lease });
+  console.log('PASS acquire.includeSnapshot satisfies SCREEN_REQUIRED atomically with returned revision');
 });
 
 // A broker-wide opt-out protects even a manual client with no preference.

@@ -41,8 +41,9 @@ this model. Device queries are answered by the broker's parser only.
 An optional `history` count of 1–1000 requires `history` permission and
 returns the last available scrollback text lines with a full viewport.
 It cannot populate a later caller's history through the snapshot cache.
-`wait` and input `observe` use the same text screen. A match, echo, quiet
-interval or revision change says nothing about command success.
+`wait` and input `observe` use the same text screen, joining soft-wrapped rows
+(`wrapped: true`) logically without artificial newlines when matching text. A
+match, echo, quiet interval or revision change says nothing about command success.
 
 For an [agent grant requiring a conversation](ACCESS.md#shared-agent-grants),
 include `conversationId` on `snapshot` and `wait`. Subscription events cannot
@@ -83,7 +84,7 @@ An empty change list is valid. Style changes alone can replace rows.
 Text-only `snapshot` omits the grid and cell changes.
 
 Pass `since` only for a retained model of the same session and instance.
-The cache holds up to eight revisions and fewer for large grids. Resize,
+The cache holds up to 32 revisions and fewer for large grids. Resize,
 buffer switching, history requests, privacy transitions, a text-only base
 for a rich request or a missing revision force a full response. A reconnect
 starts a new event sequence. After a sequence gap or wrong base, discard

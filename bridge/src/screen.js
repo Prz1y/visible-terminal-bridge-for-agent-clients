@@ -92,6 +92,10 @@ export function styledLine(row, cols = Infinity) {
   return render(row, cols, true);
 }
 
+// Keep soft-wrap metadata private to the cached frame. Snapshots still
+// report physical rows so delta positions and cursor coordinates stay valid.
+const wrappedRows = new WeakMap();
+
 export class ScreenState {
   constructor(terminal) {
     this.terminal = terminal;
@@ -133,7 +137,13 @@ export class ScreenState {
     if (this.matchText?.revision !== revision) {
       const screen = this.cache.get(revision) ?? (!cachedOnly && this.read(revision, false, false));
       if (!screen) return undefined;
-      this.matchText = { revision, value: screen.lines.join('\n') };
+      const wrapped = wrappedRows.get(screen);
+      let value = '';
+      for (const [row, line] of screen.lines.entries()) {
+        if (row && !wrapped[row]) value += '\n';
+        value += line;
+      }
+      this.matchText = { revision, value };
     }
     const { value } = this.matchText;
     let count = 0;
@@ -159,9 +169,11 @@ export class ScreenState {
       lines: [],
     };
     if (structured) screen.grid = [];
+    const wrapped = [];
     const scratch = active.getNullCell();
     for (let row = 0; row < rows; row++) {
       const line = active.getLine(active.baseY + row);
+      wrapped.push(Boolean(line.isWrapped));
       if (structured) {
         const parsed = readRow(line, cols, scratch);
         screen.grid.push(parsed);
@@ -170,10 +182,11 @@ export class ScreenState {
         screen.lines.push(textLine(line, scratch));
       }
     }
+    wrappedRows.set(screen, wrapped);
     if (!retain) return screen;
     this.cache.set(revision, screen);
     // A maximally sized terminal retains fewer historical frames.
-    const limit = Math.min(8, Math.floor(1000000 / (rows * cols)));
+    const limit = Math.min(32, Math.floor(1000000 / (rows * cols)));
     while (this.cache.size > limit) this.cache.delete(this.cache.keys().next().value);
     return screen;
   }

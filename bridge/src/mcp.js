@@ -8,7 +8,7 @@ import * as z from 'zod/v4';
 import { BridgeError } from './errors.js';
 import { implementation } from './ipc.js';
 import { invoke } from './adapter.js';
-import { contract, inputFields, uuid } from './protocol.js';
+import { acquireFields, contract, inputFields, uuid } from './protocol.js';
 
 // Keep the UUID validator and JSON Schema format. Repeating its full regex
 // in every tool definition is expensive for clients that preload tools.
@@ -58,7 +58,7 @@ export async function runMcp(args = []) {
   const role = values['allow-write'] ? 'agent' : 'observer';
   const server = new McpServer(implementation);
   const adjustable = new Set(['terminal_list', 'terminal_snapshot', 'terminal_wait', 'terminal_events',
-    'terminal_logs', 'terminal_replay', 'terminal_create', 'terminal_input', 'terminal_close']);
+    'terminal_logs', 'terminal_replay', 'terminal_create', 'terminal_acquire', 'terminal_input', 'terminal_close']);
   function register(name, config, handler) {
     if (values.compact) {
       const schema = { ...config.inputSchema };
@@ -153,8 +153,8 @@ export async function runMcp(args = []) {
       inputSchema: contract['close-view'].params.shape,
     }, params => call('close-view', params));
     register('terminal_acquire', {
-      description: 'Acquire once when available. Keep the lease and read before writing. Use one conversationId UUID per chat on reads, writes, status, renewal, release and close.',
-      inputSchema: { session, ...contract.acquire.params.omit({ session: true, agent: true }).shape },
+      description: 'Acquire once when available. Use includeSnapshot=true and inspect the screen before writing. Use one conversationId UUID per chat on reads, writes, status, renewal, release and close.',
+      inputSchema: { session, ...acquireFields },
     }, params => call('acquire', { ...params, agent }));
     register('terminal_renew', {
       description: 'Renew the current unexpired lease for its generation. On rejection stop writing and read control state.',

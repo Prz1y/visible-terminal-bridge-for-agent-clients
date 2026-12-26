@@ -13,6 +13,17 @@
 
 **每次**取得租约后，都要在新代次和当前对话下通过 `snapshot` 或 `wait` 读取屏幕，检查有没有未完成的命令或提示，然后再输入。有过上一位控制者时，Broker 会强制执行此检查，包括 Agent 释放、过期或被撤销后。旁观者、其他绑定对话的读取，或上一位写入者还在等待提交时的读取都不算数。申请前已开始的等待仍可能返回屏幕，但不能让下一位写入者获得输入许可。收到 `SCREEN_REQUIRED` 时重新读取。提交时带上 `expectRevision`，可在读取和提交之间画面变化时拒绝写入。交接过程中桥接器不会自行换行或清空应用输入。
 
+### 申请租约并观察
+
+支持 `acquire.includeSnapshot` 时，传 `includeSnapshot: true` 或使用 CLI `acquire --include-snapshot`，
+可在同一份租约回执里取回画面。非零 `history` 需要历史读取权限。先检查未提交的输入和当前提示。
+上一位写入者仍有按键在途时，收到 `SCREEN_REQUIRED` 后重读屏幕。
+
+文本匹配会拼接自动折行，保留真实换行。支持 `input.settleQuietMs` 时，
+可在 `observe.text` 旁设置 `settleQuietMs`（100–2000 毫秒），CLI 使用 `--until TEXT --settle-quiet-ms MS`。
+匹配后等待输出稳定。若先达到总时限或会话结束，仍保留 `matched` 且 `settled: false`。
+观察到文字只证明该文字出现过，选择命令回显中没有的标记。
+
 ## 多个对话共用一个客户端
 
 每个对话生成独立的 UUID，同一对话跨调用和重连保持不变。支持 `create.conversationId` 的版本创建会话时也要带上它。在 `acquire`、`snapshot`、`wait`、`input`、`renew`、`release`、`operation-status` 和 Agent 的 `close` 中使用同一 `conversationId`。即使持有原令牌，省略或变更绑定的 ID 也无法使用该租约。读取权限仍由授权决定。Broker 不在控制状态、回复、事件或审计元数据中公开对话 ID。调用方提供的 ID 用于协调互相配合的对话。独立访问或撤销需要[分别授权](ACCESS.zh-CN.md)。同一 UUID 不区分大小写。

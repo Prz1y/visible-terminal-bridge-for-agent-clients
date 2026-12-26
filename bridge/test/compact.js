@@ -171,6 +171,14 @@ await isolated(async ({ cli, env, info, peer, hello }) => {
     const { id: session } = await cli('new', '--name', 'compact', '--capture-output', '--program', process.execPath, '--', '-e', program);
     const target = { session };
     assert.ok((await cli('wait', session, '--text', 'READY')).matched);
+    const acquiredCompact = await compact.call('acquire', { session, includeSnapshot: true });
+    assert.ok(acquiredCompact.snapshot.lineBlocks);
+    sameScreen(await standard.call('snapshot', target), acquiredCompact.snapshot);
+    await compact.call('release', { session, lease: acquiredCompact.lease });
+    const acquiredRaw = await compact.call('acquire', { session, includeSnapshot: true, compact: false });
+    assert.ok(Array.isArray(acquiredRaw.snapshot.lines) && !acquiredRaw.snapshot.lineBlocks);
+    assert.deepEqual(acquiredRaw.snapshot, await standard.call('snapshot', target));
+    await compact.call('release', { session, lease: acquiredRaw.lease });
     const { lease, control: { generation } } = await compact.call('acquire', target);
     const base = await standard.call('snapshot', { session, structured: true });
     assert.equal(base.control.generation, generation);

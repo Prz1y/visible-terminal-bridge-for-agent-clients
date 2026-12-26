@@ -21,8 +21,8 @@
 | `focus` / `close-view` | `terminal_focus` / `terminal_close_view` | `focus` / `close-view` | 操作目标是 viewId。 |
 | `read` / `wait` | `terminal_snapshot` / `terminal_wait` | `snapshot` / `wait` | 读取完整画面、结构化网格、增量或等待指定文字。 |
 | `events` | `terminal_events` | `subscribe` / `unsubscribe` | 适配器调用有等待上限，协议订阅可以保持连接。 |
-| `acquire` / `renew` / `release` | `terminal_acquire` / `terminal_renew` / `terminal_release` | `acquire` / `renew` / `release` | 租约属于一个授权身份。 |
-| `line` / `text` / `key` | `terminal_input` | `input` | line、text、keys 三选一。 |
+| `acquire` / `renew` / `release` | `terminal_acquire` / `terminal_renew` / `terminal_release` | `acquire` / `renew` / `release` | 租约属于一个授权身份。`acquire` 支持可选的 `includeSnapshot`（`--include-snapshot`）和 `history`（`--history`）。 |
+| `line` / `text` / `key` | `terminal_input` | `input` | line、text、keys 三选一。 按需在匹配后等待静默，指定 `settleQuietMs` 或 `--settle-quiet-ms`。 |
 | `operation-status` | `terminal_operation_status` | `operation-status` | 用提交时的身份查询输入 UUID。 |
 | `output` | `terminal_output` | `output` | 按字节位置读取捕获内容。写本地文件由 CLI 完成。 |
 | `secret-status` | `terminal_secret_status` | `secret-status` | 只能查引用状态。 |

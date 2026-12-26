@@ -342,7 +342,19 @@ async function dispatch(context, method, params, brokerInstanceId) {
     case 'acquire': {
       const session = sessionFor(params.session);
       if (session.envRecipient) session.requireDisclosure(context);
-      return session.acquire(agentLabel(context, params.agent), principalId, params.ttlMs, params.conversationId);
+      const agent = agentLabel(context, params.agent);
+      if (!params.includeSnapshot) return session.acquire(agent, principalId, params.ttlMs, params.conversationId);
+
+      // Drain pending output first. Publish the lease and its screen together,
+      // with no await in which a takeover could make one of them stale.
+      const writing = session.input.writing;
+      await session.disclose(context, () => session.pending);
+      revalidate(session);
+      session.requireDisclosure(context);
+      const acquired = session.acquire(agent, principalId, params.ttlMs, params.conversationId);
+      const snapshot = session.readSnapshot({ history: params.history });
+      if (!writing && allowed(context, 'input')) session.observed(principalId, session.control, params.conversationId);
+      return { ...acquired, snapshot };
     }
     case 'renew':
       return sessionFor(params.session).renew(params, principalId);

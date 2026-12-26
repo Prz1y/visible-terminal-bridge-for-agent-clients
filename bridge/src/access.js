@@ -62,6 +62,10 @@ export function authorize(context, method, params, findView) {
   }
   if (method === 'logs' && !allowed(context, params.recording ? 'recording' : 'audit')) deny();
   if (method === 'snapshot' && params.history && !allowed(context, 'history')) deny();
+  if (method === 'acquire' && params.includeSnapshot) {
+    if (!allowed(context, 'read')) deny();
+    if (params.history && !allowed(context, 'history')) deny();
+  }
   if (method === 'create' && params.captureOutput && !allowed(context, 'history')) deny();
   if (method === 'create' && Object.keys(params.envRefs || {}).length && !allowed(context, 'secret-use')) deny();
   if (method === 'attach' && params.viewId && context.access.principalId !== operatorId) deny();

@@ -14,9 +14,9 @@ const auditKey = randomBytes(32);
 
 function validateObservation(options) {
   requireValue(options && typeof options === 'object' && !Array.isArray(options) &&
-    Object.keys(options).every(key => ['text', 'timeoutMs', 'quietMs', 'exit'].includes(key)),
+    Object.keys(options).every(key => ['text', 'timeoutMs', 'quietMs', 'exit', 'settleQuietMs'].includes(key)),
   'INVALID_WAIT', 'Specify observation options: text, quietMs or exit, and timeoutMs.');
-  const { text, timeoutMs = 10000, quietMs, exit } = options;
+  const { text, timeoutMs = 10000, quietMs, exit, settleQuietMs } = options;
   requireValue(exit === undefined || exit === true && text === undefined && quietMs === undefined,
     'INVALID_WAIT', 'Use exit alone to observe process termination.');
   requireValue(text === undefined || typeof text === 'string' && text.length > 0,
@@ -26,6 +26,9 @@ function validateObservation(options) {
   requireValue(quietMs === undefined || text === undefined && Number.isInteger(quietMs) &&
     quietMs > 0 && quietMs < timeoutMs,
   'INVALID_WAIT', 'Use either text or a positive quiet interval shorter than the timeout.');
+  requireValue(settleQuietMs === undefined || text !== undefined && Number.isInteger(settleQuietMs) &&
+    settleQuietMs >= 100 && settleQuietMs <= 2000,
+  'INVALID_WAIT', 'Use settleQuietMs (100 to 2000 ms) only with text observation.');
 }
 
 export function validateSize(cols, rows) {
@@ -525,7 +528,7 @@ export class TerminalSession extends EventEmitter {
     return { matched: reason === 'matched', reason: reason.replace('session-', ''), snapshot };
   }
 
-  observeScreen({ text, timeoutMs = 10000, quietMs, exit }, afterRevision, signal, preferDelta = false, beforeMatches) {
+  observeScreen({ text, timeoutMs = 10000, quietMs, exit, settleQuietMs }, afterRevision, signal, preferDelta = false, beforeMatches) {
     requireValue(!this.privateView, 'PRIVATE_SESSION', 'Private interaction cannot be observed.');
     // A later revision can be a cursor blink or an unrelated redraw. Count
     // visible occurrences so scrolling a previous result cannot match it again.
@@ -535,7 +538,7 @@ export class TerminalSession extends EventEmitter {
         this.display.matchCount(this.revision, text);
     }
     return new Promise((resolve, reject) => {
-      let timer, quietTimer;
+      let timer, quietTimer, matched = false;
       const cleanup = () => {
         clearTimeout(timer);
         clearTimeout(quietTimer);
@@ -543,17 +546,23 @@ export class TerminalSession extends EventEmitter {
         this.off('privacy', restricted);
         signal?.removeEventListener('abort', abort);
       };
-      const finish = reason => {
+      const finish = (reason, settled = false) => {
         cleanup();
-        resolve({ reason, snapshot: this.screen(preferDelta ? afterRevision : undefined) });
+        const snapshot = this.screen(preferDelta ? afterRevision : undefined);
+        resolve({ reason, snapshot, ...(settleQuietMs !== undefined && { settled }) });
       };
       const check = () => {
         clearTimeout(quietTimer);
         const changed = afterRevision === undefined || this.revision > afterRevision;
-        if (text !== undefined) {
+        if (text !== undefined && !matched) {
           const count = this.display.matchCount(this.revision, text);
-          if (changed && count > (beforeMatches ?? 0)) return finish('matched');
+          matched = changed && count > (beforeMatches ?? 0);
           beforeMatches = count;
+        }
+        if (matched) {
+          if (!settleQuietMs || this.ended) return finish('matched');
+          quietTimer = setTimeout(() => finish('matched', true), settleQuietMs);
+          return;
         }
         if (this.status === 'exited') {
           finish('session-exited');
@@ -575,7 +584,7 @@ export class TerminalSession extends EventEmitter {
       this.on('screen', check);
       this.once('privacy', restricted);
       signal?.addEventListener('abort', abort, { once: true });
-      timer = setTimeout(() => finish('timeout'), timeoutMs);
+      timer = setTimeout(() => finish(matched ? 'matched' : 'timeout'), timeoutMs);
       if (signal?.aborted) abort();
       else check();
     });

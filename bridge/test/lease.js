@@ -332,3 +332,44 @@ test('a marker that disappears and returns is fresh; an evicted base cannot prov
   session.display.clear();
   assert.equal((await session.waitFor({ text: 'READY', afterRevision: revision, timeoutMs: 40 })).reason, 'timeout');
 });
+
+test('settleQuietMs waits for prompt settle and never downgrades a match to timeout', async t => {
+  const { session, agent } = fixture(t);
+  const print = async data => { session.enqueueOutput(data); await session.pending; };
+  await print('$ ');
+  session.pty.write = async () => {
+    await print('processing\r\n');
+    setTimeout(() => session.enqueueOutput('SETTLE_OK\r\n'), 20);
+    setTimeout(() => session.enqueueOutput('PROMPT_READY$ '), 70);
+  };
+  const operationId = randomUUID();
+  const settled = await agent({
+    operationId, text: undefined, line: 'run',
+    observe: { text: 'SETTLE_OK', settleQuietMs: 150, timeoutMs: 3000 },
+  });
+  assert.equal(settled.reason, 'matched');
+  assert.equal(settled.settled, true);
+  await assert.rejects(agent({
+    operationId, text: undefined, line: 'run',
+    observe: { text: 'SETTLE_OK', settleQuietMs: 180, timeoutMs: 3000 },
+  }), { code: 'OPERATION_CONFLICT' });
+  assert.ok(settled.snapshot.lines.join('\n').includes('PROMPT_READY$ '));
+
+  // Continuous output after match exceeds overall timeoutMs -> must still return 'matched'.
+  let noise;
+  session.pty.write = async () => {
+    await print('BOUND_OK\r\n');
+    noise = setInterval(() => session.enqueueOutput('.'), 40);
+  };
+  try {
+    const bounded = await agent({
+      text: undefined, line: 'run',
+      observe: { text: 'BOUND_OK', settleQuietMs: 300, timeoutMs: 220 },
+    });
+    assert.equal(bounded.reason, 'matched');
+    assert.equal(bounded.settled, false);
+    assert.ok(bounded.snapshot.lines.join('\n').includes('BOUND_OK'));
+  } finally {
+    clearInterval(noise);
+  }
+});

@@ -15,7 +15,7 @@ function operationKey(principalId, operationId, conversationId) {
 function fingerprint({ lease, generation, line, text, keys, expectRevision, observe }) {
   return createHash('sha256').update(JSON.stringify([
     lease, generation, line, text, keys, expectRevision,
-    observe && [observe.text, observe.timeoutMs, observe.quietMs, observe.exit],
+    observe && [observe.text, observe.timeoutMs, observe.quietMs, observe.exit, observe.settleQuietMs],
   ])).digest('hex');
 }
 

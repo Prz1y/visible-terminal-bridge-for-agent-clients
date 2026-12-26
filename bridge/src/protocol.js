@@ -47,6 +47,7 @@ const version = z.int().positive();
 const timeoutMs = z.int().min(1).max(300000).optional();
 const size = object({ cols: z.int().min(2).max(1000), rows: z.int().min(1).max(500) });
 const target = object({ session: uuid });
+const historyLines = count.max(1000);
 // Per call because a single MCP adapter may serve several conversations.
 const conversationId = uuid.optional();
 const viewTarget = object({ viewId: uuid });
@@ -107,8 +108,9 @@ const full = screen.extend({ lines: strings });
 const delta = { incremental: z.literal(true), baseRevision: count };
 const liveDelta = { ...delta, scrollUp: z.int().positive().optional() };
 const change = object({ row: count, text: string });
+const fullSnapshot = full.extend({ incremental: z.literal(false), history: strings.optional(), grid: grid.optional() });
 const snapshot = z.union([
-  full.extend({ incremental: z.literal(false), history: strings.optional(), grid: grid.optional() }),
+  fullSnapshot,
   screen.extend({ ...liveDelta, changes: z.array(change.extend({ cells: row.optional() })) }),
 ]);
 const richSnapshot = z.union([
@@ -141,6 +143,7 @@ export const auditEntry = z.discriminatedUnion('event', [
   ]) }),
 ]);
 const ttlMs = z.int().min(1000).max(3600000).optional();
+export const acquireFields = { conversationId, ttlMs, includeSnapshot: flag.optional(), history: historyLines.optional() };
 const receipt = object({ submitted: z.literal(true), session: uuid, revision: count, operationId: uuid.optional() });
 const operation = target.extend({ operationId: uuid });
 // Only requested observations with a known base can return a text patch.
@@ -148,10 +151,11 @@ const operation = target.extend({ operationId: uuid });
 const preferDelta = z.literal(true).optional();
 const observationScreen = z.union([full, screen.extend({ ...liveDelta, changes: z.array(change) })]);
 const observed = receipt.extend({
-  beforeRevision: count, reason: z.enum(['matched', 'observed', 'quiet', 'session-exited', 'session-lost', 'timeout']), snapshot: observationScreen,
+  beforeRevision: count, settled: flag.optional(), reason: z.enum(['matched', 'observed', 'quiet', 'session-exited', 'session-lost', 'timeout']), snapshot: observationScreen,
 });
 const observation = z.union([
-  object({ timeoutMs }), object({ text: label, timeoutMs }),
+  object({ timeoutMs }),
+  object({ text: label, timeoutMs, settleQuietMs: z.int().min(100).max(2000).optional() }),
   object({ quietMs: z.int().positive(), timeoutMs }), object({ exit: z.literal(true), timeoutMs }),
 ]);
 const input = target.extend({ conversationId, lease: uuid, generation: count.optional(), operationId: uuid.optional(),
@@ -208,7 +212,7 @@ export const contract = {
   output: method(target.extend({ after: count.optional(), limit: z.union([z.literal(0), count.min(4).max(262144)]).optional() }),
     target.extend({ capacityBytes: count, first: count, start: count, next: count, end: count,
       gap: flag, more: flag, text: string, status: sessionInfo.shape.status, exit: sessionInfo.shape.exit })),
-  snapshot: method(target.extend({ conversationId, since: count.optional(), history: count.max(1000).optional(),
+  snapshot: method(target.extend({ conversationId, since: count.optional(), history: historyLines.optional(),
     structured: flag.optional(), preferDelta }), snapshot),
   subscribe: method(target.extend({ since: count.optional(), preferDelta }), object({ subscriptionId: uuid, snapshot: richSnapshot })),
   unsubscribe: method(object({ subscriptionId: uuid }), object({ unsubscribed: z.literal(true) })),
@@ -217,7 +221,10 @@ export const contract = {
     object({ status: auditStatus, entries: z.array(auditEntry), next: count, more: flag, gap: flag })),
   wait: method(target.extend({ conversationId, text: label, timeoutMs, afterRevision: count.optional(), preferDelta }),
     object({ matched: flag, reason: z.enum(['matched', 'timeout', 'exited', 'lost']), snapshot: observationScreen })),
-  acquire: method(target.extend({ conversationId, agent: label, ttlMs }), object({ session: uuid, lease: uuid, control })),
+  acquire: method(z.union([
+    target.extend({ conversationId, agent: label, ttlMs, includeSnapshot: z.literal(false).optional() }),
+    target.extend({ conversationId, agent: label, ttlMs, includeSnapshot: z.literal(true), history: historyLines.optional() }),
+  ]), object({ session: uuid, lease: uuid, control, snapshot: fullSnapshot.omit({ grid: true }).optional() })),
   renew: method(target.extend({ conversationId, lease: uuid, generation: count, ttlMs }), control),
   release: method(target.extend({ conversationId, lease: uuid }), control),
   input: method(action, z.union([receipt, observed])),
@@ -246,8 +253,8 @@ export const contract = {
 export const methodNames = Object.keys(contract).filter(name => name !== 'hello');
 // Dotted names describe behavior or optional fields, never new RPC methods.
 export const capabilities = [...methodNames, 'list.details', 'logs.details', 'grant.managed',
-  'acquire.conversationId', 'input.handoff', 'create.once', 'wait.fresh', 'close-view.human',
-  'grant.requireConversation', 'create.conversationId'];
+  'acquire.conversationId', 'acquire.includeSnapshot', 'input.handoff', 'input.settleQuietMs',
+  'create.once', 'wait.fresh', 'close-view.human', 'grant.requireConversation', 'create.conversationId'];
 
 export function validateRequest(message, brokerInstanceId) {
   requireValue(envelope.safeParse(message).success, 'INVALID_REQUEST', 'Invalid request envelope.');

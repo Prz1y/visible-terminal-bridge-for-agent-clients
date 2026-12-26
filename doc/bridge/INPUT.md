@@ -49,6 +49,19 @@ still return a screen but cannot authorize the next writer. On
 Pass `expectRevision` to reject a change between that read and submission.
 The bridge never inserts a newline or clears application input on handoff.
 
+### Read during acquisition
+
+When `acquire.includeSnapshot` is available, use `includeSnapshot: true` or CLI
+`acquire --include-snapshot`. Nonzero `history` also requires the history permission.
+Inspect the returned prompt and unfinished edits. If a preceding write was still
+in flight, read the screen again on `SCREEN_REQUIRED`.
+
+Text matching joins soft wraps and preserves hard line breaks. With
+`input.settleQuietMs`, add `settleQuietMs` (100–2000 ms) to `observe.text` or
+use `--until TEXT --settle-quiet-ms MS`. A deadline or PTY exit after a match
+retains `matched` with `settled: false`. A text match only establishes that
+the text appeared. Choose a marker absent from the echoed command.
+
 ## Sharing a client across conversations
 
 Generate a fresh UUID for each conversation and keep it across calls and
