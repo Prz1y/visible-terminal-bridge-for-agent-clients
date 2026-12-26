@@ -86,9 +86,21 @@ if (process.platform !== 'win32') {
         const variable = await mcp('Write-Output $d');
         completed(variable, null, true);
         assert.equal(variable.stdout, 'caller-variable\r\n');
+        const callerScope = await mcp('Write-Output $script:d');
+        completed(callerScope, null, true);
+        assert.equal(callerScope.stdout, 'caller-variable\r\n');
+        const namedAlias = await mcp("echo -InputObject 'named-alias'");
+        completed(namedAlias, null, true);
+        assert.equal(namedAlias.stdout, 'named-alias\r\n');
         const quotedNative = await mcp(`& "${process.execPath}" -e 'process.stdout.write(JSON.stringify(process.argv.slice(1)))' 'a b' '' 'q"r'`);
         completed(quotedNative, 0, true);
         assert.deepEqual(JSON.parse(quotedNative.stdout), ['a b', '', 'q"r']);
+        const literalNative = await mcp(`${native('process.stdout.write(JSON.stringify(process.argv.slice(1)))')} value -x: arg -y:foo 0001 "$d" $script:d`);
+        completed(literalNative, 0, true);
+        assert.deepEqual(JSON.parse(literalNative.stdout), ['value', '-x:', 'arg', '-y:foo', '0001', 'caller-variable', 'caller-variable']);
+        const arrayNative = await mcp(`${native('process.stdout.write(JSON.stringify(process.argv.slice(1)))')} $paths`);
+        completed(arrayNative, null, false);
+        assert.match(arrayNative.stderr, /scalar native arguments/u);
         const nonTerminating = await mcp("Write-Error 'expected-nonterminating'");
         completed(nonTerminating, null, false);
         assert.equal(nonTerminating.stdout, '');
@@ -110,9 +122,16 @@ if (process.platform !== 'win32') {
         completed(warningOnly, null, true);
         assert.equal(warningOnly.stdout, '');
         assert.equal(warningOnly.stderr, '');
+        await mcp('Write-Output "$(Get-Date)"', {}, 'CAPTURE_UNAVAILABLE');
+        const escaped = await mcp('Write-Output "`$(literal)"');
+        completed(escaped, null, true);
+        assert.equal(escaped.stdout, '$(literal)\r\n');
         const missing = await mcp('vtb-missing-executable.exe');
         completed(missing, null, false);
         assert.match(missing.stderr, /vtb-missing-executable/u);
+        const scope = await call('input', { ...base, line: "if (!(Get-Command Assert-VtbCaptureScalar -ErrorAction SilentlyContinue)) { Write-Host ('SC'+'OPEOK') }",
+          observe: { text: 'SCOPEOK', settleQuietMs: 250, timeoutMs: 10000 } });
+        assert.equal(scope.reason, 'matched', label);
       } else {
         const builtin = await mcp('echo 中文');
         completed(builtin, 0, true);
