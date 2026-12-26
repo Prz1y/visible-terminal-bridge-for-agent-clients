@@ -99,7 +99,9 @@ For a nonsecret foreground line, add `capture`. The command still runs in the
 visible terminal. A wrapper separates output before the PTY combines it.
 Use ordinary input for full-screen, interactive, self-redirecting or background
 programs. PowerShell accepts single cmdlets or native .exe/.com invocations
-with scalar arguments in FullLanguage mode. Cmdlets produce rendered success
+with scalar arguments in FullLanguage mode. The host execution policy must
+permit the installed `capture-windows.ps1` helper. Use ordinary input to
+change variables, aliases or other state in the caller's scope. Cmdlets produce rendered success
 text and error records. Warnings, progress and host messages stay in the view.
 CMD uses a child with delayed expansion off. Use UTF-8 text for native output.
 Redirection can change buffering and color. The wrapper is visible
