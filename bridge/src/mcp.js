@@ -161,8 +161,15 @@ export async function runMcp(args = []) {
       inputSchema: named('renew'),
     }, params => call('renew', params));
     register('terminal_input', {
-      description: 'Send one input under a current lease. Save an operationId UUID before submission and use terminal_operation_status on lost replies. Read a fresh screen after handoff. Observe output separately from command success.',
-      inputSchema: { ...inputFields, session },
+      description: 'Use a lease and new operationId. For a checked foreground line add capture (split logs) or replies (guided prompts), exact UUID, generation and expectRevision. Inspect unknown outcomes before continuing.',
+      inputSchema: {
+        ...inputFields, session,
+        capture: z.enum(['bash', 'ssh-bash', 'powershell', 'cmd']).optional(),
+        replies: z.array(z.strictObject({
+          prompt: z.string().min(1).max(256).regex(/^[^\x00-\x1f\x7f-\x9f]+$/u),
+          answer: z.string().max(256).regex(/^[^\x00-\x1f\x7f-\x9f]*$/u),
+        })).min(1).max(16).optional(),
+      },
     }, (params, extra) => call('input', params, { signal: extra.signal,
       timeoutMs: params.observe ? (params.observe.timeoutMs ?? 10000) + 3000 : undefined }));
     register('terminal_release', {

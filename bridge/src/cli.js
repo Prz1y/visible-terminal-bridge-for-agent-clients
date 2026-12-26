@@ -37,7 +37,7 @@ const HELP = `Visible Terminal Bridge
   acquire SESSION --agent NAME [--ttl-ms MS] [--include-snapshot [--history N]]
   renew SESSION --lease-stdin --generation N [--ttl-ms MS]
   operation-status SESSION_ID --operation-id UUID
-  line SESSION --lease LEASE --text COMMAND [--expect REV]
+  line SESSION --lease LEASE --text COMMAND [--expect REV] [--capture bash|ssh-bash|powershell|cmd]
   text SESSION --lease LEASE (--text TEXT | --stdin) [--expect REV]
   key SESSION --lease LEASE KEY... [--expect REV]
   release SESSION --lease LEASE          Release agent control
@@ -341,7 +341,7 @@ async function main() {
         lease: STRING, text: STRING, stdin: BOOLEAN, expect: STRING,
         'lease-stdin': BOOLEAN, generation: STRING, 'operation-id': STRING,
         observe: BOOLEAN, until: STRING, quiet: STRING, 'until-exit': BOOLEAN, timeout: STRING,
-        'settle-quiet-ms': STRING,
+        'settle-quiet-ms': STRING, capture: STRING,
       });
       const session = command === 'key' ? positionals.shift() : sessionArgument(positionals);
       requireValue(session, 'INVALID_ARGUMENTS', 'Specify a session.');
@@ -358,7 +358,13 @@ async function main() {
       const settleQuietMs = integer(values['settle-quiet-ms'], 'settle-quiet-ms');
       requireValue(settleQuietMs === undefined || values.until !== undefined,
         'INVALID_ARGUMENTS', 'Use --settle-quiet-ms with --until TEXT.');
-      const observing = values.observe || values['until-exit'] || values.until !== undefined || values.quiet !== undefined;
+      if (values.capture !== undefined) {
+        requireValue(command === 'line' && values.capture && !values.observe && !values['until-exit'] &&
+          values.until === undefined && values.quiet === undefined,
+        'INVALID_ARGUMENTS', 'Use --capture only with a line and optional --timeout.');
+        params.capture = values.capture;
+      }
+      const observing = params.capture || values.observe || values['until-exit'] || values.until !== undefined || values.quiet !== undefined;
       requireValue(observing || values.timeout === undefined, 'INVALID_ARGUMENTS', 'Specify an observation mode with --timeout.');
       if (observing) {
         params.observe = { text: values.until, quietMs: integer(values.quiet, 'quiet'), exit: values['until-exit'],

@@ -9,17 +9,21 @@ import { capabilities, contract, envelope, maxPending, negotiate, protocol, requ
 // selects a broker grant. A transport hello deliberately carries no VTB token.
 const relayHello = contract.hello.params.omit({ principalId: true, token: true });
 
-export function sshArguments(host, config) {
+export function sshOptions(host, config) {
   requireValue(/^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/.test(host),
     'INVALID_ENDPOINT', 'Select an OpenSSH host alias in VTB_SSH_HOST.');
   requireValue(config === undefined || path.isAbsolute(config),
     'INVALID_ENDPOINT', 'VTB_SSH_CONFIG must be an absolute path.');
   return [
-    '-T', '-a', '-x', '-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=yes',
+    '-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=yes',
     '-o', 'ClearAllForwardings=yes', '-o', 'ControlPath=none', '-o', 'PermitLocalCommand=no',
     '-o', 'ConnectTimeout=8', '-o', 'ServerAliveInterval=15', '-o', 'ServerAliveCountMax=2',
-    ...(config === undefined ? [] : ['-F', config]), host, 'vt-bridge', 'relay',
+    ...(config === undefined ? [] : ['-F', config]),
   ];
+}
+
+export function sshArguments(host, config) {
+  return ['-T', '-a', '-x', ...sshOptions(host, config), host, 'vt-bridge', 'relay'];
 }
 
 function sshError(reason) {

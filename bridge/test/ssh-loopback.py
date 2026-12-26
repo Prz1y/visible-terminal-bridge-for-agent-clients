@@ -12,6 +12,7 @@ import uuid
 from pathlib import Path
 
 import paramiko
+from ssh_capture import run_capture
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives.serialization import Encoding, PrivateFormat, NoEncryption
 
@@ -225,6 +226,7 @@ def run(root, listener):
         cli(env, "info", error="AUTHENTICATION_FAILED")
         assert cli(remote, "read", "same")["pid"] == target["pid"]
         print("PASS two identically named sessions, separate brokers, SSH reconnect, PTY input and revocation")
+        run_capture(root, local, host, client_key, config, known, Endpoint, cli)
     finally:
         stopped.set()
         if server:

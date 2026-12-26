@@ -117,7 +117,8 @@ async function request(method, params, { role, autoStart = false, exact = false,
     }
     if (method === 'input' && params.observe?.settleQuietMs !== undefined) need('input.settleQuietMs');
     if (method === 'wait' && params.afterRevision !== undefined || params.observe?.text) need('wait.fresh');
-    if (params.session && !exact && !['forget', 'operation-status', 'logs'].includes(method)) {
+    if (params.session && !exact && !(method === 'input' && (params.capture || params.replies)) &&
+        !['forget', 'operation-status', 'logs'].includes(method)) {
       params = { ...params, session: await resolveSession(client, params.session) };
     }
     // Negotiate on the authenticated connection before submitting a write.
@@ -129,6 +130,10 @@ async function request(method, params, { role, autoStart = false, exact = false,
     }
     requireValue(!signal?.aborted, 'DISCONNECTED', 'Cancelled before submission.');
     if (method === 'events') return await nextScreen(client, params);
+    if (method === 'input' && (params.capture || params.replies)) {
+      const { assistedInput } = await import('./interactive-input.js');
+      return await assistedInput(client, params, { compact, signal });
+    }
     if ((method === 'list' || method === 'logs') && client.hello.capabilities.includes(method + '.details')) {
       params = { ...params, details: true };
     }
