@@ -148,6 +148,41 @@ def run_capture(root, local, host_key, client_key, config, known, endpoint_type,
             assert (Path(result["logs"]) / "stdout").read_bytes() == b"original"
             assert cli(env, "read", session)["pid"] == initial["snapshot"]["pid"]
             print("PASS real OpenSSH PTY client, Bash stream split, SFTP logs, command exit 6 and same active SSH session")
+            def capture(text):
+                revision = cli(env, "read", session)["revision"]
+                return cli(env, *args, "--operation-id", str(uuid.uuid4()), "--expect", str(revision),
+                           "--capture", "ssh-bash", "--text", text, stdin=lease)
+
+            def cleanup_pending(result, names):
+                directory = result.get("cleanupPending")
+                if directory:
+                    assert re.fullmatch(r"/tmp/vtb-[0-9a-f]{32}", directory), directory
+                    batch = ["cd " + directory, *("-rm " + name for name in names), "rmdir " + directory]
+                    subprocess.run(["sftp", "-q", "-b", "-", "-F", str(capture_config), "capture-shell"],
+                                   input=("\n".join(batch) + "\n").encode(), check=True, capture_output=True, timeout=15)
+
+            # Remove one captured stream while the shell owns the synthetic
+            # capture directory, so SFTP can still retrieve the status and stdout.
+            incomplete = capture('sleep 0.2; printf kept; rm -- "$_vtbd/stderr"; (exit 11)')
+            try:
+                assert incomplete["state"] == "completed" and incomplete["exitCode"] == 11, incomplete
+                assert incomplete["stdout"] == "kept" and incomplete["stderr"] is None, incomplete
+                assert not incomplete["logsComplete"] and incomplete["logError"] == "CAPTURE_TRANSFER_FAILED", incomplete
+                assert "cleanupPending" in incomplete, incomplete
+            finally:
+                cleanup_pending(incomplete, ["stdout", "stderr", "status.json", "ready"])
+            print("PASS a missing SFTP stream preserves actual exit 11 and the available local stream")
+
+            # An unrelated synthetic file prevents remote rmdir after the
+            # streams and status have been copied. The local logs are complete.
+            retained = capture('printf verified; : >"$_vtbd/cleanup-fixture"')
+            try:
+                assert retained["state"] == "completed" and retained["exitCode"] == 0, retained
+                assert retained["stdout"] == "verified" and retained["logsComplete"], retained
+                assert "cleanupPending" in retained, retained
+            finally:
+                cleanup_pending(retained, ["cleanup-fixture"])
+            print("PASS remote cleanup failure preserves the complete local capture")
         finally:
             if session:
                 cli(env, "close", session)
