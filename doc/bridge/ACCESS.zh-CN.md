@@ -19,7 +19,7 @@ $readerFile = Join-Path $directory "client-$($reader.principalId).json"
 
 通过获准的本地渠道只交付分配给该客户端的私有文件。客户端要选择同一 `VTB_RUNTIME_DIR`，并将 `VTB_CREDENTIAL_FILE` 设为凭据的绝对路径，例如 `$readerFile`。不要把密钥放进命令参数、工具调用、日志或源码库。每个凭据文件含主体 UUID 和一段用十六进制编码的 32 字节随机持有者密钥。副本也须同等保护。用操作系统权限或沙箱限制客户端读取其他凭据。
 
-在客户端通过 `node src/cli.js info` 或 `terminal_info` 检查 `access.principalId`、角色、有效权限和范围。每次 CLI 调用或 MCP 工具调用都会重新读取所选凭据。明确指定的文件缺失或无效时，访问会失败。委派客户端不能启动 Broker。MCP 默认请求 observer 角色。使用 `mcp --allow-write` 才会请求 agent 角色并提供写工具。Broker 仍可拒绝该角色或某次调用。客户端声明的配置档只能限制权限，不能增加权限。
+在客户端通过 `node src/cli.js info` 或 `terminal_info` 检查 `access.principalId`、角色、有效权限和范围。新建连接时读取所选凭据。MCP 可复用已认证的连接。要中止现有访问，请轮换或撤销授权。明确指定的文件缺失或无效时，新连接会失败。委派客户端不能启动 Broker。MCP 默认请求 observer 角色。使用 `mcp --allow-write` 才会请求 agent 角色并提供写工具。Broker 仍可拒绝该角色或某次调用。客户端声明的配置档只能限制权限，不能增加权限。
 
 在操作员终端按 UUID 轮换或撤销凭据。
 

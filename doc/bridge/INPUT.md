@@ -38,8 +38,8 @@ Never retry a rejected call without its conversation or operation ID.
   or editing key is added. A generic PTY cannot report all application edit
   buffers. Keep control if the context is unsuitable for handoff.
 
-After **each** acquisition, read the screen with `snapshot` or `wait` under
-the new generation and conversation. Check for an unfinished command or
+After **each** acquisition inspect the returned `snapshot`, or read with
+`snapshot` or `wait` under the new generation and conversation. Check for an unfinished command or
 prompt before typing. The broker enforces this after a previous owner,
 including agent release, expiry and revocation. A read by an observer,
 another bound conversation, or while the last writer's submission is still

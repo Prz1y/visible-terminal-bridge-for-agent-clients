@@ -44,14 +44,14 @@ $held.lease | vt-bridge release $id --conversation-id $chat --lease-stdin
 
 ### 采集前台命令
 
-需要分别保存两路输出时，给非敏感的 `line` 增加 `capture`。包装命令在原窗口内运行，在数据进入 PTY 前分流。全屏程序、交互问答、自行重定向和后台任务使用普通输入。重定向可能改变缓冲或颜色。包装命令可见并可能留在 Shell 历史中，避免在命令里传秘密。
+需要分别保存两路输出时，给非敏感的 `line` 增加 `capture`。包装命令在原窗口内运行，在数据进入 PTY 前分流。全屏程序、交互问答、自行重定向和后台任务使用普通输入。PowerShell 采集面向 FullLanguage 模式下的单个 cmdlet 或原生 .exe/.com 及标量参数。cmdlet 以格式化文本记录成功流和错误记录。警告、进度和宿主消息留在窗口。CMD 子进程关闭延迟展开。原生程序输出使用 UTF-8 文本。重定向可能改变缓冲或颜色。包装命令可见并可能留在 Shell 历史中，避免在命令里传秘密。
 
 | 模式 | 使用条件 |
 | --- | --- |
 | `bash` | 本机 Bash 5 或更高版本，有 `tee`。结果沿用现有 `pipefail` 设置，管道另附各段退出码。 |
 | `ssh-bash` | 在本机 PTY 中已核实的远端 Bash 5 或更高版本。给适配器设置 `VTB_CAPTURE_SSH_HOST`，指向同一台机器、同一账号且有批处理 SFTP 权限的 OpenSSH 别名。可用 `VTB_SSH_CONFIG` 指定配置文件绝对路径。 |
-| `powershell` | 本地 PowerShell。cmdlet 看 `succeeded`，外部程序看原生退出码。 |
-| `cmd` | 本地命令提示符。检查前台程序完成后的状态。 |
+| `powershell` | 本地 PowerShell 中的单次 cmdlet 或原生程序调用。cmdlet 看 `succeeded`，外部程序看原生退出码。 |
+| `cmd` | 单条命令继承当前工作目录和环境，在新的 CMD 子进程中执行。要改变当前 Shell 状态时使用普通输入。 |
 
 以已有的 Bash 会话为例。`$id` 为会话 UUID，`$chat` 为同一对话 UUID。先查看申请租约返回的画面。
 

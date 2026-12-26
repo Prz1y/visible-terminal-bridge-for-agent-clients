@@ -40,7 +40,7 @@ MCP 服务使用同一环境，从**客户端**安装目录启动。远程 info 
 
 ## 中继协议与故障处理
 
-SSH 命令沿用[协议](PROTOCOL.zh-CN.md)中有大小限制的逐行 JSON 帧和 ID。首条消息是传输层 hello，包含 `minProtocol`、`maxProtocol`、可选的 `role`、`requireCapabilities`、`lifecycleEvents` 以及真实的 `permissionProfile`。必须省略 `token` 和 `principalId`。中继用分配给它的授权在目标本地认证，可降为 observer。禁止操作员访问、自动启动和回退到本地运行目录。之后的调用遵循正常协议，包括实例保护。每次短时 CLI 或 MCP 调用都建立新 SSH 连接，查看器则保留一条连接。
+SSH 命令沿用[协议](PROTOCOL.zh-CN.md)中有大小限制的逐行 JSON 帧和 ID。首条消息是传输层 hello，包含 `minProtocol`、`maxProtocol`、可选的 `role`、`requireCapabilities`、`lifecycleEvents` 以及真实的 `permissionProfile`。必须省略 `token` 和 `principalId`。中继用分配给它的授权在目标本地认证，可降为 observer。禁止操作员访问、自动启动和回退到本地运行目录。之后的调用遵循正常协议，包括实例保护。CLI 每次建立新 SSH 连接。MCP 可以复用已认证的 SSH 连接，每条连接同时只服务一个调用。查看器单独保持连接。
 
 将 `SSH_HOST_KEY`、`SSH_AUTH_FAILED` 和 `SSH_UNAVAILABLE` 与目标 Broker 错误分别处理。shell 辅助程序不可用或 SSH 错误无法识别时，也可能返回 `SSH_UNAVAILABLE`。与操作员一起核实主机身份。断线后保留原操作 ID，重连锁定的实例，检查租约、查询操作并同步屏幕。结果未知时，先核实独立证据再采取行动。转发连接中断后，目标端 Broker 和 PTY 会继续运行。Broker 重启后需重新授权并重新核验目标。
 

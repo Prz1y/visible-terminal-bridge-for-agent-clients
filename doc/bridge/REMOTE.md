@@ -85,8 +85,9 @@ The SSH command uses the same bounded JSON-lines framing and IDs as
 `principalId`. The relay authenticates locally with its assigned grant and
 can narrow it to observer mode. Operator access, automatic startup and
 fallback to a local runtime are disabled. Subsequent calls use the normal
-protocol, including the instance guard. The client obtains a fresh SSH
-connection for each short CLI or MCP call. A viewer holds one connection.
+protocol, including the instance guard. Each CLI command opens a fresh SSH connection.
+MCP reuses authenticated SSH connections with one active call per connection.
+A viewer holds its own connection.
 
 Handle `SSH_HOST_KEY`, `SSH_AUTH_FAILED` and `SSH_UNAVAILABLE` separately from
 target broker errors. An unavailable shell helper or an unrecognized SSH error

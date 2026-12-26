@@ -114,6 +114,8 @@ Use `line` to submit, `text` to type without Enter and `key` for keys such as `l
 
 With no observation option, the receipt confirms submission only. On a timeout or a lost reply, check the operation ID and inspect the session before doing anything else. Never resend automatically.
 
+For a checked nonsecret foreground command, use `line --capture` or `terminal_input.capture` for command status and short stdout and stderr previews. Full logs stay local. For fixed prompts, enable guided replies in Details and pass `terminal_input.replies`. [Modes, permissions and receipts](CLIENTS.md#command-receipts-and-guided-replies)
+
 ## Read less, keep the evidence
 
 ```powershell

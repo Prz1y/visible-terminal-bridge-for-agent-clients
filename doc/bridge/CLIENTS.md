@@ -98,15 +98,19 @@ A passive preview cannot acknowledge a handoff.
 For a nonsecret foreground line, add `capture`. The command still runs in the
 visible terminal. A wrapper separates output before the PTY combines it.
 Use ordinary input for full-screen, interactive, self-redirecting or background
-programs. Redirection can change buffering and color. The wrapper is visible
+programs. PowerShell accepts single cmdlets or native .exe/.com invocations
+with scalar arguments in FullLanguage mode. Cmdlets produce rendered success
+text and error records. Warnings, progress and host messages stay in the view.
+CMD uses a child with delayed expansion off. Use UTF-8 text for native output.
+Redirection can change buffering and color. The wrapper is visible
 and may be retained in shell history. Keep secrets out of the command.
 
 | Mode | When to use it |
 | --- | --- |
 | `bash` | A local Bash 5+ prompt with `tee`. The receipt uses the shell's active `pipefail` policy and includes per-stage codes for pipelines. |
 | `ssh-bash` | A verified remote Bash 5+ prompt in a local PTY. Set `VTB_CAPTURE_SSH_HOST` on the adapter to a matching, authorized OpenSSH alias with batch SFTP access. Optionally set `VTB_SSH_CONFIG` to an absolute configuration path. |
-| `powershell` | Local PowerShell. Check `succeeded` for cmdlets and the native exit code for external programs. |
-| `cmd` | Local Command Prompt. Use the reported command status for the completed foreground invocation. |
+| `powershell` | One local PowerShell cmdlet or native invocation. Check `succeeded` for cmdlets and the native exit code for external programs. |
+| `cmd` | A single command in a child CMD with the current working directory and environment. Use ordinary input to change the parent shell. |
 
 For example, in an existing Bash session with a checked empty prompt, inspect
 the acquisition response first. Replace `$id` with its UUID and use the same

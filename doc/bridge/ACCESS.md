@@ -36,9 +36,9 @@ encoded as hex. Protect copies to the same standard. The operator should
 withhold access to other credential files using the surrounding OS or sandbox.
 
 Check the client's `node src/cli.js info` or `terminal_info` response for
-`access.principalId`, role, effective permissions and scopes. Each CLI invocation
-and each MCP call reads the selected credential again. An invalid or missing
-explicit file fails closed. A delegated client cannot start a broker.
+`access.principalId`, role, effective permissions and scopes. Each new connection reads the selected credential. MCP can reuse a connection
+until it closes or the broker revokes it. Rotate or revoke the grant to
+invalidate active clients. A missing or invalid explicit file blocks new connections. A delegated client cannot start a broker.
 MCP requests observer mode by default. Explicit `mcp --allow-write` requests
 agent mode and exposes write tools. The broker can deny that role or individual
 calls. A profile string can cause a denial and can never grant a permission.

@@ -58,8 +58,8 @@ environment change. Check `info` or `terminal_info` for its delegated
 identity and scope. Retire any superseded one-instance grants with
 `revoke` and discontinue scripts that issue grants at each startup.
 
-Every new CLI invocation and each MCP call resolves the binding before
-opening one authenticated, instance-pinned connection. The broker issues
+The CLI and MCP adapter resolve the binding when opening an authenticated,
+instance-pinned connection. MCP reuses live connections between calls. The broker issues
 a fresh principal and credential before publishing its registration. A
 disconnected request is never replayed. Inspect uncertain outcomes before
 issuing new input. No lease, private reference, prior observation or

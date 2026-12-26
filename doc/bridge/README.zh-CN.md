@@ -116,6 +116,8 @@ $held.lease | node $cli release $id --conversation-id $chat --lease-stdin
 
 不设置观察条件时，回执只说明输入已提交。遇到超时或连接中断，先用原操作 ID 查询状态并读屏，避免重复执行同一条命令。
 
+对于已检查的非敏感前台命令，用 `line --capture` 或 `terminal_input.capture` 返回命令状态、stdout 和 stderr 预览。完整日志保存在本机。固定提示可以在详情中开启引导应答后用 `terminal_input.replies` 处理。[模式、权限与回执](CLIENTS.zh-CN.md#命令回执与引导应答)
+
 ## 减少重复读屏
 
 ```powershell

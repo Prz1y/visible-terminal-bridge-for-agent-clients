@@ -22,7 +22,7 @@ flowchart LR
 
 - **Broker.** A local process owns the sessions, authorization, screen models and input order. Each session has one pseudoterminal (PTY), the interface that makes a shell or full-screen program behave as if a person were using a terminal. Windows uses ConPTY via a helper process. Unix uses a native PTY.
 - **Viewer.** The window renders cells and a cursor. Its status row sits outside the program screen, so an agent snapshot does not contain the shortcut bar. The first eligible interactive viewer controls the shared size. Read-only viewers can browse history without resizing the PTY.
-- **Client.** A CLI command or an MCP tool call usually opens a short-lived broker connection. The host can start a fresh process for each command. The session, lease and screen live in the broker. A persistent viewer or subscriber keeps its own connection open.
+- **Client.** CLI commands normally open a fresh connection. MCP reuses up to eight authenticated connections per adapter, one active call per connection. The host can start a fresh process for each command. The session, lease and screen live in the broker. A persistent viewer or subscriber keeps its own connection open.
 - **Transport.** Local clients use a Windows named pipe or a Unix domain socket. The broker has no public TCP listener. Standard input and output connect an MCP host to an adapter or a protocol client to a relay. The two message formats are different.
 
 | Operation | What changes | What stays alive |
