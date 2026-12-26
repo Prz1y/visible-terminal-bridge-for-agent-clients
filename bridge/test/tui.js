@@ -496,16 +496,21 @@ function makeTty(cols = 100, rows = 24) {
   for (let i = 0; i < 50 && !finishSubscribe; i++) await delay(5);
   assert.ok(finishSubscribe);
   tty.input.emit('data', '\x1b[B');
-  tty.input.emit('data', '\x1b[A');
+  assert.ok(tty.written().includes('Preview   |   Read only   |   second'));
   client.emit('event', { event: 'screen', sessionId: a.id, subscriptionId: randomUUID(), kind: 'change', info: a,
     snapshot: makeSnapshot(a, 2, 'UNRELATED_FEED') });
-  const privateInfo = { ...a, private: true, control: { ...a.control, generation: 2, private: true } };
+  // Entering private mode can publish a takeover before the privacy change.
+  // Neither that intermediate state nor the initial frame may flash on A.
+  const takeover = { ...a, control: { ...a.control, generation: 2, owner: 'human' } };
+  client.emit('event', { event: 'screen', sessionId: a.id, subscriptionId: id, kind: 'control', info: takeover });
+  const privateInfo = { ...takeover, private: true, control: { ...takeover.control, generation: 3, private: true } };
   client.emit('event', { event: 'screen', sessionId: a.id, subscriptionId: id, kind: 'privacy', info: privateInfo });
+  tty.input.emit('data', '\x1b[A');
   finishSubscribe({ subscriptionId: id, snapshot: makeSnapshot(a, 1, 'STALE_BEFORE_PRIVACY') });
   await tick();
   assert.ok(tty.written().includes('Private session'));
   assert.ok(!tty.written().includes('UNRELATED_FEED') && !tty.written().includes('STALE_BEFORE_PRIVACY'));
-  const restored = { ...a, control: { ...a.control, generation: 3 } };
+  const restored = { ...a, control: { ...a.control, generation: 4 } };
   client.emit('event', { event: 'screen', sessionId: a.id, subscriptionId: id, kind: 'privacy', info: restored,
     snapshot: makeSnapshot(restored, 3, 'FRESH_AFTER_PRIVACY') });
   await tick();

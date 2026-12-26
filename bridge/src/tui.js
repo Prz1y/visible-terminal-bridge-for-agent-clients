@@ -161,6 +161,7 @@ export async function browse(client, state, {
   let all = [], items = [], index = 0, previous = [];
   let frame, subscription, pending, prompt, refreshTimer, paintTimer, previewTask, guided;
   let message = state.message || '', details = false, busy = false, stopped = false;
+  let replayingEvents = false;
   let unsafeClient = false, refreshVersion = 0, guidedVersion = 0, metadataVersion = 0;
   const subscribeBackoff = state.subscribeBackoff ??= new Map();
   const lastRevisions = state.lastRevisions ??= new Map();
@@ -187,7 +188,7 @@ export async function browse(client, state, {
   }
 
   function draw() {
-    if (stopped) return;
+    if (stopped || replayingEvents) return;
     clearTimeout(paintTimer);
     paintTimer = null;
     const hint = prompt ? prompt.label + prompt.text : message || previewFailure(current());
@@ -245,19 +246,20 @@ export async function browse(client, state, {
   }
 
   function event(e) {
-    if (stopped || e.event !== 'screen' || e.sessionId !== state.id) return;
+    if (stopped || e.event !== 'screen') return;
     if (pending) {
-      // Old feeds being removed cannot affect the selected preview. Only
-      // buffer events that may belong to the not-yet-acknowledged new feed.
+      // Keep the pending feed's events even if selection has moved away:
+      // the user can return to that session before subscribe is confirmed.
       if (pending.id === e.sessionId) {
         if (pending.events.length >= 32) {
-          recordFailure(e.sessionId, backoffKey(e.sessionId, current(), lastRevisions.get(e.sessionId)), 'PREVIEW_OVERFLOW');
+          const row = all.find(item => item.id === e.sessionId);
+          recordFailure(e.sessionId, backoffKey(e.sessionId, row, lastRevisions.get(e.sessionId)), 'PREVIEW_OVERFLOW');
           reconnect();
         } else pending.events.push(e);
       }
       return;
     }
-    if (e.subscriptionId !== subscription?.subscriptionId) return;
+    if (e.sessionId !== state.id || e.subscriptionId !== subscription?.subscriptionId) return;
     if (e.kind === 'forgotten') {
       metadataVersion++;
       subscription = null;
@@ -377,7 +379,11 @@ export async function browse(client, state, {
         }
       } finally {
         pending = null;
-        for (const e of queue.events) event(e);
+        // The complete buffered state must be applied before any repaint.
+        // A control event followed by privacy must not flash the old frame.
+        replayingEvents = true;
+        try { for (const e of queue.events) event(e); }
+        finally { replayingEvents = false; }
         draw();
       }
     }
